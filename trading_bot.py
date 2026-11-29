@@ -6353,6 +6353,90 @@ async def nexora_app_home_banners_handler(request):
     return _napp_json({"slides": slides})
 
 
+_APP_CONFIG_DEFAULT = {
+    # Links used across the app. Change one here and every screen that uses it follows.
+    "links": {
+        "telegram": "https://t.me/spiritfxtradingcommunity",
+        "instagram_academy": "https://instagram.com/spiritfxtradingacademy",
+        "tiktok_spirit": "https://tiktok.com/@iam__spirit",
+        "instagram_spirit": "https://instagram.com/iam__spirit",
+        "twitter_spirit": "https://twitter.com/iam__spirit",
+        "facebook_spirit": "https://facebook.com/iamspiritFX",
+        "instagram_feshi": "https://instagram.com/feshibaba",
+        "tiktok_feshi": "https://tiktok.com/@feshibaba",
+        "youtube_spirit": "https://www.youtube.com/@Iam__Spirit",
+        "creator_playlist": "https://www.youtube.com/playlist?list=PLte-3rrxXOgt-LofM1Sg79wwHumXgeoAb",
+        "bybit": "https://www.bybit.com/invite?ref=5GKBAWJ",
+        "news_site": "https://www.fxstreet.com/news",
+        "autotrade_video": "https://youtu.be/3CiHl-4gISI",
+        "onboarding_video": "https://youtu.be/0qX8bJL81YU",
+        "support": "https://t.me/spiritfxtradingcommunity",
+        "appstore": APP_STORE_URL if "APP_STORE_URL" in globals() else "https://apps.apple.com/ng/app/spiritfx-academy/id6505009377",
+        "playstore": "https://play.google.com/store/apps/details?id=org.spiritfx.spiritfxacademyapp",
+    },
+    # Broker partners: link and tagline per broker (keys: primexbt, exness).
+    "brokers": {
+        "primexbt": {"tagline": "Our featured broker. Use code spirit100 for a 100% margin deposit bonus.",
+                     "link": "https://go.primexbt.direct/visit/?bta=56960&nci=9895"},
+        "exness": {"tagline": "Our recommended forex broker. Works with auto trading.",
+                   "link": "https://www.exness.com/boarding/sign-up/a/vlnafmua"},
+    },
+    # Footer / education page campaign cards. icon: gift, coins, chart (anything else shows a gift).
+    "campaigns": [
+        {"broker": "primexbt", "title": "100% margin bonus",
+         "line": "Claim the PrimeXBT 100% margin bonus on your new account. Terms apply.",
+         "link": "https://go.primexbt.direct/visit/?bta=56960&nci=9895", "icon": "gift",
+         "note": "Use code spirit100 when you sign up. Terms apply. Trading involves risk."},
+        {"broker": "primexbt", "title": "Trading cash back",
+         "line": "Get cash back on your PrimeXBT trading. Terms apply.",
+         "link": "https://go.primexbt.direct/visit/?bta=56960&nci=9592", "icon": "coins",
+         "note": "Earn cash back on the trades you place. Terms apply. Trading involves risk."},
+        {"broker": "exness", "title": "42% lower spreads on gold",
+         "line": "42% lower XAUUSD spreads compared with the market average, based on data collected 7 to 13 October 2026. T&Cs apply.",
+         "link": "https://one.toexness.com/intl/en/a/vlnafmua", "icon": "chart", "image": "asset:promo-exness-gold",
+         "note": "Lower gold spreads for forex traders. T&Cs apply. Trading involves risk."},
+    ],
+    # Hide or rename tiles in the More menu. ids: pip_calculator, economic_calendar, trade_journal, performance, earn_tokens, leaderboard, profile, notifications
+    "hidden_tiles": [],
+    "tile_labels": {},
+    # Any app text can be overridden here by key (the app lists the keys it supports in the README of the config).
+    "texts": {},
+    # Turn a section off with a message. keys: exness_autotrade, deriv_autotrade, prop_firm, nexora_ai, signals, certificates, calculator, journal, calendar
+    "features": {},
+    # One pop-up at a time. Shown once per id (or every_hours). Dates are UTC ISO, e.g. 2026-12-01T00:00:00Z.
+    "announcement": {},
+    # build = the app's build number. Below min_build users must update; below latest_build they get a soft notice.
+    "update": {"min_build": 0, "latest_build": 0, "message": "A new version is ready with new features and fixes."},
+}
+
+
+async def nexora_app_config_handler(request):
+    """One config for the whole SpiritFX Academy app. Override any top-level part by writing JSON to the app_push_state row 'app_config'."""
+    cfg = json.loads(json.dumps(_APP_CONFIG_DEFAULT))
+    slides = _HOME_BANNERS_DEFAULT
+    try:
+        raw = await asyncio.to_thread(_napp_state_get, "home_banners")
+        if raw:
+            j = json.loads(raw)
+            if isinstance(j, list) and j:
+                slides = j
+        raw = await asyncio.to_thread(_napp_state_get, "app_config")
+        if raw:
+            j = json.loads(raw)
+            if isinstance(j, dict):
+                for k, v in j.items():
+                    if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                        cfg[k].update(v)
+                    else:
+                        cfg[k] = v
+                if isinstance(j.get("slides"), list) and j["slides"]:
+                    slides = j["slides"]
+    except Exception as e:
+        print(f"[APP CONFIG] {type(e).__name__}: {e}")
+    cfg["slides"] = slides
+    return _napp_json(cfg)
+
+
 async def nexora_app_banner_img_handler(request):
     name = os.path.basename(request.match_info.get("name", ""))
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", name)
@@ -8902,6 +8986,7 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/deriv/oauth-start", nexora_app_deriv_oauth_start_handler)
     webhook_app.router.add_get("/api/nexora/news", nexora_app_news_handler)
     webhook_app.router.add_get("/api/nexora/home-banners", nexora_app_home_banners_handler)
+    webhook_app.router.add_get("/api/nexora/app-config", nexora_app_config_handler)
     webhook_app.router.add_get("/api/nexora/banner-img/{name}", nexora_app_banner_img_handler)
     try:
         import sfx_certificates

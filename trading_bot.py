@@ -6400,6 +6400,23 @@ _APP_CONFIG_DEFAULT = {
     # Hide or rename tiles in the More menu. ids: pip_calculator, economic_calendar, trade_journal, performance, earn_tokens, leaderboard, profile, notifications
     "hidden_tiles": [],
     "tile_labels": {},
+    # Bottom tabs. order = left to right (ids: home, learn, autotrade, more); hidden = ids to hide (learn, autotrade, ai only;
+    # home and more always show); icons = {"learn": "trophy"} from: home, learn, autotrade, more, ai, star, gift, coins, chart,
+    # trend, play, trophy, bell, news, calculator, chat, book, robot, ranking, medal, globe, user, shield, crown, megaphone,
+    # certificate, video, bank, card, calendar. Tab names come from texts nav.home/learn/autotrade/more/ai.
+    "tabs": {"order": ["home", "learn", "autotrade", "more"], "hidden": [], "icons": {}},
+    # Pages we build ourselves, opened by any button with the action "page:<id>". blocks types: heading(text), text(text),
+    # image(url, action), button(label, action, style=outline), card(title, text, icon, action), spacer(h), divider.
+    # Every block may carry from / until (UTC ISO) and enabled:false. Actions: link:<url>, page:<id>, tab:<home|learn|autotrade|ai>,
+    # screen:<signals|calculator|journal|calendar|earn|leaderboard|performance|notifications|certificate>, close.
+    "pages": {},
+    # Blocks shown on the Home screen under the broker banner (same block types as pages).
+    "home_blocks": [],
+    # Extra tiles in the More menu: {"label": "Webinar", "icon": "star", "action": "page:webinar"}.
+    "extra_tiles": [],
+    # Course lists. legacy:false = stop using the spiritfx.org course list (only after the copies are switched on);
+    # hide = course ids to hide; order = course ids to show first.
+    "courses": {"legacy": True, "hide": [], "order": []},
     # Every ad surface. enabled:false hides it. Each key is optional; the app falls back to its built-in wording.
     #  strip  = broker tiles on the onboarding / pre-login screen (brokers: list of primexbt, exness)
     #  prompt = full-screen PrimeXBT offer after registration (points: up to 3 lines; max_shows, gap_days)

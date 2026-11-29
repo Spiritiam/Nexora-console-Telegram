@@ -7,6 +7,7 @@ in the background. Public endpoints (no login), shaped like the app's existing c
   GET /api/public/courses/{cid}/videos
 """
 import os
+import re
 import json
 import asyncio
 import traceback
@@ -54,6 +55,44 @@ async def courses_handler(request):
             "datetime": r.get("created_at") or "", "region": r.get("region") or "",
         })
     return _j(out)
+
+
+LVLS = ("Beginner", "Advanced", "Robot", "It", "Crypto")
+
+
+async def mirror_handler(request):
+    """The app posts the course list it got from spiritfx.org. New playlists are saved here switched OFF (active=false);
+    nothing shows until we switch them on. Playlist ids already known are skipped, and only a few are taken per call."""
+    try:
+        body = await request.json()
+    except Exception:
+        return _j({"ok": False}, 400, 0)
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        return _j({"ok": False}, 400, 0)
+    st, existing = await asyncio.to_thread(_sb, "sfx_courses?select=course_id,playlist_id&limit=3000")
+    if st != 200 or not isinstance(existing, list):
+        return _j({"ok": False}, 502, 0)
+    have_pl = {str(r.get("playlist_id")) for r in existing}
+    pending = sum(1 for r in existing if str(r.get("course_id", "")).startswith("nx_lg"))
+    added = 0
+    for it in items[:60]:
+        if pending + added >= 400 or not isinstance(it, dict):
+            break
+        pl = str(it.get("playlistId") or "").strip()
+        lvl = str(it.get("lvl") or "").strip()
+        cid = re.sub(r"[^A-Za-z0-9]", "", str(it.get("courseId") or ""))[:40]
+        if not cid or lvl not in LVLS or pl in have_pl or not re.fullmatch(r"[A-Za-z0-9_-]{10,60}", pl):
+            continue
+        row = {"course_id": "nx_lg" + cid, "lvl": lvl, "title": str(it.get("title") or "")[:160],
+               "tutor": str(it.get("tutor") or "")[:120], "language": (str(it.get("language") or "English"))[:40],
+               "descr": str(it.get("descr") or "")[:600], "img": str(it.get("img") or "")[:400],
+               "playlist_id": pl, "sort": 200, "active": False}
+        st2, _ = await asyncio.to_thread(_sb, "sfx_courses", "POST", [row], "return=minimal")
+        if st2 in (200, 201):
+            added += 1
+            have_pl.add(pl)
+    return _j({"ok": True, "added": added}, 200, 0)
 
 
 async def videos_handler(request):
@@ -262,6 +301,7 @@ async def _on_cleanup(app):
 def register(app, sb_headers, supabase_url):
     _deps.update(sb_headers=sb_headers, supabase_url=supabase_url)
     app.router.add_get("/api/public/courses", courses_handler)
+    app.router.add_post("/api/public/courses/mirror", mirror_handler)
     app.router.add_get("/api/public/status", status_handler)
     app.router.add_get("/api/public/signals", signals_handler)
     app.router.add_get("/api/public/signals/stats", signal_stats_handler)

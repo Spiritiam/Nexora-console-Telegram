@@ -6399,7 +6399,35 @@ _APP_CONFIG_DEFAULT = {
     # Hide or rename tiles in the More menu. ids: pip_calculator, economic_calendar, trade_journal, performance, earn_tokens, leaderboard, profile, notifications
     "hidden_tiles": [],
     "tile_labels": {},
-    # Any app text can be overridden here by key (the app lists the keys it supports in the README of the config).
+    # Every ad surface. enabled:false hides it. Each key is optional; the app falls back to its built-in wording.
+    #  strip  = broker tiles on the onboarding / pre-login screen (brokers: list of primexbt, exness)
+    #  prompt = full-screen PrimeXBT offer after registration (points: up to 3 lines; max_shows, gap_days)
+    #  popup  = campaign bottom sheet (max_per_week, min_gap_hours) using the "campaigns" list above
+    #  edu    = rotating campaign card in the footer of the course pages (same "campaigns" list)
+    # The Home banner slides are the separate "slides" list.
+    "ads": {
+        "strip": {"enabled": True, "title": "Our recommended brokers", "button": "Open account",
+                  "footnote": "Trading involves risk. Only trade money you can afford to lose.",
+                  "brokers": ["primexbt", "exness"]},
+        "prompt": {"enabled": True, "badge": "Featured broker", "title": "Open your PrimeXBT account",
+                   "body": "Put what you learn into practice with our featured broker. It takes a few minutes and you can skip it for now.",
+                   "promo_label": "Promo code", "promo_code": "spirit100",
+                   "promo_note": "100% margin deposit bonus on eligible deposits when you register through this link. The bonus is extra trading margin and cannot be withdrawn. Terms apply.",
+                   "points": ["Deposit and withdraw in naira (NGN)", "PXTrader 2.0, built on TradingView",
+                              "Rewards Center tasks, welcome rewards and cashback"],
+                   "primary": "Open PrimeXBT account", "skip": "Skip for now",
+                   "have": "I already have a PrimeXBT account",
+                   "footnote": "Trading involves risk. Only trade money you can afford to lose.",
+                   "max_shows": 3, "gap_days": 3},
+        "popup": {"enabled": True, "button": "View offer", "dismiss": "Not now",
+                  "footnote": "Partner offer. Trading involves risk.", "max_per_week": 3, "min_gap_hours": 24},
+        "edu": {"enabled": True, "button": "View offer"},
+    },
+    # Any app text can be overridden here by key. Keys in use: home.autotrade.*, auto.mode.*,
+    # onb.headline1/headline2/sub/register/login/trust.title/trust.sub/cert.title/cert.sub/pill1-3/store.ios.big/small/store.android.big/small,
+    # earn.title/headline/sub/total/tasks/complete/task.1-9, levels.title/sub/continue/beginner.name/tag/b1/b2/advanced.name/tag/b1/b2,
+    # deriv.title/body/connect/waiting/check/risk/notset, prop.sub.title/body/pay, prop.connect, prop.allsignals.
+    # Onboarding photos: links key onb_photo_students_group, onb_photo_campus_group, onb_photo_stage_expo (full image URL).
     "texts": {},
     # Turn a section off with a message. keys: exness_autotrade, deriv_autotrade, prop_firm, nexora_ai, signals, certificates, calculator, journal, calendar
     "features": {},

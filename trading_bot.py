@@ -6428,6 +6428,10 @@ _APP_CONFIG_DEFAULT = {
     # onb.headline1/headline2/sub/register/login/trust.title/trust.sub/cert.title/cert.sub/pill1-3/store.ios.big/small/store.android.big/small,
     # earn.title/headline/sub/total/tasks/complete/task.1-9, levels.title/sub/continue/beginner.name/tag/b1/b2/advanced.name/tag/b1/b2,
     # deriv.title/body/connect/waiting/check/risk/notset, prop.sub.title/body/pay, prop.connect, prop.allsignals.
+    # app.name, nav.home/learn/autotrade/more/ai, home.stat.active/winrate/rr/rr_value, home.live, home.news, home.lesson1-3,
+    # ai.title/sub/welcome/welcome_sub/tile1-4.title/sub/ask, ai.try, ai.chip1/chip2, ai.hint,
+    # login.title/sub/forgot/noaccount, register.title/sub/terms/haveaccount, learn.sub, learn.class.title/sub/cta, signals.title/sub.
+    # Logo: links key "logo" = full image URL (PNG with transparent background); empty = the logo built into the app.
     # Onboarding photos: links key onb_photo_students_group, onb_photo_campus_group, onb_photo_stage_expo (full image URL).
     "texts": {},
     # Turn a section off with a message. keys: exness_autotrade, deriv_autotrade, prop_firm, nexora_ai, signals, certificates, calculator, journal, calendar

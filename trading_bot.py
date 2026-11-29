@@ -6329,6 +6329,38 @@ async def nexora_app_news_handler(request):
     return _napp_json(items if items is not None else _NAPP_NEWS_CACHE["items"])
 
 
+_HOME_BANNERS_DEFAULT = [
+    {"id": "primexbt", "broker": "primexbt", "title": "100% deposit bonus",
+     "line": "Trade bigger without extra capital. Use code spirit100.",
+     "link": "https://go.primexbt.direct/visit/?bta=56960&nci=10529",
+     "image": "/api/nexora/banner-img/primexbt-deposit-100.jpg", "button": "Claim bonus",
+     "note": "Bonus is extra trading margin and cannot be withdrawn. Terms apply. Trading involves risk."},
+    {"id": "exness", "broker": "exness"},
+]
+
+
+async def nexora_app_home_banners_handler(request):
+    """Home page banner slides for the SpiritFX Academy app. Edit the app_push_state row 'home_banners' (JSON list) to change them without an app update."""
+    slides = _HOME_BANNERS_DEFAULT
+    try:
+        raw = await asyncio.to_thread(_napp_state_get, "home_banners")
+        if raw:
+            j = json.loads(raw)
+            if isinstance(j, list) and j:
+                slides = j
+    except Exception as e:
+        print(f"[APP BANNERS] {type(e).__name__}: {e}")
+    return _napp_json({"slides": slides})
+
+
+async def nexora_app_banner_img_handler(request):
+    name = os.path.basename(request.match_info.get("name", ""))
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", name)
+    if not name or not os.path.isfile(path):
+        return web.Response(status=404)
+    return web.FileResponse(path, headers={"Cache-Control": "public, max-age=3600"})
+
+
 async def nexora_app_deriv_status_handler(request):
     synth, err = await _napp_deriv_auth(request)
     if err:
@@ -8869,6 +8901,8 @@ def run_korapay_webhook_server():
     webhook_app.router.add_get("/api/nexora/chart/{cid}", nexora_app_chart_handler)
     webhook_app.router.add_post("/api/nexora/deriv/oauth-start", nexora_app_deriv_oauth_start_handler)
     webhook_app.router.add_get("/api/nexora/news", nexora_app_news_handler)
+    webhook_app.router.add_get("/api/nexora/home-banners", nexora_app_home_banners_handler)
+    webhook_app.router.add_get("/api/nexora/banner-img/{name}", nexora_app_banner_img_handler)
     try:
         import sfx_certificates
         sfx_certificates.register(webhook_app, sb_headers, SUPABASE_URL, _napp_validate_token_sync, NEXORA_APP_USER_URL)

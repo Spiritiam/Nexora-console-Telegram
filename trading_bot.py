@@ -3659,7 +3659,7 @@ async def run_trend_alerts(context):
                     try:
                         await context.bot.send_message(
                             chat_id=int(row["user_id"]),
-                            text=(f"✅ <b>{cfg['display']}</b> is on a clean trend now.\n\n"
+                            text=(f"✅ <b>{cfg['display']}</b> has come to a good position to {d.lower()} now.\n\n"
                                   f"Send <b>{cfg['pair_name']}</b> to get your signal."),
                             parse_mode=ParseMode.HTML)
                     except Exception as e:
@@ -3676,6 +3676,7 @@ async def run_trend_alerts(context):
 
 # Strategy bank (15-minute candles): scheduled and manual signals ask it first. BANK_LIVE=0 switches it off.
 BANK_LIVE = os.getenv("BANK_LIVE", "1") == "1"
+NO_ML_MANUAL = os.getenv("NO_ML_MANUAL", "1") == "1"   # manual request with no good entry anywhere: say so instead of an ML guess
 # "pa" = price-action bank checked on 1h / 15m / 5m (default). "exness" = the earlier bank built from the Exness cards.
 BANK_MODE = os.getenv("BANK_MODE", "pa")
 _BANK_DEC = {}
@@ -14129,7 +14130,7 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             reason = _backed_by(reason, direction)
     if _swapped_from and manual:
         # Only a manual (DM) request is told about the swap; scheduled signals just replace the pair silently.
-        reason = f"{_swapped_from} is ranging right now, so it's not a good time to trade it. Suggested instead: {index_key}."
+        reason = f"<b>Now is not a good time to trade {_swapped_from}.</b> Here is {index_key} instead, at a good entry."
     _DERIV_LAST_SIG[index_key] = (direction, time.time())
     contract_type = "MULTUP" if direction == "BUY" else "MULTDOWN"
 
@@ -24774,7 +24775,21 @@ def _recent_signal_direction(pair_name):
     return None
 
 
-async def build_signal_response(question, user_id=None, retry_mismatch=False, _swapped_from=None, _swap_bank=False):
+_NO_ENTRY_INFO = {}   # user_id -> (display, side) for the "not a good time" reply
+
+
+def _asked_side(question, ema):
+    """'buy' / 'sell' from the words of the request, else from the 3 EMA stack, else ''."""
+    q = str(question or "").lower()
+    if re.search(r"\bbuy(ing)?\b|\blong\b", q):
+        return "buy"
+    if re.search(r"\bsell(ing)?\b|\bshort\b", q):
+        return "sell"
+    st = (ema or {}).get("state")
+    return {"up": "buy", "down": "sell"}.get(st, "")
+
+
+async def build_signal_response(question, user_id=None, retry_mismatch=False, _swapped_from=None, _swap_bank=False, _asked=None):
     matched_key = match_pair_key(question)
 
     if matched_key is None:
@@ -24812,6 +24827,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             _ema = await _ema5_exness(matched_key, config)
             _bk = await _bank_decision(matched_key, config)
             _bank_best = (_bk or {}).get("best")
+            if _asked is None:
+                _asked = _asked_side(question, _ema)
             _sched = user_id is None
             _busy = await _pair_busy(matched_key, _sched)
             if _busy:
@@ -24822,19 +24839,26 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 for _alt in (await _ema5_pick_pairs(matched_key, _sched, False, bank_only=True))[:4]:
                     print(f"[SIGNAL] {pair_name}: bank has no entry -> trying {_alt.upper()} where it lines up", flush=True)
                     _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
-                                                       _swapped_from=pair_name, _swap_bank=True)
+                                                       _swapped_from=pair_name, _swap_bank=True, _asked=_asked)
                     if _res and _res[3] is not None:
                         return _res
             if ((not _ema_trend_dir(_ema) and not _bank_best) or _busy) and not _swapped_from:
                 for _alt in (await _ema5_pick_pairs(matched_key, _sched, _busy))[:6]:
                     print(f"[SIGNAL] {pair_name} is {'busy' if _busy else 'ranging'} -> trying {_alt.upper()}", flush=True)
                     _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
-                                                       _swapped_from=pair_name)
+                                                       _swapped_from=pair_name, _asked=_asked)
                     if _res and _res[3] is not None:
                         return _res
                     print(f"[SIGNAL] {_alt.upper()} could not be built - trying the next trending pair", flush=True)
             if _busy and _sched:
                 return None, None, "PAIR_BUSY", None
+            if (user_id is not None and not _swapped_from and not _busy and not _bank_best
+                    and not _ema_trend_dir(_ema) and NO_ML_MANUAL):
+                # Manual request, nothing at a good entry anywhere: say so (no ML guess) and alert the person later.
+                _NO_ENTRY_INFO[user_id] = (display, _asked or "")
+                await asyncio.to_thread(_trend_alert_register, user_id, matched_key)
+                print(f"[SIGNAL] {pair_name}: no good entry anywhere -> told the user, alert saved", flush=True)
+                return None, None, "NO_CLEAN_ENTRY", None
         except Exception as _e:
             print(f"[SIGNAL] EMA scan skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
 
@@ -25237,15 +25261,15 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     if _swapped_from and user_id is not None:
         # Only a manual (DM) request is told about the swap; scheduled signals just replace the pair silently.
         if _swap_bank:
-            reason = (f"I can't give you {_swapped_from} right now: the strategies haven't lined up on it yet "
-                      f"(the charts don't agree or the pullback isn't over), so it's not a good time to enter. "
-                      f"Here is {pair_name} instead, where they do line up.")
+            reason = (f"<b>Now is not a good time to {_asked or 'trade'} {_swapped_from}.</b> "
+                      f"Here is {pair_name} instead, at a good entry.")
         else:
-            reason = f"{_swapped_from} is ranging right now, so it's not a good time to trade it. Suggested instead: {pair_name}."
+            reason = (f"<b>Now is not a good time to {_asked or 'trade'} {_swapped_from}.</b> "
+                      f"Here is {pair_name} instead, at a good entry.")
         _origin_key = _pair_key_from_name(_swapped_from)
         if user_id is not None and _origin_key:
             await asyncio.to_thread(_trend_alert_register, user_id, _origin_key)
-            reason += f" I'll message you when {_swapped_from} is ready to trade."
+            reason += f" I'll alert you when {_swapped_from} comes to a good position to {_asked or 'trade'}."
 
     if direction == "BUY":
         entry_price = round(live_price, decimals)
@@ -32751,6 +32775,17 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 reply_markup=main_keyboard
             )
             schedule_auto_delete(sent_market_closed2.chat_id, sent_market_closed2.message_id)
+        elif signal == "NO_CLEAN_ENTRY":
+            _disp, _side = _NO_ENTRY_INFO.pop(user_id, ("this pair", ""))
+            sent_no_entry = await update.message.reply_text(
+                f"⏸️ <b>Now is not a good time to {_side or 'trade'} {_disp}.</b>\n\n"
+                f"I don't see a good entry on it right now, and no other pair is at a good entry either, "
+                f"so I won't give you a weak signal.\n\n"
+                f"I'll alert you as soon as {_disp} comes to a good position to {_side or 'trade'}.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=main_keyboard
+            )
+            schedule_auto_delete(sent_no_entry.chat_id, sent_no_entry.message_id)
         elif signal == "NO_DATA_AVAILABLE":
             sent_no_data = await update.message.reply_text(
                 "⚠️ <b>No live signal data available for this pair right now.</b>\n\n"

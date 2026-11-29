@@ -6487,6 +6487,75 @@ async def nexora_app_config_handler(request):
     return _napp_json(cfg)
 
 
+async def _napp_choice_defs():
+    """Every choice/switch block we have defined on the server: key -> allowed values."""
+    cfg = json.loads(json.dumps(_APP_CONFIG_DEFAULT))
+    try:
+        raw = await asyncio.to_thread(_napp_state_get, "app_config")
+        if raw:
+            j = json.loads(raw)
+            if isinstance(j, dict):
+                for k, v in j.items():
+                    if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                        cfg[k].update(v)
+                    else:
+                        cfg[k] = v
+    except Exception:
+        pass
+    blocks = []
+    pages = cfg.get("pages")
+    if isinstance(pages, dict):
+        for pg in pages.values():
+            if isinstance(pg, dict) and isinstance(pg.get("blocks"), list):
+                blocks += pg["blocks"]
+    if isinstance(cfg.get("home_blocks"), list):
+        blocks += cfg["home_blocks"]
+    defs = {}
+    for b in blocks:
+        if not isinstance(b, dict) or not b.get("key"):
+            continue
+        if b.get("type") == "choice":
+            vals = {str(o.get("value")) for o in (b.get("options") or []) if isinstance(o, dict)}
+            if vals:
+                defs[str(b["key"])] = vals
+        elif b.get("type") == "switch":
+            defs[str(b["key"])] = {"on", "off"}
+    return defs
+
+
+async def nexora_app_choice_handler(request):
+    """GET: this user's saved choices. POST {key, value}: save one (only keys and values we defined)."""
+    synth, err = await _napp_deriv_auth(request, limit_per_min=30, allow_killed=True)
+    if err:
+        return err
+    base = f"{SUPABASE_URL}/rest/v1/app_user_choices"
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except Exception:
+            return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+        key = str((body or {}).get("key", ""))[:80]
+        val = str((body or {}).get("value", ""))[:80]
+        defs = await _napp_choice_defs()
+        if key not in defs or val not in defs[key]:
+            return _napp_json({"error": "bad_choice", "message": "That option is not available."}, 400)
+        hdr = dict(sb_headers())
+        hdr["Prefer"] = "resolution=merge-duplicates"
+        row = {"synthetic_id": synth, "key": key, "value": val, "updated_at": datetime.utcnow().isoformat() + "Z"}
+        try:
+            r = await asyncio.to_thread(lambda: requests.post(base + "?on_conflict=synthetic_id,key", headers=hdr, json=row, timeout=10))
+            if r.status_code >= 300:
+                return _napp_json({"error": "save_failed", "message": "Could not save. Try again."}, 500)
+        except Exception:
+            return _napp_json({"error": "save_failed", "message": "Could not save. Try again."}, 500)
+    try:
+        rows = await asyncio.to_thread(lambda: requests.get(base + f"?synthetic_id=eq.{synth}&select=key,value", headers=sb_headers(), timeout=10).json())
+    except Exception:
+        rows = []
+    out = {r["key"]: r["value"] for r in rows if isinstance(r, dict) and "key" in r}
+    return _napp_json({"choices": out})
+
+
 async def nexora_app_banner_img_handler(request):
     name = os.path.basename(request.match_info.get("name", ""))
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", name)
@@ -9066,6 +9135,8 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/push/register", nexora_app_push_register_handler)
     webhook_app.router.add_post("/api/nexora/push/unregister", nexora_app_push_unregister_handler)
     webhook_app.router.add_get("/api/nexora/push/prefs", nexora_app_push_prefs_handler)
+    webhook_app.router.add_get("/api/nexora/app-choice", nexora_app_choice_handler)
+    webhook_app.router.add_post("/api/nexora/app-choice", nexora_app_choice_handler)
     webhook_app.router.add_post("/api/nexora/push/prefs", nexora_app_push_prefs_handler)
     port = int(os.getenv("PORT", 8080))
     print(f"[KORAPAY WEBHOOK] Starting webhook server on port {port}...")

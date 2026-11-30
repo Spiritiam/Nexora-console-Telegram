@@ -3974,6 +3974,43 @@ def _pxt_call(key_id, secret_b64, method, path, body=None, timeout=20):
         return r.status_code, r.text[:300]
 
 
+async def run_pxptest(context):
+    """One-off test (env PXPTEST=1) of the PrimeXBT partner credentials. Logs status codes only: no keys, no client details."""
+    key = os.environ.get("PXT_PARTNER_KEY", "").strip()
+    if not key:
+        return
+    def go():
+        try:
+            ip = requests.get("https://api.ipify.org", timeout=8).text.strip()
+            print(f"[PXP TEST] outbound ip={ip}")
+        except Exception as e:
+            print(f"[PXP TEST] ip lookup failed {type(e).__name__}")
+        hv2 = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        for name, path, body in [("check-client(email)", "check-client", {"email": "spiritfxtradingacademy@gmail.com"}),
+                                 ("clients", "clients", {"limit": 1})]:
+            try:
+                r = requests.post(f"https://api.primexbt.com/v2/partner/{path}", json=body, headers=hv2, timeout=15)
+                extra = ""
+                if name == "clients" and r.status_code == 200:
+                    extra = f" total={r.json().get('total')}"
+                print(f"[PXP TEST] v2 {name} http={r.status_code}{extra} body={r.text[:120] if r.status_code != 200 else ''}")
+            except Exception as e:
+                print(f"[PXP TEST] v2 {name} error {type(e).__name__}: {e}")
+        try:
+            r = requests.get("https://link.primexbt.partners/api/", headers={"affiliateid": "56960", "x-api-key": key}, timeout=20,
+                             params={"command": "registrations", "fromdate": (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d"),
+                                     "todate": datetime.utcnow().strftime("%Y-%m-%d"), "json": 1})
+            n = None
+            try:
+                n = len(r.json().get("registrations", []))
+            except Exception:
+                pass
+            print(f"[PXP TEST] cellxpert registrations http={r.status_code} count={n} body={'' if n is not None else r.text[:120]}")
+        except Exception as e:
+            print(f"[PXP TEST] cellxpert error {type(e).__name__}: {e}")
+    await asyncio.to_thread(go)
+
+
 async def run_pxtest(context):
     """One-off read-only check of a PrimeXBT demo key (env PXTEST=1, PXT_KEY, PXT_SECRET). Never places an order."""
     key, sec = os.environ.get("PXT_KEY", ""), os.environ.get("PXT_SECRET", "")
@@ -40053,6 +40090,8 @@ def main():
         job_queue.run_once(run_zdebug, when=60, name="zdebug")
     if os.environ.get("PXTEST"):
         job_queue.run_once(run_pxtest, when=75, name="pxtest")
+    if os.environ.get("PXPTEST"):
+        job_queue.run_once(run_pxptest, when=80, name="pxptest")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")

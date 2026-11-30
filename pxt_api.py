@@ -161,9 +161,22 @@ class PXTBroker:
         return out
 
     # -- trading -----------------------------------------------------------
-    def place_trade(self, symbol, direction, volume, stop_loss, take_profit, comment="Nexora AI"):
+    def quote(self, symbol, side, qty):
+        """PrimeXBT's own live price for a market order (no order is placed)."""
+        code, imp = self._call("POST", "/v3/trading/orders/market/impact",
+                               {"symbol": symbol, "side": side, "qty": float(qty)})
+        if code == 200 and isinstance(imp, dict) and imp.get("price") is not None:
+            return float(imp["price"])
+        return None
+
+    def place_trade(self, symbol, direction, volume, stop_loss, take_profit, comment="Nexora AI", ref_price=None):
         """Returns (position_id_or_None, detail). A retry first checks whether the
-        first attempt already opened a position, so a retry can never double up."""
+        first attempt already opened a position, so a retry can never double up.
+
+        ref_price: the price the signal was built on (the Exness feed). PrimeXBT's own
+        price can differ (e.g. oil), so the stop/target are moved by that same difference.
+        Their distances from the entry stay exactly what the signal set, and they can no
+        longer land on the wrong side of PrimeXBT's market and close the trade at once."""
         if not trading_enabled():
             return None, "PrimeXBT trading is not switched on"
         have = self.settings().get(symbol)
@@ -174,6 +187,24 @@ class PXTBroker:
         buy = str(direction).upper() == "BUY"
         side = "BUY" if buy else "SELL"
         before = {str(p.get("id")) for p in self._positions_raw()}
+        px = None
+        try:
+            px = self.quote(symbol, side, qty)
+        except Exception:
+            px = None
+        if px and ref_price:
+            off = px - float(ref_price)
+            if abs(off) > 0.05 * px:
+                return None, f"PrimeXBT price {px} is too far from the signal price {ref_price}; trade not opened"
+            if stop_loss:
+                stop_loss = float(stop_loss) + off
+            if take_profit:
+                take_profit = float(take_profit) + off
+        if px:
+            bad = (stop_loss and ((buy and float(stop_loss) >= px) or (not buy and float(stop_loss) <= px))) or \
+                  (take_profit and ((buy and float(take_profit) <= px) or (not buy and float(take_profit) >= px)))
+            if bad:
+                return None, f"stop/target on the wrong side of PrimeXBT price {px}; trade not opened"
         body = {"symbol": symbol, "side": side, "qty": float(qty),
                 "clientOrderId": ("nx" + hashlib.md5(f"{symbol}{side}{time.time()}".encode()).hexdigest())[:30]}
         if stop_loss:

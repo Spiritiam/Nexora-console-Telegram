@@ -1789,10 +1789,23 @@ async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volu
     doesn't pass one keeps working exactly as before.
     """
     if _is_exness_ref(metaapi_account_id):
+        _px_extra = {}
+        if str(metaapi_account_id).startswith("pxt:"):
+            # PrimeXBT only: its prices can differ from the Exness feed signals are built on
+            try:
+                import pxt_api as _pa
+                _pair = next((k for k, v in _pa.PXT_SYMBOLS.items() if v == mt5_symbol), None)
+                _cfg = PAIR_CONFIG.get(_pair.lower()) if _pair else None
+                if _cfg and _cfg.get("mt5_symbol"):
+                    _rows = await asyncio.to_thread(get_candles_exness, _cfg["mt5_symbol"], "1min", 2)
+                    if _rows:
+                        _px_extra["ref_price"] = float(_rows[-1]["close"])
+            except Exception as e:
+                print(f"[PXT] reference price unavailable: {e}")
         try:
             pid, detail = await _exness_call(
                 metaapi_account_id, "place_trade", mt5_symbol, direction, volume,
-                stop_loss, take_profit, (trade_comment or "Nexora AI")[:30])
+                stop_loss, take_profit, (trade_comment or "Nexora AI")[:30], **_px_extra)
         except Exception as e:
             print(f"[EXNESS] ❌ Exception placing trade for {metaapi_account_id}: {e}")
             _note_trade_fail(metaapi_account_id, e)

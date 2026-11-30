@@ -196,6 +196,9 @@ class PXTBroker:
             off = px - float(ref_price)
             if abs(off) > 0.05 * px:
                 return None, f"PrimeXBT price {px} is too far from the signal price {ref_price}; trade not opened"
+            print(f"[PXT] {symbol} {side}: PrimeXBT {px} vs Exness {ref_price} (gap {off:+.3f}); "
+                  f"SL {stop_loss} -> {float(stop_loss) + off if stop_loss else None}, "
+                  f"TP {take_profit} -> {float(take_profit) + off if take_profit else None}")
             if stop_loss:
                 stop_loss = float(stop_loss) + off
             if take_profit:

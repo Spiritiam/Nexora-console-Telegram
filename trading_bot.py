@@ -1797,9 +1797,18 @@ async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volu
                 _pair = next((k for k, v in _pa.PXT_SYMBOLS.items() if v == mt5_symbol), None)
                 _cfg = PAIR_CONFIG.get(_pair.lower()) if _pair else None
                 if _cfg and _cfg.get("mt5_symbol"):
-                    _rows = await asyncio.to_thread(get_candles_exness, _cfg["mt5_symbol"], "1min", 2)
+                    _rows = None
+                    for _try in range(3):
+                        _rows = await asyncio.to_thread(get_candles_exness, _cfg["mt5_symbol"], "1min", 2)
+                        if _rows:
+                            break
+                        await asyncio.sleep(1.5)
+                    if not _rows:
+                        _rows = await asyncio.to_thread(get_candles_exness, _cfg["mt5_symbol"], "5min", 2)
                     if _rows:
                         _px_extra["ref_price"] = float(_rows[-1]["close"])
+                    else:
+                        print(f"[PXT] no Exness reference price for {_cfg['mt5_symbol']} right now")
             except Exception as e:
                 print(f"[PXT] reference price unavailable: {e}")
         try:

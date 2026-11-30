@@ -9072,6 +9072,32 @@ async def nexora_app_exness_status_handler(request):
     return _napp_json(payload)
 
 
+_EXNESS_KIND_CACHE = {}
+
+
+def _exness_is_demo_sync(account_ref):
+    """True = demo, False = real, None = unknown. Read once per account from Exness and remembered."""
+    if account_ref in _EXNESS_KIND_CACHE:
+        return _EXNESS_KIND_CACHE[account_ref]
+    try:
+        if not _is_exness_ref(account_ref) or _is_pxt_ref(account_ref):
+            return None
+        b = _exness_broker_sync(account_ref)
+        if not b:
+            return None
+        code, d = b._call("GET", f"/v1/configuration/accounts/{b.account_id}/account")
+        if code != 200 or not isinstance(d, dict):
+            return None
+        t = " ".join(str(d.get(k, "")) for k in ("account_type", "type", "account_kind", "mode")).lower()
+        if not t.strip():
+            return None
+        val = ("demo" in t) or ("trial" in t) or ("contest" in t)
+        _EXNESS_KIND_CACHE[account_ref] = val
+        return val
+    except Exception:
+        return None
+
+
 async def _napp_exness_status_build(synth):
     """The status payload as a dict, or None if the database can't be read."""
     _napp_exness_prune_jobs()
@@ -9098,7 +9124,7 @@ async def _napp_exness_status_build(synth):
 
     flip_open = None
     if row and row.get("bot_choice") == "account_flip" and connected:
-        flip_open = await asyncio.to_thread(_napp_exness_flip_open_sync, uid)
+        flip_open = await asyncio.to_thread(_napp_exness_flip_open_sync, synth)
 
     used, uok = await asyncio.to_thread(_napp_exness_unlinks_used_sync, synth)
     return {
@@ -9123,6 +9149,7 @@ async def _napp_exness_status_build(synth):
             "name": row.get("account_name") if row else None,
             "balance": balance,
             "reachable": reachable,
+            "demo": (await asyncio.to_thread(_exness_is_demo_sync, row["metaapi_account_id"])) if (connected and active_sub) else None,
         },
         "connect": {"state": job.get("state"), "message": job.get("message")},
         "free": True,
@@ -9762,7 +9789,7 @@ async def _napp_exness_connect_job(synth, number, password, server, name, replac
             _napp_exness_spawn(deprovision_mt5_account(account_id))
             _napp_exness_jobs.pop(synth, None)
             return
-        if replace_old_id and await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
+        if replace_old_id and await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
             # An Account Flip stack opened while connecting: swapping now would
             # leave it unmanaged. Drop the new account and keep the old one.
             await asyncio.to_thread(resolve_pending_mt5_provisioning, pending_id, "failed")
@@ -9861,7 +9888,7 @@ async def _napp_exness_connect_checked(synth, number, password, server, name, re
     if old_id and str(row.get("account_number")) == number and (row.get("server") or "") == server:
         return _napp_ex_reply("already_connected", extra={})
     if old_id and row.get("bot_choice") == "account_flip":
-        if await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
+        if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
             return _napp_ex_reply("flip_trade_open")
     # The account must belong to this client under SpiritFX's Exness link.
     _, email_v, _ = await asyncio.to_thread(_napp_exness_verified_sync, synth)
@@ -9931,7 +9958,7 @@ async def nexora_app_exness_connect_api_handler(request):
         if expiry and datetime.utcnow() < expiry:
             return _napp_ex_reply("already_connected")
     if row and row.get("bot_choice") == "account_flip" and old_id:
-        if await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
+        if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
             return _napp_ex_reply("flip_trade_open")
 
     # The account must belong to this client under SpiritFX's Exness link.

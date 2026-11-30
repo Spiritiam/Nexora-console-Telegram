@@ -3709,7 +3709,9 @@ def _mlema_ml_dir(kind, key, cfg, h1, h4, d1, when):
         if e is None:
             return None
         ev[d] = e
-    return "BUY" if ev["BUY"] >= ev["SELL"] else "SELL"
+    side = "BUY" if ev["BUY"] >= ev["SELL"] else "SELL"
+    thr = ML_EV_THRESHOLD if kind == "exness" else ML_EV_THRESHOLD_SYNTHETIC
+    return side, float(ev[side]), thr
 
 
 def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
@@ -3762,13 +3764,16 @@ def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
     mlside = {}
     for i, d, a in entries:
         mlside[i] = ml_at(cc[i]["time"] + 300)
-    out = {"ema": [], "agree": [], "disagree": [], "ml": [], "n_entries": len(entries), "n_ml_known": sum(1 for v in mlside.values() if v)}
+    out = {"ema": [], "agree": [], "disagree": [], "ml": [], "ml_pos": [], "ml_neg": [], "ml_thr": [], "ml_belowthr": [],
+           "combo_all": [], "combo_all_ema": [], "combo_all_ml": [], "combo_pos": [], "combo_thr": [],
+           "n_entries": len(entries), "n_ml_known": sum(1 for v in mlside.values() if v)}
+    mside = {i: (v[0] if v else None) for i, v in mlside.items()}
     for mode in ("ema", "agree", "disagree"):
         nxt = 0
         for i, d, a in entries:
             if i < nxt:
                 continue
-            m = mlside.get(i)
+            m = mside.get(i)
             if mode == "agree" and m != d:
                 continue
             if mode == "disagree" and (m is None or m == d):
@@ -3777,19 +3782,55 @@ def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
             if oc:
                 out[mode].append(oc == "TP")
             nxt = j + 1
+    # ML alone, once an hour, split by the model's own predicted edge
     nxt = 0
     for i in range(320, n - 2):
         tc = cc[i]["time"] + 300
         if i < nxt or int(tc) % 3600 > 150:
             continue
-        m = ml_at(tc)
+        r = ml_at(tc)
         a = ema_trend.atr(cc[i - 60:i + 1])
-        if not m or not a:
+        if not r or not a:
             continue
+        m, evc, thr = r
         oc, j = sim(i, m, a)
         if oc:
-            out["ml"].append(oc == "TP")
+            w = oc == "TP"
+            out["ml"].append(w)
+            out["ml_pos" if evc >= 0 else "ml_neg"].append(w)
+            out["ml_thr" if evc >= thr else "ml_belowthr"].append(w)
         nxt = j + 1
+    # EMA first; when the EMA is silent the ML model steps in at the top of the hour (as live today = combo_all),
+    # or only when its predicted edge is positive (combo_pos) / above the model's own cut-off (combo_thr)
+    emap = {i: (d, a) for i, d, a in entries}
+    for name in ("combo_all", "combo_pos", "combo_thr"):
+        nxt = 0
+        for i in range(320, n - 2):
+            if i < nxt:
+                continue
+            src = d = a = None
+            if i in emap:
+                src, (d, a) = "ema", emap[i]
+            else:
+                tc = cc[i]["time"] + 300
+                if int(tc) % 3600 > 150:
+                    continue
+                r = ml_at(tc)
+                aa = ema_trend.atr(cc[i - 60:i + 1])
+                if not r or not aa:
+                    continue
+                m, evc, thr = r
+                if name == "combo_pos" and evc < 0:
+                    continue
+                if name == "combo_thr" and evc < thr:
+                    continue
+                src, d, a = "ml", m, aa
+            oc, j = sim(i, d, a)
+            if oc:
+                out[name].append(oc == "TP")
+                if name == "combo_all":
+                    out["combo_all_" + src].append(oc == "TP")
+            nxt = j + 1
     return out
 
 
@@ -3798,7 +3839,7 @@ def _mlema_summary(by_key):
     for kind in ("all", "exness", "deriv"):
         row = {}
         ent = known = 0
-        for mode in ("ema", "agree", "disagree", "ml"):
+        for mode in ("ema", "agree", "disagree", "ml", "ml_pos", "ml_neg", "ml_thr", "ml_belowthr", "combo_all", "combo_all_ema", "combo_all_ml", "combo_pos", "combo_thr"):
             w = [x for k, r in by_key.items() if kind == "all" or k.split(":")[0] == kind for x in r[mode]]
             row[mode] = {"n": len(w), "win_pct": round(100.0 * sum(w) / len(w), 1) if w else None}
         for k, r in by_key.items():

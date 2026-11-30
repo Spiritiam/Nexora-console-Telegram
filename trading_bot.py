@@ -3711,7 +3711,7 @@ def _mlema_ml_dir(kind, key, cfg, h1, h4, d1, when):
         ev[d] = e
     side = "BUY" if ev["BUY"] >= ev["SELL"] else "SELL"
     thr = ML_EV_THRESHOLD if kind == "exness" else ML_EV_THRESHOLD_SYNTHETIC
-    return side, float(ev[side]), thr
+    return side, float(ev[side]), thr, sl_d, tp_d
 
 
 def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
@@ -3792,7 +3792,7 @@ def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
         a = ema_trend.atr(cc[i - 60:i + 1])
         if not r or not a:
             continue
-        m, evc, thr = r
+        m, evc, thr = r[:3]
         oc, j = sim(i, m, a)
         if oc:
             w = oc == "TP"
@@ -3819,7 +3819,7 @@ def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
                 aa = ema_trend.atr(cc[i - 60:i + 1])
                 if not r or not aa:
                     continue
-                m, evc, thr = r
+                m, evc, thr = r[:3]
                 if name == "combo_pos" and evc < 0:
                     continue
                 if name == "combo_thr" and evc < thr:
@@ -3916,6 +3916,173 @@ async def run_mlema_replay(context):
     except Exception as e:
         print(f"[MLEMA REPLAY] save failed: {e}", flush=True)
     print(f"[MLEMA REPLAY] done: {json.dumps({k: v for k, v in summ.items() if k != 'notes'})[:1500]}", flush=True)
+
+
+
+def _mlema2_walk(kind, key, cfg, c5, h1, h4, d1):
+    """ML model alone, once an hour: each hour the model picks BUY or SELL with a predicted edge. Variants test (a) only when
+    the predicted edge is positive and (b) only when the side agrees with the 50 EMA (price above it for buys, below for sells),
+    on the 1-hour chart and/or the 5-minute chart. Two exit styles: atr = stop 1.5 ATR / target 3 ATR (1:2), live = the
+    signal's own stop and target distances. One trade at a time per variant, 24h max."""
+    import ema_trend
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+    if any(x["time"] is None for x in cc[-5:]):
+        return None
+    H1 = [(_mlema_ts(x.get("time")), x) for x in h1]
+    H4 = [(_mlema_ts(x.get("time")), x) for x in h4]
+    D1 = [(_mlema_ts(x.get("time")), x) for x in d1]
+    n = len(cc)
+    closes = [x["close"] for x in cc]
+    e50_5 = ema_trend.ema(closes, 50)
+    cache = {}
+
+    def ml_at(tclose):
+        a = [x for t, x in H1 if t is not None and t + 3600 <= tclose][-210:]
+        b = [x for t, x in H4 if t is not None and t + 14400 <= tclose][-60:]
+        d = [x for t, x in D1 if t is not None and t + 86400 <= tclose][-10:]
+        if len(a) < 100:
+            return None, None
+        ck = (len(a), a[-1]["close"])
+        if ck not in cache:
+            e1 = ema_trend.ema([float(x["close"]) for x in a], 50)
+            cache[ck] = (_mlema_ml_dir(kind, key, cfg, a, b, d, datetime.utcfromtimestamp(tclose)),
+                         (float(a[-1]["close"]), e1[-1] if e1 else None))
+        return cache[ck]
+
+    def sim(i, d, sl_d, tp_d):
+        entry = cc[i]["close"]
+        sl = entry - sl_d if d == "BUY" else entry + sl_d
+        tp = entry + tp_d if d == "BUY" else entry - tp_d
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            if (lo <= sl) if d == "BUY" else (hi >= sl):
+                return False, j
+            if (hi >= tp) if d == "BUY" else (lo <= tp):
+                return True, j
+        return None, i + 288
+
+    # every hourly decision once
+    dec = []
+    for i in range(320, n - 2):
+        tc = cc[i]["time"] + 300
+        if int(tc) % 3600 > 150:
+            continue
+        r, h1v = ml_at(tc)
+        a = ema_trend.atr(cc[i - 60:i + 1])
+        if not r or not a or not h1v or h1v[1] is None:
+            continue
+        m, evc, thr, sl_d, tp_d = r
+        c = closes[i]
+        ok5 = (c > e50_5[i]) if m == "BUY" else (c < e50_5[i])
+        ok1 = (h1v[0] > h1v[1]) if m == "BUY" else (h1v[0] < h1v[1])
+        dec.append({"i": i, "m": m, "pos": evc > 0, "ok5": ok5, "ok1": ok1, "atr": a, "sl": sl_d, "tp": tp_d})
+    modes = {
+        "ml_all": lambda x: True,
+        "ml_positive": lambda x: x["pos"],
+        "ml_ema50_1h": lambda x: x["ok1"],
+        "ml_ema50_5m": lambda x: x["ok5"],
+        "ml_positive_ema50_1h": lambda x: x["pos"] and x["ok1"],
+        "ml_positive_ema50_5m": lambda x: x["pos"] and x["ok5"],
+        "ml_positive_ema50_both": lambda x: x["pos"] and x["ok1"] and x["ok5"],
+    }
+    out = {"n_decisions": len(dec)}
+    for name, cond in modes.items():
+        for style in ("atr", "live"):
+            nxt, res = 0, []
+            for x in dec:
+                if x["i"] < nxt or not cond(x):
+                    continue
+                if style == "atr":
+                    w, j = sim(x["i"], x["m"], 1.5 * x["atr"], 3.0 * x["atr"])
+                    rr = 2.0
+                else:
+                    w, j = sim(x["i"], x["m"], x["sl"], x["tp"])
+                    rr = x["tp"] / x["sl"] if x["sl"] else 2.0
+                if w is not None:
+                    res.append((w, rr))
+                nxt = j + 1
+            out[f"{name}|{style}"] = res
+    return out
+
+
+def _mlema2_summary(by_key):
+    out = {}
+    for kind in ("all", "exness", "deriv"):
+        row = {}
+        names = {k for r in by_key.values() for k in r if k != "n_decisions"}
+        for nm in sorted(names):
+            t = [x for k, r in by_key.items() if kind == "all" or k.split(":")[0] == kind for x in r.get(nm, [])]
+            if t:
+                row[nm] = {"n": len(t), "win_pct": round(100.0 * sum(1 for w, _ in t if w) / len(t), 1),
+                           "breakeven_pct": round(100.0 * sum(1 / (1 + rr) for _, rr in t) / len(t), 1)}
+        out[kind] = row
+    return out
+
+
+async def run_mlema2_replay(context):
+    """One-off TEST (MLEMA2_REPLAY=1): ML model alone, only when its predicted edge is positive, optionally with a 50 EMA
+    side filter (1-hour and/or 5-minute). Saves to mlema_replay. Does not touch live trading."""
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/mlema_replay?select=id&note=like.*EMA50*&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[MLEMA2 REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[MLEMA2 REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlema2_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(h1)} 1h candles, {r['n_decisions']} hourly decisions")
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            c5 = await deriv_get_candles(sym, 300, 5000)
+            await asyncio.sleep(2)
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            await asyncio.sleep(2)
+            d1 = await deriv_get_candles(sym, 86400, 60)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlema2_walk, "deriv", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(h1)} 1h candles, {r['n_decisions']} hourly decisions")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = "ML model alone, hourly; variants: predicted edge positive, 50 EMA side filter (1h / 5m). atr exit = stop 1.5 ATR / target 3 ATR; live exit = the signal's own stop/target distances; 24h max; one trade at a time"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "ML-only + EMA50 replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[MLEMA2 REPLAY] save failed: {e}", flush=True)
+    print(f"[MLEMA2 REPLAY] done ({len(notes)} instruments)", flush=True)
 
 
 
@@ -38723,6 +38890,8 @@ def main():
         job_queue.run_once(run_pat_replay, when=150, name="pat_replay")
     if os.getenv("MLEMA_REPLAY", "0") == "1":
         job_queue.run_once(run_mlema_replay, when=150, name="mlema_replay")
+    if os.getenv("MLEMA2_REPLAY", "0") == "1":
+        job_queue.run_once(run_mlema2_replay, when=150, name="mlema2_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

@@ -3918,6 +3918,49 @@ async def run_mlema_replay(context):
     print(f"[MLEMA REPLAY] done: {json.dumps({k: v for k, v in summ.items() if k != 'notes'})[:1500]}", flush=True)
 
 
+# ------------------------------------------------------------------ PrimeXBT (PXTrader 2.0 Trade API)
+# Ed25519-signed REST: https://api.primexbt.com/v3/trading . Key id + base64 PKCS#8 secret. Read-only helpers first.
+PXT_BASE = "https://api.primexbt.com"
+
+
+def _pxt_call(key_id, secret_b64, method, path, body=None, timeout=20):
+    """One signed PrimeXBT request. Returns (http_status, parsed_json_or_text)."""
+    from cryptography.hazmat.primitives.serialization import load_der_private_key
+    priv = load_der_private_key(base64.b64decode(secret_b64), password=None)
+    payload = json.dumps(body, separators=(",", ":")).encode() if body is not None else b""
+    ts = str(int(time.time() * 1000))
+    msg = "\n".join([method, path, "", ts, hashlib.sha256(payload).hexdigest()]).encode()
+    headers = {"X-API-KEY": key_id, "X-API-TIMESTAMP": ts,
+               "X-API-SIGNATURE": base64.b64encode(priv.sign(msg)).decode()}
+    if payload:
+        headers["Content-Type"] = "application/json"
+    r = requests.request(method, PXT_BASE + path, data=payload or None, headers=headers, timeout=timeout)
+    try:
+        return r.status_code, r.json()
+    except Exception:
+        return r.status_code, r.text[:300]
+
+
+async def run_pxtest(context):
+    """One-off read-only check of a PrimeXBT demo key (env PXTEST=1, PXT_KEY, PXT_SECRET). Never places an order."""
+    key, sec = os.environ.get("PXT_KEY", ""), os.environ.get("PXT_SECRET", "")
+    if not key or not sec:
+        return
+    try:
+        st, m = await asyncio.to_thread(_pxt_call, key, sec, "GET", "/v3/trading/metrics")
+        logger.info(f"[PXT TEST] metrics http={st} -> {json.dumps(m)[:700] if not isinstance(m, str) else m}")
+        st, pos = await asyncio.to_thread(_pxt_call, key, sec, "GET", "/v3/trading/positions")
+        logger.info(f"[PXT TEST] positions http={st} -> {json.dumps(pos)[:300] if not isinstance(pos, str) else pos}")
+        st, cat = await asyncio.to_thread(_pxt_call, key, sec, "POST", "/v3/trading/settings", {})
+        if isinstance(cat, dict):
+            blob = json.dumps(cat)
+            logger.info(f"[PXT TEST] settings http={st} len={len(blob)} head={blob[:1500]}")
+        else:
+            logger.info(f"[PXT TEST] settings http={st} -> {cat}")
+    except Exception as e:
+        logger.info(f"[PXT TEST] error: {type(e).__name__}: {e}")
+
+
 async def run_zdebug(context):
     """One-off (ZDEBUG=<pair key>): records the 5-minute zones, levels and recent candles the zone gate sees for one pair. Read-only."""
     key = os.getenv("ZDEBUG", "").strip().lower()
@@ -39688,6 +39731,8 @@ def main():
         job_queue.run_once(run_mlkl_replay, when=150, name="mlkl_replay")
     if os.getenv("ZDEBUG", ""):
         job_queue.run_once(run_zdebug, when=60, name="zdebug")
+    if os.environ.get("PXTEST"):
+        job_queue.run_once(run_pxtest, when=75, name="pxtest")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
 

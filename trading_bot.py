@@ -3953,8 +3953,13 @@ async def run_pxtest(context):
         print(f"[PXT TEST] positions http={st} -> {json.dumps(pos)[:300] if not isinstance(pos, str) else pos}")
         st, cat = await asyncio.to_thread(_pxt_call, key, sec, "POST", "/v3/trading/settings", {})
         if isinstance(cat, dict):
-            blob = json.dumps(cat)
-            print(f"[PXT TEST] settings http={st} len={len(blob)} head={blob[:1500]}")
+            syms = cat.get("symbols") or []
+            print(f"[PXT TEST] settings http={st} total_symbols={len(syms)} categories={sorted(set(str(x.get('category')) for x in syms))}")
+            keys = ("XAU", "XAG", "OIL", "WTI", "BRENT", "CRUDE", "BTC", "GOLD", "SILVER", "EUR", "GBP", "JPY")
+            for x in syms:
+                sy = str(x.get("symbol", "")).upper()
+                if any(k in sy for k in keys) and x.get("marketType") != "CRYPTO" or sy.startswith("BTC/"):
+                    print("[PXT TEST] SYM " + json.dumps({k: x.get(k) for k in ("symbol", "description", "category", "marketType", "priceScale", "minPriceStep", "minQty", "maxQty", "qtyStep", "maxLeverage", "tradingHours")}))
         else:
             print(f"[PXT TEST] settings http={st} -> {cat}")
     except Exception as e:

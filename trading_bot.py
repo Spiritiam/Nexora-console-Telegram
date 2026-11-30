@@ -7762,6 +7762,14 @@ _APP_CONFIG_DEFAULT = {
                   "footnote": "Partner offer. Trading involves risk.", "max_per_week": 3, "min_gap_hours": 24},
         "edu": {"enabled": True, "button": "View offer"},
     },
+    # Build 19 keys (all optional):
+    #  strings  = {"original wording": "new wording"}  - any fixed wording anywhere in the app (also input hints and pop-up toasts)
+    #  patterns = [{"match": "regex", "replace": "text with $1"}]  - wording that has live values, e.g. "Your MetaTrader accounts \\((\\d+)\\)" -> "Your accounts ($1)"
+    #  order    = {"home": ["banner","blocks","autotrade","stats","signals","academy","news"], "learn": ["progress","certification","status_live","ai_tutor","courses"]}
+    #  auto_order = ["exness","deriv","prop"]  - order of the Auto-Trade cards
+    #  theme    = {"dark": {"accent": "#14C9A8"}, "light": {...}}  - colours: bg, surface, card, cardHigh, border, textPrimary, textSecondary, textDisabled, accent, accentDeep, accentSoft, onAccent, profit, loss, warn, info (shown after the app is reopened)
+    #  links    = {"img:assets/img/no-live.png": "https://..."}  - swap any picture bundled in the app
+    #  page blocks also accept {"type":"list","items":[{"title","text","icon","action"}]} and {"type":"web","url":"https://...","h":400}
     # Any app text can be overridden here by key. Keys in use: home.autotrade.*, auto.mode.*,
     # onb.headline1/headline2/sub/register/login/trust.title/trust.sub/cert.title/cert.sub/pill1-3/store.ios.big/small/store.android.big/small,
     # earn.title/headline/sub/total/tasks/complete/task.1-9, levels.title/sub/continue/beginner.name/tag/b1/b2/advanced.name/tag/b1/b2,

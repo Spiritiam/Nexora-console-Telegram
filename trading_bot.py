@@ -4388,7 +4388,7 @@ def _zones_5m(cc, atr):
                     if cc[m]["close"] < bot:
                         inv = m
                         break
-                zones.append({"k": "D", "top": top, "bot": bot, "c": j, "inv": inv})
+                zones.append({"k": "D", "top": top, "bot": bot, "c": j, "inv": inv, "b": k})
                 last["D"] = j
         k = max(w, key=lambda t: cc[t]["high"])
         if cc[j]["close"] < cc[j]["open"] and cc[k]["high"] - cc[j]["close"] >= 2.5 * a and j - last["S"] > 5 and k < j:
@@ -4399,7 +4399,7 @@ def _zones_5m(cc, atr):
                     if cc[m]["close"] > top:
                         inv = m
                         break
-                zones.append({"k": "S", "top": top, "bot": bot, "c": j, "inv": inv})
+                zones.append({"k": "S", "top": top, "bot": bot, "c": j, "inv": inv, "b": k})
                 last["S"] = j
     return zones
 
@@ -5124,11 +5124,24 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
             if side == "SELL" and z["k"] == "D" and z["bot"] < price and price - z["top"] < 1.0 * a:
                 out["at"], out["blocked"] = False, f"demand zone {z['bot']:.3f}-{z['top']:.3f} right below"
                 return out
+    def _origin(z):
+        # A real turning zone: its base is at (or within 0.25 ATR of) the extreme of the 2 hours before it - the low for demand,
+        # the high for supply - so it is where the move started, not a small pause in the middle of a move. ZONE_ORIGIN=0 turns this off.
+        if os.getenv("ZONE_ORIGIN", "1") != "1":
+            return True
+        b = z.get("b")
+        if b is None or b < 6:
+            return True
+        lo, hi = max(0, b - 24), b
+        if z["k"] == "D":
+            return z["bot"] <= min(cc[t]["low"] for t in range(lo, hi)) + 0.25 * a
+        return z["top"] >= max(cc[t]["high"] for t in range(lo, hi)) - 0.25 * a
+
     for z in zs:
-        if side == "BUY" and z["k"] == "D" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
+        if side == "BUY" and z["k"] == "D" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a and _origin(z):
             out["at"], out["where"], out["zone"] = True, "demand zone", (z["bot"], z["top"])
             return out
-        if side == "SELL" and z["k"] == "S" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
+        if side == "SELL" and z["k"] == "S" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a and _origin(z):
             out["at"], out["where"], out["zone"] = True, "supply zone", (z["bot"], z["top"])
             return out
     lv, _a = tf.levels(n - 1)

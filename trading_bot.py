@@ -1165,11 +1165,35 @@ async def notify_admin_of_scheduled_signal_failure(pair_keyword, reason):
 # platform signals, Account Flip, aggressive) run unchanged on Exness.
 # ---------------------------------------------------------------------------
 EXNESS_REF_PREFIX = "exness:"
+PXT_REF_PREFIX = "pxt:"      # PrimeXBT API accounts ride the same broker-API flow as Exness
 _EXNESS_BROKERS = {}
 
 
+def _is_pxt_ref(account_ref):
+    return str(account_ref or "").startswith(PXT_REF_PREFIX)
+
+
 def _is_exness_ref(account_ref):
-    return str(account_ref or "").startswith(EXNESS_REF_PREFIX)
+    r = str(account_ref or "")
+    return r.startswith(EXNESS_REF_PREFIX) or r.startswith(PXT_REF_PREFIX)
+
+
+def _pxt_broker_sync(account_ref):
+    try:
+        import pxt_api
+        acct = str(account_ref)[len(PXT_REF_PREFIX):]
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?account_id=eq.{acct}&select=*&limit=1",
+                         headers=sb_headers(), timeout=10)
+        rows = r.json() if r.status_code == 200 else []
+        if not rows:
+            return None
+        row = rows[0]
+        b = pxt_api.PXTBroker(row["api_key"], decrypt_credential(row["secret_encrypted"]), acct)
+        _EXNESS_BROKERS[account_ref] = b
+        return b
+    except Exception as e:
+        print(f"[PXT] could not load credentials for {account_ref}: {type(e).__name__}")
+        return None
 
 
 def _exness_broker_sync(account_ref):
@@ -1177,6 +1201,8 @@ def _exness_broker_sync(account_ref):
     broker = _EXNESS_BROKERS.get(account_ref)
     if broker:
         return broker
+    if _is_pxt_ref(account_ref):
+        return _pxt_broker_sync(account_ref)
     try:
         acct = str(account_ref)[len(EXNESS_REF_PREFIX):]
         r = requests.get(
@@ -1207,6 +1233,13 @@ async def _exness_call(account_ref, method_name, *args, **kwargs):
 def _exness_forget_credentials_sync(account_ref):
     """Unlinking an Exness-API account: delete the stored API key + secret."""
     _EXNESS_BROKERS.pop(account_ref, None)
+    if _is_pxt_ref(account_ref):
+        try:
+            requests.delete(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?account_id=eq.{str(account_ref)[len(PXT_REF_PREFIX):]}",
+                            headers=sb_headers(), timeout=10)
+        except Exception as e:
+            print(f"[PXT] could not delete stored credentials: {type(e).__name__}")
+        return
     try:
         acct = str(account_ref)[len(EXNESS_REF_PREFIX):]
         requests.delete(f"{SUPABASE_URL}/rest/v1/exness_api_accounts?account_number=eq.{acct}",
@@ -3960,6 +3993,16 @@ async def run_pxtest(context):
                 sy = str(x.get("symbol", "")).upper()
                 if any(k in sy for k in keys) and x.get("marketType") != "CRYPTO" or sy.startswith("BTC/"):
                     print("[PXT TEST] SYM " + json.dumps({k: x.get(k) for k in ("symbol", "description", "category", "marketType", "priceScale", "minPriceStep", "minQty", "maxQty", "qtyStep", "maxLeverage", "tradingHours")}))
+            # Cost-check only (no orders): what does 0.01 lot look like on each of our instruments?
+            import pxt_api as _pa
+            for pair, sy in _pa.PXT_SYMBOLS.items():
+                try:
+                    q = float(_pa._contract(sy)) * 0.01
+                    st2, imp = await asyncio.to_thread(_pxt_call, key, sec, "POST", "/v3/trading/orders/market/impact",
+                                                       {"symbol": sy, "side": "BUY", "qty": q})
+                    print(f"[PXT TEST] IMPACT {pair} {sy} qty={q} http={st2} -> {json.dumps(imp)[:420]}")
+                except Exception as e:
+                    print(f"[PXT TEST] IMPACT {pair} failed: {type(e).__name__}")
         else:
             print(f"[PXT TEST] settings http={st} -> {cat}")
     except Exception as e:
@@ -9250,7 +9293,24 @@ async def nexora_app_primexbt_connect_handler(request):
             "user_id": str(synth), "account_id": acct, "api_key": key,
             "secret_encrypted": encrypt_credential(secret), "last_ok_at": datetime.utcnow().isoformat()})
         return r.status_code in (200, 201, 204)
+    row, rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    if not rok:
+        return _napp_json({"message": "Could not check your account right now. Please try again."}, 503)
+    old_ref = (row or {}).get("metaapi_account_id")
+    if old_ref and not _is_pxt_ref(old_ref):
+        return _napp_json({"message": "You already have an auto-trade account linked. Disconnect it first, then connect PrimeXBT."}, 400)
     if not await asyncio.to_thread(_store):
+        return _napp_json({"message": "Could not save your connection right now. Please try again."}, 503)
+    import pxt_api
+    _EXNESS_BROKERS.pop(f"{PXT_REF_PREFIX}{acct}", None)
+    try:
+        await asyncio.to_thread(upsert_mt5_autotrade_account, synth, {
+            "account_number": acct, "account_name": "PrimeXBT", "server": "PrimeXBT API",
+            "encrypted_password": None, "metaapi_account_id": f"{PXT_REF_PREFIX}{acct}",
+            "symbol_map": None, "is_active": pxt_api.trading_enabled(), "trading_paused": False,
+            "subscription_expires_at": "2099-12-31T00:00:00+00:00"})
+    except Exception as e:
+        print(f"[PXT CONNECT] account row save failed for {synth}: {type(e).__name__}")
         return _napp_json({"message": "Could not save your connection right now. Please try again."}, 503)
     print(f"[PXT CONNECT] connected {synth} account={acct} demo={not m.get('realMoney', True)}")
     return _napp_json({"connected": True, "message": "PrimeXBT connected.", "account": acct,
@@ -9262,6 +9322,13 @@ async def nexora_app_primexbt_disconnect_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
     if err:
         return err
+    row, _rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    if row and _is_pxt_ref(row.get("metaapi_account_id")):
+        await asyncio.to_thread(lambda: requests.patch(
+            f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?user_id=eq.{synth}", headers=sb_headers(), timeout=10,
+            json={"metaapi_account_id": None, "account_number": None, "encrypted_password": None,
+                  "server": None, "account_name": None, "symbol_map": None, "is_active": False}))
+        _EXNESS_BROKERS.pop(row["metaapi_account_id"], None)
     await asyncio.to_thread(lambda: requests.delete(
         f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?user_id=eq.{synth}", headers=sb_headers(), timeout=10))
     return _napp_json({"connected": False, "message": "Disconnected"})

@@ -3948,17 +3948,17 @@ async def run_pxtest(context):
         return
     try:
         st, m = await asyncio.to_thread(_pxt_call, key, sec, "GET", "/v3/trading/metrics")
-        logger.info(f"[PXT TEST] metrics http={st} -> {json.dumps(m)[:700] if not isinstance(m, str) else m}")
+        print(f"[PXT TEST] metrics http={st} -> {json.dumps(m)[:700] if not isinstance(m, str) else m}")
         st, pos = await asyncio.to_thread(_pxt_call, key, sec, "GET", "/v3/trading/positions")
-        logger.info(f"[PXT TEST] positions http={st} -> {json.dumps(pos)[:300] if not isinstance(pos, str) else pos}")
+        print(f"[PXT TEST] positions http={st} -> {json.dumps(pos)[:300] if not isinstance(pos, str) else pos}")
         st, cat = await asyncio.to_thread(_pxt_call, key, sec, "POST", "/v3/trading/settings", {})
         if isinstance(cat, dict):
             blob = json.dumps(cat)
-            logger.info(f"[PXT TEST] settings http={st} len={len(blob)} head={blob[:1500]}")
+            print(f"[PXT TEST] settings http={st} len={len(blob)} head={blob[:1500]}")
         else:
-            logger.info(f"[PXT TEST] settings http={st} -> {cat}")
+            print(f"[PXT TEST] settings http={st} -> {cat}")
     except Exception as e:
-        logger.info(f"[PXT TEST] error: {type(e).__name__}: {e}")
+        print(f"[PXT TEST] error: {type(e).__name__}: {e}")
 
 
 async def run_zdebug(context):

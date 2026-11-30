@@ -7507,7 +7507,7 @@ async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket
         return None, _napp_json({"error": "auth", "message": "Please log in again."}, 401)
     now = time.time()
     if limit_per_min is not None:   # None = no counting at all (unlinking)
-        hk = f"{bucket}:{user_key}" if bucket else user_key   # own counter per action when a bucket is given
+        hk = f"{bucket or request.path}:{user_key}"   # each endpoint has its own counter, so status calls on one card never block another card or Connect
         hits = [t for t in _napp_deriv_hits.get(hk, []) if now - t < 60]
         if len(hits) >= limit_per_min:
             return None, _napp_json({"error": "slow_down", "message": "Too many requests. Wait a minute."}, 429)

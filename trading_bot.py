@@ -7801,6 +7801,97 @@ _HOME_BANNERS_DEFAULT = [
 ]
 
 
+_PXT_OFF_KEY = "primexbt_off"
+_pxt_off_cache = {"v": False, "t": 0.0}
+
+
+def _pxt_off_sync():
+    """True when the PrimeXBT 'remove everywhere' switch is on (app_push_state row 'primexbt_off' = '1'). Cached 15 s."""
+    import time as _t
+    if _t.time() - _pxt_off_cache["t"] < 15:
+        return _pxt_off_cache["v"]
+    v = str(_napp_state_get(_PXT_OFF_KEY) or "").strip() == "1"
+    _pxt_off_cache.update(v=v, t=_t.time())
+    return v
+
+
+def _pxt_strip_slides(slides):
+    out = [m for m in slides if isinstance(m, dict)
+           and str(m.get("broker", "")).lower() != "primexbt" and str(m.get("id", "")).lower() != "primexbt"]
+    return out or [{"id": "exness", "broker": "exness"}]
+
+
+def _pxt_strip_config(cfg):
+    """Everything PrimeXBT in the app config switched off: Auto-Trade card, strip, prompt, pop-up, education banners, campaigns."""
+    dis = cfg.get("auto_disabled")
+    dis = [str(x).lower() for x in dis] if isinstance(dis, list) else []
+    if "primexbt" not in dis:
+        dis.append("primexbt")
+    cfg["auto_disabled"] = dis
+    ads = cfg.get("ads") if isinstance(cfg.get("ads"), dict) else {}
+    for k in ("prompt", "popup", "edu"):
+        ads.setdefault(k, {})
+        ads[k] = dict(ads[k], enabled=False)
+    ads.setdefault("strip", {})
+    ads["strip"] = dict(ads["strip"], brokers=["exness"])
+    cfg["ads"] = ads
+    if isinstance(cfg.get("campaigns"), list):
+        cfg["campaigns"] = [c for c in cfg["campaigns"]
+                            if not (isinstance(c, dict) and str(c.get("broker", "")).lower() == "primexbt")]
+    return cfg
+
+
+def _pxt_disconnect_all_sync():
+    """Disconnect every PrimeXBT user: wipe their account rows and delete the stored keys. Positions already open stay open on their PrimeXBT account."""
+    n = 0
+    try:
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?metaapi_account_id=like.pxt:*&select=user_id,metaapi_account_id",
+                         headers=sb_headers(), timeout=15)
+        rows = r.json() if r.status_code == 200 else []
+        for row in rows:
+            requests.patch(f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?user_id=eq.{row['user_id']}", headers=sb_headers(), timeout=10,
+                           json={"metaapi_account_id": None, "account_number": None, "encrypted_password": None,
+                                 "server": None, "account_name": None, "symbol_map": None, "is_active": False})
+            _EXNESS_BROKERS.pop(row.get("metaapi_account_id"), None)
+            n += 1
+        k = requests.get(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?select=user_id", headers=sb_headers(), timeout=15)
+        for row in (k.json() if k.status_code == 200 else []):
+            requests.delete(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?user_id=eq.{row['user_id']}", headers=sb_headers(), timeout=10)
+    except Exception as e:
+        print(f"[PXT OFF] sweep error {type(e).__name__}: {e}")
+    return n
+
+
+async def run_pxt_off_sweep(context):
+    """Every minute: while the switch is on, keep every PrimeXBT connection disconnected."""
+    if not await asyncio.to_thread(_pxt_off_sync):
+        return
+    n = await asyncio.to_thread(_pxt_disconnect_all_sync)
+    if n:
+        print(f"[PXT OFF] disconnected {n} PrimeXBT account(s) and deleted their stored keys")
+
+
+async def primexbt_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only. /primexbt off = remove PrimeXBT everywhere and disconnect everyone; /primexbt on = bring it back."""
+    if not update.message or not ADMIN_USER_ID or str(update.message.from_user.id) != str(ADMIN_USER_ID):
+        return
+    arg = context.args[0].lower() if context.args else ""
+    if arg in ("off", "remove"):
+        await asyncio.to_thread(_napp_state_set, _PXT_OFF_KEY, "1")
+        _pxt_off_cache.update(v=True, t=0.0)
+        n = await asyncio.to_thread(_pxt_disconnect_all_sync)
+        await update.message.reply_text(
+            f"PrimeXBT is OFF everywhere (app card, ads, banners, pop-ups). Disconnected {n} account(s) and deleted their stored keys. "
+            "Positions already open stay open on the users' PrimeXBT accounts. /primexbt on brings it back.")
+    elif arg in ("on", "restore"):
+        await asyncio.to_thread(_napp_state_set, _PXT_OFF_KEY, "0")
+        _pxt_off_cache.update(v=False, t=0.0)
+        await update.message.reply_text("PrimeXBT is back ON in the app. Users must connect again.")
+    else:
+        on = not await asyncio.to_thread(_pxt_off_sync)
+        await update.message.reply_text(f"PrimeXBT is {'ON' if on else 'OFF'}. Use /primexbt off or /primexbt on.")
+
+
 async def nexora_app_home_banners_handler(request):
     """Home page banner slides for the SpiritFX Academy app. Edit the app_push_state row 'home_banners' (JSON list) to change them without an app update."""
     slides = _HOME_BANNERS_DEFAULT
@@ -7812,6 +7903,8 @@ async def nexora_app_home_banners_handler(request):
                 slides = j
     except Exception as e:
         print(f"[APP BANNERS] {type(e).__name__}: {e}")
+    if await asyncio.to_thread(_pxt_off_sync):
+        slides = _pxt_strip_slides(slides)
     return _napp_json({"slides": slides})
 
 
@@ -7955,6 +8048,9 @@ async def nexora_app_config_handler(request):
                     slides = j["slides"]
     except Exception as e:
         print(f"[APP CONFIG] {type(e).__name__}: {e}")
+    if await asyncio.to_thread(_pxt_off_sync):
+        slides = _pxt_strip_slides(slides)
+        cfg = _pxt_strip_config(cfg)
     cfg["slides"] = slides
     return _napp_json(cfg)
 
@@ -9248,6 +9344,9 @@ async def nexora_app_primexbt_status_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
     if err:
         return err
+    if await asyncio.to_thread(_pxt_off_sync):
+        return _napp_json({"connected": False, "available": False, "settings": {},
+                           "message": "PrimeXBT auto-trading is no longer available."})
     row = await asyncio.to_thread(_pxt_row_sync, synth)
     if not row:
         return _napp_json({"connected": False, "available": True, "settings": {}})
@@ -9270,6 +9369,8 @@ async def nexora_app_primexbt_connect_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True)
     if err:
         return err
+    if await asyncio.to_thread(_pxt_off_sync):
+        return _napp_json({"message": "PrimeXBT auto-trading is no longer available."}, 403)
     body = await _napp_exness_body(request)
     if body is None:
         return _napp_json({"message": "Invalid request."}, 400)
@@ -38141,6 +38242,7 @@ async def catch_up_missed_signals(app):
                 BotCommand("discoversymbols", "Look up real Deriv symbol codes"),
                 BotCommand("broadcast", "DM a message to every bot user"),
                 BotCommand("channels", "Turn channel posting ON or OFF"),
+                BotCommand("primexbt", "Remove PrimeXBT everywhere (off) or restore it (on)"),
                 BotCommand("broadcastchannels", "Post a message to all 3 channels"),
                 BotCommand("milestone", "Post a milestone announcement with CTA button"),
                 BotCommand("backfillmlfeatures", "Backfill ML features for old forex signals"),
@@ -39738,6 +39840,7 @@ def main():
     app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(TypeHandler(Update, _channel_force_for_admin), group=-1)
     app.add_handler(CommandHandler("channels", channels_command))
+    app.add_handler(CommandHandler("primexbt", primexbt_command))
     app.add_handler(CallbackQueryHandler(channels_callback, pattern=r"^chsw_"))
     app.add_handler(CommandHandler("broadcastchannels", broadcastchannels_command))
     app.add_handler(CommandHandler("backfillmlfeatures", backfillmlfeatures_command))
@@ -39949,6 +40052,7 @@ def main():
         job_queue.run_once(run_zdebug, when=60, name="zdebug")
     if os.environ.get("PXTEST"):
         job_queue.run_once(run_pxtest, when=75, name="pxtest")
+    job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
 

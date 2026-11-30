@@ -8029,7 +8029,7 @@ _APP_CONFIG_DEFAULT = {
     # edit_profile, language_list, leaderboard, levels, notifications, performance_analytics, pip_calculator, status,
     # trade_journal, economic_calendar, earn_sfx_tokens, creator_studio, deposit_korapay, new_signal, new_signal_details,
     # copytrading_onboarding, copytrading_signals, copytrading_subscribe, home, new_main. Middle slots: autotrade_mid,
-    # exness_mid, primexbt_mid, prop_mid, deriv_mid, signals_mid, learn_mid. Signals, learn, menu and ai also have _bottom.
+    # exness_mid, primexbt_mid, prop_mid, deriv_mid, signals_mid, learn_mid. Pop-up sheets: create_forex_account_top/_bottom, locked_course_*, modal_*, task_*. Signals, learn, menu and ai also have _bottom.
     # Extra screen targets for buttons: screen:exness, screen:primexbt, screen:deriv, screen:prop.
     "slots": {},
     # Blocks shown on the Home screen under the broker banner (same block types as pages).

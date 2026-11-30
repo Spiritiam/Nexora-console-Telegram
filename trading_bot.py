@@ -5101,7 +5101,7 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
     if not r:
         return None
     side, ev, thr, sl_d, tp_d = r
-    out = {"side": side, "ev": ev, "pos": ev > 0, "at": None, "where": None}
+    out = {"side": side, "ev": ev, "pos": ev > 0, "at": None, "where": None, "zone": None, "blocked": None}
     closed = c5[:-1]
     cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
            "low": float(x["low"]), "close": float(x["close"])} for x in closed]
@@ -5113,14 +5113,23 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
     if not a:
         return out
     price = float(c5[-1]["close"])
-    for z in _zones_5m(cc, tf.atr):
-        if z["c"] > n - 4 or z["inv"] < n or n - z["c"] > 300:
-            continue
+    zs = [z for z in _zones_5m(cc, tf.atr) if not (z["c"] > n - 4 or z["inv"] < n or n - z["c"] > 300)]
+    # Opposing zone right in the way (a supply zone overlapping or within 1 ATR above a BUY, a demand zone for a SELL):
+    # the trade would run straight into it, so this pair is skipped. ZONE_BLOCK_OPP=0 turns this check off.
+    if os.getenv("ZONE_BLOCK_OPP", "1") == "1":
+        for z in zs:
+            if side == "BUY" and z["k"] == "S" and z["top"] > price and z["bot"] - price < 1.0 * a:
+                out["at"], out["blocked"] = False, f"supply zone {z['bot']:.3f}-{z['top']:.3f} right above"
+                return out
+            if side == "SELL" and z["k"] == "D" and z["bot"] < price and price - z["top"] < 1.0 * a:
+                out["at"], out["blocked"] = False, f"demand zone {z['bot']:.3f}-{z['top']:.3f} right below"
+                return out
+    for z in zs:
         if side == "BUY" and z["k"] == "D" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
-            out["at"], out["where"] = True, "demand zone"
+            out["at"], out["where"], out["zone"] = True, "demand zone", (z["bot"], z["top"])
             return out
         if side == "SELL" and z["k"] == "S" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
-            out["at"], out["where"] = True, "supply zone"
+            out["at"], out["where"], out["zone"] = True, "supply zone", (z["bot"], z["top"])
             return out
     lv, _a = tf.levels(n - 1)
     for l in lv:
@@ -5151,7 +5160,10 @@ async def _zone_gate(key, cfg):
             if res:
                 res["ok"] = bool(res["pos"] and res["at"])
                 print(f"[ZONE GATE] {key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
-                      f"5m {res['where'] or 'not at a zone'} -> {'OK' if res['ok'] else 'no'}", flush=True)
+                      f"5m {res['where'] or 'not at a zone'}"
+                      + (f" {res['zone'][0]:.3f}-{res['zone'][1]:.3f}" if res.get("zone") else "")
+                      + (f" | BLOCKED: {res['blocked']}" if res.get("blocked") else "")
+                      + f" -> {'OK' if res['ok'] else 'no'}", flush=True)
     except Exception as e:
         print(f"[ZONE GATE] {key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
     _ZG_CACHE[key] = (slot, res)

@@ -9424,6 +9424,55 @@ def _pxt_metrics_sync(key_id, secret_b64):
                    "with the Trade permission, and that you copied the Key ID and the secret fully.")
 
 
+def _pxt_verify_mode():
+    """'open' = collect the email and accept it (no referral check yet); 'closed' = nobody can verify
+    until the referral check is switched on. Set with the PXT_VERIFY_MODE variable on Railway."""
+    m = (os.environ.get("PXT_VERIFY_MODE") or "open").strip().lower()
+    return m if m in ("open", "closed") else "open"
+
+
+def _pxt_verified_sync(synth):
+    """(verified, email) for this app user. Separate table: nothing shared with Exness verification."""
+    try:
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/pxt_verified_users?user_id=eq.{synth}&select=email,status",
+                         headers=sb_headers(), timeout=10)
+        rows = r.json() if r.status_code == 200 else []
+        if rows and rows[0].get("status") == "verified":
+            return True, rows[0].get("email")
+    except Exception as e:
+        print(f"[PXT VERIFY] lookup failed: {type(e).__name__}")
+    return False, None
+
+
+@_napp_ex_guard
+async def nexora_app_primexbt_verify_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=30, allow_killed=True, bucket="pxt_verify")
+    if err:
+        return err
+    if await asyncio.to_thread(_pxt_off_sync):
+        return _napp_json({"message": "PrimeXBT auto-trading is no longer available."}, 403)
+    body = await _napp_exness_body(request)
+    if body is None:
+        return _napp_json({"message": "Invalid request."}, 400)
+    email = str(body.get("email", "")).strip().lower()
+    if not re.fullmatch(r"[a-z0-9._+\-]{1,64}@[a-z0-9.\-]+\.[a-z]{2,}", email) or len(email) > 120:
+        return _napp_json({"verified": False, "result": "invalid_email",
+                           "message": "Enter the email you used to register on PrimeXBT."}, 200)
+    if _pxt_verify_mode() == "closed":
+        return _napp_json({"verified": False, "result": "unavailable",
+                           "message": "PrimeXBT verification is not open yet. Please try again soon."}, 200)
+
+    def _save():
+        h = {**sb_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/pxt_verified_users?on_conflict=user_id", headers=h, timeout=10,
+                          json={"user_id": str(synth), "email": email, "status": "verified"})
+        return r.status_code in (200, 201, 204)
+    if not await asyncio.to_thread(_save):
+        return _napp_json({"message": "Could not save that right now. Please try again."}, 503)
+    print(f"[PXT VERIFY] verified app user {synth} (mode={_pxt_verify_mode()})")
+    return _napp_json({"verified": True, "result": "verified", "message": "Verified."})
+
+
 @_napp_ex_guard
 async def nexora_app_primexbt_status_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=60, allow_killed=True, bucket="pxt_status")
@@ -9434,7 +9483,9 @@ async def nexora_app_primexbt_status_handler(request):
                            "message": "PrimeXBT auto-trading is no longer available."})
     row = await asyncio.to_thread(_pxt_row_sync, synth)
     if not row:
-        return _napp_json({"connected": False, "available": True, "settings": {}})
+        _v, _ve = await asyncio.to_thread(_pxt_verified_sync, synth)
+        return _napp_json({"connected": False, "available": True, "settings": {},
+                           "verified": _v, "email": _ve, "verify_mode": _pxt_verify_mode()})
     ok, m = await asyncio.to_thread(_pxt_metrics_sync, row["api_key"], decrypt_credential(row["secret_encrypted"]))
     mrow, _mrok = await asyncio.to_thread(_napp_exness_row_sync, _pxt_id(synth))
     out = {"connected": True, "available": True, "account": row.get("account_id"),
@@ -9462,6 +9513,9 @@ async def nexora_app_primexbt_connect_handler(request):
         return err
     if await asyncio.to_thread(_pxt_off_sync):
         return _napp_json({"message": "PrimeXBT auto-trading is no longer available."}, 403)
+    _v, _ve = await asyncio.to_thread(_pxt_verified_sync, synth)
+    if not _v:
+        return _napp_json({"message": "Verify your PrimeXBT email first. Update the app if you do not see that step."}, 403)
     body = await _napp_exness_body(request)
     if body is None:
         return _napp_json({"message": "Invalid request."}, 400)
@@ -11127,6 +11181,7 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/exness/config", nexora_app_exness_config_handler)
     webhook_app.router.add_post("/api/nexora/exness/disconnect", nexora_app_exness_disconnect_handler)
     webhook_app.router.add_get("/api/nexora/primexbt/status", nexora_app_primexbt_status_handler)
+    webhook_app.router.add_post("/api/nexora/primexbt/verify", nexora_app_primexbt_verify_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/connect", nexora_app_primexbt_connect_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/disconnect", nexora_app_primexbt_disconnect_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/config", nexora_app_primexbt_config_handler)

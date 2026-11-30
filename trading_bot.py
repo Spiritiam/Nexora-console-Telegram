@@ -10155,10 +10155,123 @@ async def nexora_app_exness_config_handler(request):
     if not verified and not (action in ("pause",) and row):
         return _napp_json({"error": "not_verified", "message": "Verify your Exness account first."}, 403)
 
-    res = await _napp_config_logic(synth, row, body, action)
-    if not isinstance(res, dict):
-        return res
-    fields, done = res["fields"], res["done"]
+    fields, done = None, ""
+    bad = lambda m: _napp_json({"error": "bad_request", "message": m}, 400)
+
+    if action in ("pause", "resume"):
+        if not row:
+            return bad("Set up Auto-Trade first.")
+        fields = {"trading_paused": action == "pause"}
+        done = ("Auto-Trade paused. No new trades will open; trades already open are left alone."
+                if action == "pause" else "Auto-Trade resumed.")
+
+    elif action in ("strategy", "size"):
+        cur_flip = bool(row and row.get("bot_choice") == "account_flip")
+        # Changing anything while an Account Flip stack is open would
+        # change how that live stack is managed - wait until it closes.
+        if cur_flip:
+            if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
+                return _napp_json({"error": "flip_open", "message":
+                                   "Your Account Flip trade is still open. You can change this once it closes."}, 409)
+
+        def _sizing(existing_ok=True):
+            """Lot or risk % for the non-flip modes. Anything not sent
+            keeps the saved value (or a safe default)."""
+            rm = body.get("risk_mode")
+            if rm is None:
+                rm = row.get("risk_mode") if (existing_ok and row and row.get("risk_mode") in ("lot", "percent")) else "lot"
+            if rm == "lot":
+                if "lot_size" in body:
+                    lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
+                else:
+                    lot = float((row or {}).get("lot_size") or 0.01)
+                return None if lot is None else {"risk_mode": "lot", "lot_size": lot}
+            if rm == "percent":
+                if "risk_percent" in body:
+                    rp = _napp_exness_num(body, "risk_percent", NAPP_EXNESS_RISK_MIN, NAPP_EXNESS_RISK_MAX)
+                else:
+                    rp = float((row or {}).get("risk_percent") or 1.0)
+                return None if rp is None else {"risk_mode": "percent", "risk_percent": rp}
+            return None
+
+        if action == "size":
+            if cur_flip:
+                base = _napp_exness_num(body, "flip_base_lot", NAPP_EXNESS_FLIP_MIN, NAPP_EXNESS_FLIP_MAX)
+                if base is None:
+                    return bad(f"Starting lot must be {NAPP_EXNESS_FLIP_MIN} to {NAPP_EXNESS_FLIP_MAX}.")
+                d = get_account_flip_defaults(row.get("pair_choice"), base)
+                fields = {"flip_base_lot": base, **d}
+                done = "Starting lot updated."
+            else:
+                if not row or not row.get("bot_choice"):
+                    return bad("Pick how Auto-Trade should trade first.")
+                fields = _sizing()
+                if not fields:
+                    return bad(f"Lot size must be {NAPP_EXNESS_LOT_MIN} to {NAPP_EXNESS_LOT_MAX}, "
+                               f"risk {NAPP_EXNESS_RISK_MIN}% to {NAPP_EXNESS_RISK_MAX}%.")
+                done = "Trade size updated. It applies to the next trade."
+        else:
+            mode = body.get("mode")
+            pair = body.get("pair")
+            if mode in ("follow_channel", "copy_channel"):
+                sz = _sizing(existing_ok=not cur_flip)
+                if not sz:
+                    return bad("Set a valid lot size or risk %.")
+                fields = {"bot_choice": mode, "pair_choice": None, **sz}
+            elif mode == "bot":
+                bot_key = body.get("bot")
+                if not mt5_bot_pair_ok(bot_key, pair):
+                    return bad("Pick a bot and one of its pairs.")
+                sz = _sizing(existing_ok=not cur_flip)
+                if not sz:
+                    return bad("Set a valid lot size or risk %.")
+                fields = {"bot_choice": bot_key, "pair_choice": pair, **sz}
+            elif mode == "account_flip":
+                return bad("Account Flip has been updated. Pick it from the bot list.")
+                if pair not in MT5_AUTOTRADE_PAIRS:
+                    return bad("Pick the pair Account Flip should trade.")
+                if body.get("accepted") is not True:
+                    return bad("Please accept the Account Flip risk notice.")
+                base = _napp_exness_num(body, "flip_base_lot", NAPP_EXNESS_FLIP_MIN, NAPP_EXNESS_FLIP_MAX)
+                if base is None:
+                    return bad(f"Starting lot must be {NAPP_EXNESS_FLIP_MIN} to {NAPP_EXNESS_FLIP_MAX}.")
+                d = get_account_flip_defaults(pair, base)
+                fields = {"bot_choice": "account_flip", "pair_choice": pair, "risk_mode": "account_flip",
+                          "flip_base_lot": base, "flip_disclaimer_accepted": True, **d}
+            else:
+                return bad("Pick a mode.")
+            if fields.get("bot_choice") in SC_MODES or fields.get("bot_choice") == "account_flip":
+                fields["tp_override_pips"] = None  # no take profit on trailing bots
+                _old_sl = (row or {}).get("sl_override_pips")
+                if _old_sl is not None and float(_old_sl) < SC_MIN_CUSTOM_SL_PIPS:
+                    fields["sl_override_pips"] = None
+            done = "Mode updated."
+
+    elif action == "sltp":
+        fields = {}
+        _bot_now = (row or {}).get("bot_choice")
+        _is_sc = _bot_now in SC_MODES or _bot_now == "account_flip"
+        if _is_sc and body.get("tp_pips") not in (None, "", 0):
+            return bad("Aggressive Scalper and Account Flip use a trailing stop, so they have no take profit.")
+        if _is_sc:
+            body = dict(body, tp_pips=None)
+        for key, col in (("sl_pips", "sl_override_pips"), ("tp_pips", "tp_override_pips")):
+            if key not in body:
+                continue
+            if body.get(key) is None:
+                fields[col] = None
+                continue
+            v = _napp_exness_num(body, key, NAPP_EXNESS_PIPS_MIN, NAPP_EXNESS_PIPS_MAX, 1)
+            if v is None:
+                return bad(f"Pips must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g}, or empty to use Nexora's own.")
+            if _is_sc and col == "sl_override_pips" and v < SC_MIN_CUSTOM_SL_PIPS:
+                return bad(f"The stop loss can be no lower than {SC_MIN_CUSTOM_SL_PIPS} pips on this bot.")
+            fields[col] = v
+        if not fields:
+            return bad("Nothing to change.")
+        done = "Stop loss / take profit saved. It applies to the next trade."
+    else:
+        return bad("Unknown action.")
 
     try:
         await asyncio.to_thread(upsert_mt5_autotrade_account, synth, fields)

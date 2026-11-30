@@ -8032,6 +8032,14 @@ _APP_CONFIG_DEFAULT = {
     # exness_mid, primexbt_mid, prop_mid, deriv_mid, signals_mid, learn_mid. Pop-up sheets: create_forex_account_top/_bottom, locked_course_*, modal_*, task_*. Signals, learn, menu and ai also have _bottom.
     # Extra screen targets for buttons: screen:exness, screen:primexbt, screen:deriv, screen:prop.
     "slots": {},
+    # New block types for pages, slots and home_blocks: stats(items [{label,value,color green|amber|red}]), table(rows [[..]]),
+    # progress(label,value 0-100), accordion(items [{title,text}]), chart(kind line|bar,title,values [..],labels [..],h),
+    # form(form_id,title,fields [{key,label,type text|number|email|multiline}],submit_label,success): answers are saved in
+    # app_form_submissions. web(url,h) embeds any page we host (anything else we need).
+    # Hide or restyle a part of an existing page: "sections": {"exness.how": {"hidden": true}} or
+    # {"padding": 8, "bg": "#112233", "radius": 16}. Ids: autotrade.header, autotrade.steps, autotrade.exness,
+    # autotrade.primexbt, autotrade.deriv, autotrade.prop, exness.how, primexbt.how, deriv.how, prop.how.
+    "sections": {},
     # Blocks shown on the Home screen under the broker banner (same block types as pages).
     "home_blocks": [],
     # Extra tiles in the More menu: {"label": "Webinar", "icon": "star", "action": "page:webinar"}.
@@ -9432,6 +9440,37 @@ def _pxt_metrics_sync(key_id, secret_b64):
     print(f"[PXT CONNECT] key rejected http={st}")
     return False, ("PrimeXBT did not accept this key. Check that the key was made on a PXTrader 2.0 account "
                    "with the Trade permission, and that you copied the Key ID and the secret fully.")
+
+
+@_napp_ex_guard
+async def nexora_app_form_submit_handler(request):
+    """Answers from a form block our server defined in the app. Saved under the form_id; nothing else happens."""
+    synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True, bucket="app_form")
+    if err:
+        return err
+    body = await _napp_exness_body(request)
+    if body is None:
+        return _napp_json({"message": "Invalid request."}, 400)
+    form_id = str(body.get("form_id", "")).strip()
+    vals = body.get("values")
+    if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,60}", form_id) or not isinstance(vals, dict) or not vals or len(vals) > 20:
+        return _napp_json({"message": "Could not read that form."}, 400)
+    clean = {}
+    for k, v in vals.items():
+        k = str(k)[:60]
+        clean[k] = str(v)[:1000]
+    if not any(clean.values()):
+        return _napp_json({"message": "Please fill in the form first."}, 400)
+
+    def _save():
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/app_form_submissions", timeout=10,
+                          headers={**sb_headers(), "Prefer": "return=minimal"},
+                          json={"user_id": str(synth), "form_id": form_id, "answers": clean})
+        return r.status_code in (200, 201, 204)
+    if not await asyncio.to_thread(_save):
+        return _napp_json({"message": "Could not save that right now. Please try again."}, 503)
+    print(f"[APP FORM] {form_id} from {synth}")
+    return _napp_json({"ok": True, "message": "Received."})
 
 
 def _pxt_verify_mode():
@@ -11193,6 +11232,7 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/exness/config", nexora_app_exness_config_handler)
     webhook_app.router.add_post("/api/nexora/exness/disconnect", nexora_app_exness_disconnect_handler)
     webhook_app.router.add_get("/api/nexora/primexbt/status", nexora_app_primexbt_status_handler)
+    webhook_app.router.add_post("/api/nexora/form/submit", nexora_app_form_submit_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/verify", nexora_app_primexbt_verify_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/connect", nexora_app_primexbt_connect_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/disconnect", nexora_app_primexbt_disconnect_handler)

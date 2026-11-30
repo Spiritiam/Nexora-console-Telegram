@@ -4086,6 +4086,263 @@ async def run_mlema2_replay(context):
 
 
 
+class _KLTF:
+    """One timeframe's closed candles with ATR and swing pivots, for the key-level (support/resistance) test."""
+    def __init__(self, cs, period):
+        import bisect
+        self.bisect = bisect
+        rows = []
+        for x in cs or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None:
+                rows.append((t, float(x["high"]), float(x["low"]), float(x["close"])))
+        rows.sort()
+        self.end = [r[0] + period for r in rows]
+        self.hi = [r[1] for r in rows]
+        self.lo = [r[2] for r in rows]
+        self.cl = [r[3] for r in rows]
+        n = len(rows)
+        self.atr = [None] * n
+        a = None
+        trs = []
+        for i in range(1, n):
+            tr = max(self.hi[i] - self.lo[i], abs(self.hi[i] - self.cl[i - 1]), abs(self.lo[i] - self.cl[i - 1]))
+            trs.append(tr)
+            if len(trs) == 14:
+                a = sum(trs) / 14
+            elif len(trs) > 14:
+                a = (a * 13 + tr) / 14
+            self.atr[i] = a
+        K = 3
+        self.pidx, self.ppx = [], []
+        pts = []
+        for j in range(K, n - K):
+            if self.hi[j] == max(self.hi[j - K:j + K + 1]):
+                pts.append((j, self.hi[j]))
+            if self.lo[j] == min(self.lo[j - K:j + K + 1]):
+                pts.append((j, self.lo[j]))
+        pts.sort()
+        self.pidx = [p[0] for p in pts]
+        self.ppx = [p[1] for p in pts]
+        self._cache = {}
+
+    def upto(self, tclose):
+        return self.bisect.bisect_right(self.end, tclose) - 1
+
+    def levels(self, u):
+        """Key levels known at closed bar u: clusters of at least 2 swing highs/lows (within 0.3 ATR) in the last 250 bars."""
+        if u < 60 or self.atr[u] is None:
+            return [], None
+        if u in self._cache:
+            return self._cache[u]
+        a = self.atr[u]
+        lo_i = self.bisect.bisect_left(self.pidx, u - 250)
+        hi_i = self.bisect.bisect_right(self.pidx, u - 3)
+        px = sorted(self.ppx[lo_i:hi_i])
+        out, grp = [], []
+        for p in px:
+            if grp and p - grp[-1] > 0.3 * a:
+                if len(grp) >= 2:
+                    out.append(sum(grp) / len(grp))
+                grp = []
+            grp.append(p)
+        if len(grp) >= 2:
+            out.append(sum(grp) / len(grp))
+        self._cache[u] = (out, a)
+        return out, a
+
+
+def _kl_flags(tf, tclose, close, side):
+    """-> (at_right, at_wrong, room) for entering `side` at `close`: sitting on a support (buy) / resistance (sell),
+    sitting on the opposite kind of level (control), and no opposing level within 1.5 ATR ahead."""
+    u = tf.upto(tclose)
+    lv, a = tf.levels(u)
+    if a is None:
+        return None
+    d = [close - l for l in lv]
+    sup = any(-0.1 * a <= x <= 0.5 * a for x in d)      # price sitting on / just above a level
+    res = any(-0.5 * a <= x <= 0.1 * a for x in d)      # price sitting on / just below a level
+    if side == "BUY":
+        room = not any(-1.5 * a <= x < -0.1 * a for x in d)
+        return sup, res, room
+    room = not any(0.1 * a < x <= 1.5 * a for x in d)
+    return res, sup, room
+
+
+def _mlkl_walk(kind, key, cfg, c5, c15, h1, h4, d1):
+    """ML model (hourly), only when its predicted edge is positive, with key levels (support/resistance built from repeated swing
+    highs/lows) read on the 5-minute, 15-minute or 1-hour chart. Variants: kl_at = wait inside that ML hour for price to sit on a level
+    of the right kind (support for buys, resistance for sells); kl_room = enter at once but only with no opposing level within
+    1.5 ATR ahead; kl_at_room = both; kl_wrong = control, waits for the WRONG kind of level. Exits: atr (1.5 / 3 ATR) and live
+    (the signal's own stop/target). 24h max, one trade at a time per variant."""
+    import ema_trend
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+    if any(x["time"] is None for x in cc[-5:]):
+        return None
+    H1 = [(_mlema_ts(x.get("time")), x) for x in h1]
+    H4 = [(_mlema_ts(x.get("time")), x) for x in h4]
+    D1 = [(_mlema_ts(x.get("time")), x) for x in d1]
+    n = len(cc)
+    tfs = {"5m": _KLTF(cc, 300), "15m": _KLTF(c15 or [], 900), "1h": _KLTF(h1, 3600)}
+    cache = {}
+
+    def ml_at(tclose):
+        a = [x for t, x in H1 if t is not None and t + 3600 <= tclose][-210:]
+        b = [x for t, x in H4 if t is not None and t + 14400 <= tclose][-60:]
+        d = [x for t, x in D1 if t is not None and t + 86400 <= tclose][-10:]
+        if len(a) < 100:
+            return None
+        ck = (len(a), a[-1]["close"])
+        if ck not in cache:
+            cache[ck] = _mlema_ml_dir(kind, key, cfg, a, b, d, datetime.utcfromtimestamp(tclose))
+        return cache[ck]
+
+    def sim(i, d, sl_d, tp_d):
+        entry = cc[i]["close"]
+        sl = entry - sl_d if d == "BUY" else entry + sl_d
+        tp = entry + tp_d if d == "BUY" else entry - tp_d
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            if (lo <= sl) if d == "BUY" else (hi >= sl):
+                return False, j
+            if (hi >= tp) if d == "BUY" else (lo <= tp):
+                return True, j
+        return None, i + 288
+
+    dec = []
+    for i in range(320, n - 2):
+        tc = cc[i]["time"] + 300
+        if int(tc) % 3600 > 150:
+            continue
+        r = ml_at(tc)
+        a = ema_trend.atr(cc[i - 60:i + 1])
+        if not r or not a:
+            continue
+        m, evc, thr, sl_d, tp_d = r
+        if evc > 0:
+            dec.append({"i": i, "m": m, "atr": a, "sl": sl_d, "tp": tp_d})
+    fl_cache = {}
+
+    def flags(tfn, j, side):
+        k = (tfn, j, side)
+        if k not in fl_cache:
+            fl_cache[k] = _kl_flags(tfs[tfn], cc[j]["time"] + 300, cc[j]["close"], side)
+        return fl_cache[k]
+
+    out = {"n_decisions": len(dec)}
+    plan = [("ml_positive", None, None)]
+    for tfn in ("5m", "15m", "1h"):
+        for var in ("kl_at", "kl_room", "kl_at_room", "kl_wrong"):
+            plan.append((tfn + "|" + var, tfn, var))
+    for name, tfn, var in plan:
+        for style in ("atr", "live"):
+            nxt, res = 0, []
+            for x in dec:
+                j0 = x["i"]
+                if var in (None, "kl_room"):
+                    cand = [j0]
+                else:
+                    cand = range(j0, min(n - 2, j0 + 12))
+                ent = None
+                for j in cand:
+                    if j < nxt:
+                        continue
+                    if var is None:
+                        ent = j
+                        break
+                    f = flags(tfn, j, x["m"])
+                    if not f:
+                        continue
+                    at_r, at_w, room = f
+                    ok = {"kl_at": at_r, "kl_room": room, "kl_at_room": at_r and room, "kl_wrong": at_w}[var]
+                    if ok:
+                        ent = j
+                        break
+                if ent is None:
+                    continue
+                if style == "atr":
+                    w, jend = sim(ent, x["m"], 1.5 * x["atr"], 3.0 * x["atr"])
+                    rr = 2.0
+                else:
+                    w, jend = sim(ent, x["m"], x["sl"], x["tp"])
+                    rr = x["tp"] / x["sl"] if x["sl"] else 2.0
+                if w is not None:
+                    res.append((w, rr))
+                nxt = jend + 1
+            out[f"{name}|{style}"] = res
+    return out
+
+
+async def run_mlkl_replay(context):
+    """One-off TEST (MLKL_REPLAY=1): ML model with positive predicted edge + key levels (support/resistance) on 5m / 15m / 1h.
+    Saves to mlema_replay. Does not touch live trading."""
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/mlema_replay?select=id&note=like.*key%20levels*&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[MLKL REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[MLKL REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            c15 = await asyncio.to_thread(get_cached_candles, k, cfg, "15min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlkl_walk, "exness", k, cfg, c5[:-1], c15 or [], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(c15 or [])} 15m / {len(h1)} 1h candles, {r['n_decisions']} positive hourly decisions")
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            c5 = await deriv_get_candles(sym, 300, 5000)
+            await asyncio.sleep(2)
+            c15 = await deriv_get_candles(sym, 900, 5000)
+            await asyncio.sleep(2)
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            await asyncio.sleep(2)
+            d1 = await deriv_get_candles(sym, 86400, 60)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlkl_walk, "deriv", k, cfg, c5[:-1], c15 or [], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(c15 or [])} 15m / {len(h1)} 1h candles, {r['n_decisions']} positive hourly decisions")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = "ML hourly, positive predicted edge only, with key levels (clusters of 2+ swing highs/lows within 0.3 ATR) read on 5m/15m/1h; kl_at = wait in that hour for price on the right kind of level, kl_room = no opposing level within 1.5 ATR, kl_wrong = control (wrong kind of level); atr exit 1.5/3 ATR, live exit = the signal's own stop/target; 24h max; one trade at a time"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "ML positive + key levels replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[MLKL REPLAY] save failed: {e}", flush=True)
+    print(f"[MLKL REPLAY] done ({len(notes)} instruments)", flush=True)
+
+
+
 async def _ema5_decision(kind, key, fetch, fetch_long=None):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -38892,6 +39149,8 @@ def main():
         job_queue.run_once(run_mlema_replay, when=150, name="mlema_replay")
     if os.getenv("MLEMA2_REPLAY", "0") == "1":
         job_queue.run_once(run_mlema2_replay, when=150, name="mlema2_replay")
+    if os.getenv("MLKL_REPLAY", "0") == "1":
+        job_queue.run_once(run_mlkl_replay, when=150, name="mlkl_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

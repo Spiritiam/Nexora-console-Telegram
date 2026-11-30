@@ -3408,7 +3408,53 @@ _EMA5_LOCKS = {}
 _EMA5_LOGGED = {}
 
 
-async def _ema5_decision(kind, key, fetch):
+_REV_DERIV_LONG = {}
+REV_MODE = os.getenv("REV_MODE", "log").lower()    # off = nothing, log = record only (no effect on trades), on = block entries against a turning market
+REV_RULE = os.getenv("REV_RULE", "fresh").lower()  # fresh = 15+30 minute charts newly flipped (a real turn), ladder = 15+30 minute charts agree (even if old), pattern = confirmed double top/bottom or head and shoulders only, either = fresh flip or pattern
+
+
+def _rev_bias(rev):
+    """'DOWN' / 'UP' / None: which way the reversal detector says the market is turning, under REV_RULE."""
+    if not rev:
+        return None
+    lad = rev.get("ladder") if REV_RULE == "ladder" else (rev.get("ladder_fresh") if REV_RULE in ("fresh", "either") else None)
+    pat = {"TOP": "DOWN", "BOTTOM": "UP"}.get(rev.get("pattern")) if REV_RULE in ("pattern", "fresh", "either") else None
+    if REV_RULE == "pattern":
+        return pat
+    if lad and pat and lad != pat:
+        return None
+    return lad or (pat if REV_RULE == "either" else None)
+
+
+async def _rev_attach(kind, key, fetch_long, res):
+    import ema_trend, reversal
+    raw = await fetch_long()
+    if not raw:
+        return None
+    c = ema_trend.closed_only([
+        {"time": x.get("time"), "open": float(x["open"]), "high": float(x["high"]),
+         "low": float(x["low"]), "close": float(x["close"])} for x in raw])
+    out = await asyncio.to_thread(reversal.analyze, c)
+    d = _ema_trend_dir(res)
+    bias = _rev_bias(out)
+    would_block = (d == "BUY" and bias == "DOWN") or (d == "SELL" and bias == "UP")
+    row = {"kind": kind, "key": str(key), "ema_dir": d, "ladder": out["ladder"], "ladder_fresh": out["ladder_fresh"],
+           "pattern": out["pattern"], "would_block": bool(would_block), "mode": REV_MODE,
+           "close": res.get("close"), "atr": res.get("atr"), "detail": out["detail"]}
+
+    def _save():
+        try:
+            requests.post(f"{SUPABASE_URL}/rest/v1/rev_shadow", headers=sb_headers(), json=row, timeout=10)
+        except Exception:
+            pass
+    asyncio.get_running_loop().run_in_executor(None, _save)
+    if would_block or out["ladder_fresh"] or out["pattern"]:
+        print(f"[REV] {kind} {key}: 3EMA {d} | ladder {out['ladder']} fresh {out['ladder_fresh']} pattern {out['pattern']}"
+              f"{' -> WOULD BLOCK' if would_block else ''} (mode {REV_MODE})", flush=True)
+    return out
+
+
+async def _ema5_decision(kind, key, fetch, fetch_long=None):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
     import ema_trend
@@ -3426,6 +3472,13 @@ async def _ema5_decision(kind, key, fetch):
             candles = await fetch()
             if candles:
                 res = await asyncio.to_thread(ema_trend.evaluate, candles)
+                # Reversal detector (REV_MODE=log records only, REV_MODE=on also blocks entries against a turning market).
+                # Looked at only when the 3 EMA would actually give a direction right now, so it costs nothing the rest of the time.
+                if res and REV_MODE in ("log", "on") and fetch_long is not None and _ema_trend_dir(res):
+                    try:
+                        res["rev"] = await _rev_attach(kind, key, fetch_long, res)
+                    except Exception as rex:
+                        print(f"[REV] {kind} {key} failed: {type(rex).__name__}: {str(rex)[:100]}", flush=True)
         except Exception as e:
             print(f"[EMA5] {kind} {key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
         _EMA5_DEC[(kind, key)] = (slot, res)
@@ -3438,13 +3491,24 @@ async def _ema5_decision(kind, key, fetch):
 async def _ema5_exness(pair_key, pair_config):
     async def fetch():
         return await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=300, max_age=(time.time() % 300) + 3)
-    return await _ema5_decision("exness", pair_key, fetch)
+    async def fetch_long():
+        return await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=900, max_age=(time.time() % 300) + 3)
+    return await _ema5_decision("exness", pair_key, fetch, fetch_long)
 
 
 async def _ema5_deriv(index_key, config):
     async def fetch():
         return await get_cached_synthetic_candles(index_key, config["symbol"], "5m", 300, 300)
-    return await _ema5_decision("deriv", index_key, fetch)
+    async def fetch_long():
+        # Deriv is rate-limited (Cloudflare bans our address if we ask too often), so the long history is reused for up to 10 minutes.
+        hit = _REV_DERIV_LONG.get(index_key)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        cs = await get_cached_synthetic_candles(index_key, config["symbol"], "5m", 300, 900)
+        if cs:
+            _REV_DERIV_LONG[index_key] = (time.time(), cs)
+        return cs
+    return await _ema5_decision("deriv", index_key, fetch, fetch_long)
 
 
 # 1-minute burst entry (gold, BTC) for the Aggressive Scalper and Account Flip. BURST_ENTRY_LIVE=0 reverts to the 5-minute EMA entry.
@@ -3838,6 +3902,11 @@ def _ema_trend_dir(e):
     _c, _e25 = e.get("close"), e.get("e25")
     if d and _c is not None and _e25 is not None:
         if (d == "SELL" and _c >= _e25) or (d == "BUY" and _c <= _e25):
+            return None
+    # Reversal detector (REV_MODE=on only): a BUY while the market is turning down, or a SELL while it is turning up, is not given.
+    if d and REV_MODE == "on" and e.get("rev"):
+        _b = _rev_bias(e["rev"])
+        if (d == "BUY" and _b == "DOWN") or (d == "SELL" and _b == "UP"):
             return None
     return d
 

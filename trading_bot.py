@@ -8024,7 +8024,13 @@ _APP_CONFIG_DEFAULT = {
     "pages": {},
     # Blocks placed INSIDE existing pages, same block types as pages. Ids: autotrade_top, autotrade_bottom, exness_top,
     # exness_bottom, primexbt_top, primexbt_bottom, prop_top, prop_bottom, deriv_top, signals_top, learn_top, menu_top,
-    # more_top, ai_top. Extra screen targets for buttons: screen:exness, screen:primexbt, screen:deriv, screen:prop.
+    # more_top, ai_top. Every other page: <page>_top and <page>_bottom with page = login, register, forgot_pwd, reset_pwd,
+    # verify_email, onboarding, course_list, course, course_video_list, forex_class, forex_class_lesson, certificate,
+    # edit_profile, language_list, leaderboard, levels, notifications, performance_analytics, pip_calculator, status,
+    # trade_journal, economic_calendar, earn_sfx_tokens, creator_studio, deposit_korapay, new_signal, new_signal_details,
+    # copytrading_onboarding, copytrading_signals, copytrading_subscribe, home, new_main. Middle slots: autotrade_mid,
+    # exness_mid, primexbt_mid, prop_mid, deriv_mid, signals_mid, learn_mid. Signals, learn, menu and ai also have _bottom.
+    # Extra screen targets for buttons: screen:exness, screen:primexbt, screen:deriv, screen:prop.
     "slots": {},
     # Blocks shown on the Home screen under the broker banner (same block types as pages).
     "home_blocks": [],

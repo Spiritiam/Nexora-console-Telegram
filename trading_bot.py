@@ -10792,6 +10792,38 @@ async def nexora_app_push_prefs_handler(request):
     return _napp_json({"signals_on": r0.get("signals_on", True), "tips_on": r0.get("tips_on", True), "news_on": r0.get("news_on", True)})
 
 
+def _napp_broker_label(cid):
+    """Which broker a push is about, so users with several linked brokers can tell them apart."""
+    try:
+        if _is_pxt_id(cid):
+            return "PrimeXBT"
+        if _is_prop_id(cid):
+            return "Prop Firm"
+        import sys as _sys
+        f = _sys._getframe(2)
+        for _ in range(14):
+            if f is None:
+                break
+            n = f.f_code.co_name.lower()
+            fn = f.f_code.co_filename.lower()
+            if "deriv" in n or "deriv" in fn:
+                return "Deriv"
+            if "mt5" in n or "exness" in n or n.startswith("_xc_"):
+                return "Exness"
+            f = f.f_back
+    except Exception:
+        pass
+    return None
+
+
+def _napp_push_split_for(cid, text):
+    title, body = _napp_push_split(text)
+    lab = _napp_broker_label(cid)
+    if lab and not title.lower().startswith(lab.lower()):
+        title = f"{lab} · {title}"[:80]
+    return title, body
+
+
 class _AppMsg:
     """Stand-in for a sent Telegram message, so engine code that reads
     .message_id / .chat_id after sending keeps working for app users."""
@@ -10817,7 +10849,7 @@ def _napp_install_push_bridge():
         cid = _cid(args, kwargs)
         if _is_app_synth(cid):
             text = kwargs.get("text", args[1] if len(args) > 1 else "")
-            title, body = _napp_push_split(text)
+            title, body = _napp_push_split_for(cid, text)
             asyncio.get_running_loop().run_in_executor(
                 None, _napp_push_send_sync, str(_real_synth(cid)), title, body)
             return _AppMsg(cid, text)
@@ -10827,7 +10859,7 @@ def _napp_install_push_bridge():
         cid = _cid(args, kwargs)
         if _is_app_synth(cid):
             cap = kwargs.get("caption", "")
-            title, body = _napp_push_split(cap)
+            title, body = _napp_push_split_for(cid, cap)
             asyncio.get_running_loop().run_in_executor(
                 None, _napp_push_send_sync, str(_real_synth(cid)), title, body)
             return _AppMsg(cid, cap)
@@ -38457,6 +38489,42 @@ def _walk_signal_candles(sig, candles):
     return {"tp1_t": tp1_t, "final": None, "final_t": None}
 
 
+def _resample_candles(candles, minutes):
+    """Group 5-minute candles into bigger ones (M15, M30, H1, H4)."""
+    buckets = {}
+    for c in candles:
+        t = _candle_dt(c)
+        if t is None:
+            continue
+        key = t.replace(second=0, microsecond=0)
+        mins = key.hour * 60 + key.minute
+        key = key.replace(hour=(mins - mins % minutes) // 60 % 24, minute=(mins - mins % minutes) % 60) if minutes < 1440 else key.replace(hour=0, minute=0)
+        buckets.setdefault(key, []).append((t, c))
+    out = []
+    for k in sorted(buckets):
+        grp = sorted(buckets[k], key=lambda x: x[0])
+        out.append({"time": k, "open": float(grp[0][1]["open"]), "close": float(grp[-1][1]["close"]),
+                    "high": max(float(x[1]["high"]) for x in grp), "low": min(float(x[1]["low"]) for x in grp)})
+    return out
+
+
+def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
+    """Pick the smallest timeframe (M5, M15, M30, H1, H4) where the part after the signal is about
+    10 candles or fewer, so the red/green box stays narrow and the chart reads at a glance."""
+    best = None
+    for mins in (5, 15, 30, 60, 240):
+        cs = candles if mins == 5 else _resample_candles(candles, mins)
+        cs = [c for c in cs if _candle_dt(c) is not None and _candle_dt(c) <= upto_t]
+        after = [c for c in cs if _candle_dt(c) > posted]
+        before = [c for c in cs if _candle_dt(c) <= posted][-pre:]
+        if not before:
+            continue
+        best = before + after
+        if len(after) <= max_after and len(before) >= 20:
+            return best
+    return best
+
+
 async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
@@ -38466,8 +38534,15 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         return False
     try:
         posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
-        keep = [c for c in candles if (_candle_dt(c) is not None and posted - timedelta(minutes=90) <= _candle_dt(c) <= upto_t)]
-        if len(keep) < 8:
+        # More history, so a slower timeframe still has candles before the signal.
+        try:
+            _big = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500)
+            if _big and len(_big) > len(candles):
+                candles = _big
+        except Exception:
+            pass
+        keep = _result_picture_candles(candles, posted, upto_t)
+        if not keep or len(keep) < 8:
             return False
         path = os.path.join(CHART_OUTPUT_DIR, f"result_{sig['id']}_{label}_{int(time.time())}.png")
         entry, sl, tp = float(sig["entry_price"]), float(sig["stop_loss"]), float(sig["take_profit"])

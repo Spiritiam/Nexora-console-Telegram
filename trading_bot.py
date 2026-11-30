@@ -9428,7 +9428,7 @@ def _pxt_verify_mode():
     """'open' = collect the email and accept it (no referral check yet); 'closed' = nobody can verify
     until the referral check is switched on. Set with the PXT_VERIFY_MODE variable on Railway."""
     m = (os.environ.get("PXT_VERIFY_MODE") or "open").strip().lower()
-    return m if m in ("open", "closed") else "open"
+    return m if m in ("open", "closed", "off") else "open"
 
 
 def _pxt_verified_sync(synth):
@@ -9484,6 +9484,8 @@ async def nexora_app_primexbt_status_handler(request):
     row = await asyncio.to_thread(_pxt_row_sync, synth)
     if not row:
         _v, _ve = await asyncio.to_thread(_pxt_verified_sync, synth)
+        if _pxt_verify_mode() == "off":
+            _v = True
         return _napp_json({"connected": False, "available": True, "settings": {},
                            "verified": _v, "email": _ve, "verify_mode": _pxt_verify_mode()})
     ok, m = await asyncio.to_thread(_pxt_metrics_sync, row["api_key"], decrypt_credential(row["secret_encrypted"]))
@@ -9514,7 +9516,7 @@ async def nexora_app_primexbt_connect_handler(request):
     if await asyncio.to_thread(_pxt_off_sync):
         return _napp_json({"message": "PrimeXBT auto-trading is no longer available."}, 403)
     _v, _ve = await asyncio.to_thread(_pxt_verified_sync, synth)
-    if not _v:
+    if not _v and _pxt_verify_mode() != "off":
         return _napp_json({"message": "Verify your PrimeXBT email first. Update the app if you do not see that step."}, 403)
     body = await _napp_exness_body(request)
     if body is None:

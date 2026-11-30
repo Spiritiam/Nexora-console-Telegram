@@ -3486,7 +3486,8 @@ def _rev_replay_one(c):
                 outcome = "TP"
                 break
         if outcome:
-            trades.append({"dir": d, "win": outcome == "TP", "rev": {k: rev[k] for k in ("ladder", "ladder_fresh", "pattern")}})
+            trades.append({"dir": d, "win": outcome == "TP", "rev": {k: rev[k] for k in ("ladder", "ladder_fresh", "pattern")},
+                           "flips": rev["detail"]["flips"]})
             i = j + 1
         else:
             i += 289
@@ -3505,6 +3506,21 @@ def _rev_replay_summary(by_kind):
                 (blk if (t["dir"] == "BUY" and b == "DOWN") or (t["dir"] == "SELL" and b == "UP") else ok).append(t)
             f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
             row[rule] = {"blocked": f(blk), "allowed": f(ok)}
+        # simpler rules: block when that timeframe has flipped the opposite way to the entry
+        for tf in ("m15", "m30", "h1"):
+            blk, ok = [], []
+            for t in trades:
+                fl = (t.get("flips") or {}).get(tf)
+                (blk if (t["dir"] == "BUY" and fl == "DOWN") or (t["dir"] == "SELL" and fl == "UP") else ok).append(t)
+            f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
+            row["flip_" + tf] = {"blocked": f(blk), "allowed": f(ok)}
+        blk, ok = [], []
+        for t in trades:
+            fl = t.get("flips") or {}
+            opp = "DOWN" if t["dir"] == "BUY" else "UP"
+            (blk if fl.get("m15") == opp and fl.get("m30") == opp else ok).append(t)
+        f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
+        row["flip_m15_and_m30"] = {"blocked": f(blk), "allowed": f(ok)}
         out[kind] = row
     return out
 

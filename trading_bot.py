@@ -9466,7 +9466,10 @@ async def nexora_app_primexbt_connect_handler(request):
     import pxt_api
     _EXNESS_BROKERS.pop(f"{PXT_REF_PREFIX}{acct}", None)
     try:
+        _old_row, _ = await asyncio.to_thread(_napp_exness_row_sync, _pxt_id(synth))
+        _fresh = {} if (_old_row and _old_row.get("bot_choice")) else {"bot_choice": None, "pair_choice": None}
         await asyncio.to_thread(upsert_mt5_autotrade_account, _pxt_id(synth), {
+            **_fresh,
             "account_number": acct, "account_name": "PrimeXBT", "server": "PrimeXBT API",
             "encrypted_password": None, "metaapi_account_id": f"{PXT_REF_PREFIX}{acct}",
             "symbol_map": None, "is_active": pxt_api.trading_enabled(), "trading_paused": False,

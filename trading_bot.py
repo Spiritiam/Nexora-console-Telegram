@@ -10369,11 +10369,10 @@ async def nexora_app_prop_config_handler(request):
         return bad("Connect your prop firm account first.")
 
     fields, done = None, ""
-    if action in ("pause", "resume", "strategy", "size", "sltp"):
-        res = await _napp_config_logic(pid, row, body, action)
-        if not isinstance(res, dict):
-            return res
-        fields, done = res["fields"], res["done"]
+    if action in ("pause", "resume"):
+        fields = {"trading_paused": action == "pause"}
+        done = ("Auto-Trade is off. No new trades will open; trades already open are left alone."
+                if action == "pause" else "Auto-Trade is on.")
     elif action == "save":
         # One simple save: how to trade + lot size + optional stop loss / take profit.
         mode = body.get("mode")
@@ -10436,10 +10435,11 @@ async def nexora_app_primexbt_config_handler(request):
         return bad("Connect your PrimeXBT account first.")
 
     fields, done = None, ""
-    if action in ("pause", "resume"):
-        fields = {"trading_paused": action == "pause"}
-        done = ("Auto-Trade is off. No new trades will open; trades already open are left alone."
-                if action == "pause" else "Auto-Trade is on.")
+    if action in ("pause", "resume", "strategy", "size", "sltp"):
+        res = await _napp_config_logic(pid, row, body, action)
+        if not isinstance(res, dict):
+            return res
+        fields, done = res["fields"], res["done"]
     elif action == "save":
         # One simple save: how to trade + lot size + optional stop loss / take profit.
         mode = body.get("mode")

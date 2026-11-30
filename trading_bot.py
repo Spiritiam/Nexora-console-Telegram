@@ -3413,17 +3413,18 @@ REV_MODE = os.getenv("REV_MODE", "log").lower()    # off = nothing, log = record
 REV_RULE = os.getenv("REV_RULE", "fresh").lower()  # fresh = 15+30 minute charts newly flipped (a real turn), ladder = 15+30 minute charts agree (even if old), pattern = confirmed double top/bottom or head and shoulders only, either = fresh flip or pattern
 
 
-def _rev_bias(rev):
-    """'DOWN' / 'UP' / None: which way the reversal detector says the market is turning, under REV_RULE."""
+def _rev_bias(rev, rule=None):
+    """'DOWN' / 'UP' / None: which way the reversal detector says the market is turning, under REV_RULE (or `rule`)."""
     if not rev:
         return None
-    lad = rev.get("ladder") if REV_RULE == "ladder" else (rev.get("ladder_fresh") if REV_RULE in ("fresh", "either") else None)
-    pat = {"TOP": "DOWN", "BOTTOM": "UP"}.get(rev.get("pattern")) if REV_RULE in ("pattern", "fresh", "either") else None
-    if REV_RULE == "pattern":
+    rule = rule or REV_RULE
+    lad = rev.get("ladder") if rule == "ladder" else (rev.get("ladder_fresh") if rule in ("fresh", "either") else None)
+    pat = {"TOP": "DOWN", "BOTTOM": "UP"}.get(rev.get("pattern")) if rule in ("pattern", "fresh", "either") else None
+    if rule == "pattern":
         return pat
     if lad and pat and lad != pat:
         return None
-    return lad or (pat if REV_RULE == "either" else None)
+    return lad or (pat if rule == "either" else None)
 
 
 async def _rev_attach(kind, key, fetch_long, res):
@@ -3452,6 +3453,112 @@ async def _rev_attach(kind, key, fetch_long, res):
         print(f"[REV] {kind} {key}: 3EMA {d} | ladder {out['ladder']} fresh {out['ladder_fresh']} pattern {out['pattern']}"
               f"{' -> WOULD BLOCK' if would_block else ''} (mode {REV_MODE})", flush=True)
     return out
+
+
+def _rev_replay_one(c):
+    """Walk one instrument's 5-minute history bar by bar: wherever the 3 EMA would give a direction, enter at that close
+    (one trade at a time) with a standard test exit (stop 1.5 ATR, target 3 ATR = 1:2, 24 hours max), and note what the
+    reversal detector said at that moment. Returns a list of trade dicts."""
+    import ema_trend, reversal
+    cc = [{"time": 0, "open": float(x["open"]), "high": float(x["high"]), "low": float(x["low"]), "close": float(x["close"])} for x in c]
+    n = len(cc)
+    trades = []
+    i = 320
+    while i < n - 2:
+        res = ema_trend.evaluate(cc[i - 299:i + 1], 300, 10 ** 12)
+        d = _ema_trend_dir(res)
+        if not d or not res.get("atr"):
+            i += 1
+            continue
+        a, entry = res["atr"], cc[i]["close"]
+        rev = reversal.analyze(cc[max(0, i - 899):i + 1])
+        sl = entry - 1.5 * a if d == "BUY" else entry + 1.5 * a
+        tp = entry + 3.0 * a if d == "BUY" else entry - 3.0 * a
+        outcome, j = None, i
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            hit_sl = lo <= sl if d == "BUY" else hi >= sl
+            hit_tp = hi >= tp if d == "BUY" else lo <= tp
+            if hit_sl:
+                outcome = "SL"
+                break
+            if hit_tp:
+                outcome = "TP"
+                break
+        if outcome:
+            trades.append({"dir": d, "win": outcome == "TP", "rev": {k: rev[k] for k in ("ladder", "ladder_fresh", "pattern")}})
+            i = j + 1
+        else:
+            i += 289
+    return trades
+
+
+def _rev_replay_summary(by_kind):
+    out = {}
+    for kind in ("exness", "deriv", "all"):
+        trades = [t for k, ts in by_kind.items() if kind == "all" or k.split(":")[0] == kind for t in ts]
+        row = {"trades": len(trades), "win_pct": round(100.0 * sum(t["win"] for t in trades) / len(trades), 1) if trades else None}
+        for rule in ("fresh", "ladder", "pattern", "either"):
+            blk, ok = [], []
+            for t in trades:
+                b = _rev_bias(t["rev"], rule)
+                (blk if (t["dir"] == "BUY" and b == "DOWN") or (t["dir"] == "SELL" and b == "UP") else ok).append(t)
+            f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
+            row[rule] = {"blocked": f(blk), "allowed": f(ok)}
+        out[kind] = row
+    return out
+
+
+async def run_rev_replay(context):
+    """One-off test (REV_REPLAY=1 on Railway): replay the 3 EMA + reversal detector over about 2 weeks of 5-minute history
+    for every forex/gold/oil/BTC pair and Deriv volatility index, then save the win-rate table to rev_replay."""
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/rev_replay?select=id&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[REV REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[REV REPLAY] starting", flush=True)
+    by_kind, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cs = await asyncio.to_thread(get_cached_candles, k, PAIR_CONFIG[k], "5min", outputsize=5000, force_fresh=True)
+            if cs and len(cs) > 400:
+                tr = await asyncio.to_thread(_rev_replay_one, cs[:-1])
+                by_kind[f"exness:{k}"] = tr
+                notes.append(f"{k}: {len(cs)} candles, {len(tr)} trades")
+            else:
+                notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            cs = await deriv_get_candles(cfg["symbol"], 300, 5000)
+            if cs and len(cs) > 400:
+                tr = await asyncio.to_thread(_rev_replay_one, cs[:-1])
+                by_kind[f"deriv:{k}"] = tr
+                notes.append(f"{k}: {len(cs)} candles, {len(tr)} trades")
+            else:
+                notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _rev_replay_summary(by_kind)
+    summ["notes"] = notes
+    summ["test"] = "stop 1.5 ATR, target 3 ATR (1:2, break-even 33.3%), 24h max, one trade at a time per instrument"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/rev_replay", headers=sb_headers(),
+                                                      json={"note": "3 EMA + reversal detector replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[REV REPLAY] save failed: {e}", flush=True)
+    print(f"[REV REPLAY] done: {json.dumps(summ)[:1500]}", flush=True)
+
 
 
 async def _ema5_decision(kind, key, fetch, fetch_long=None):
@@ -38252,6 +38359,8 @@ def main():
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")
     job_queue.run_repeating(run_bot_migration, interval=600, first=20, name="bot_lineup_migration")
     job_queue.run_repeating(run_trend_alerts, interval=120, first=90, name="trend_alerts")
+    if os.getenv("REV_REPLAY", "0") == "1":
+        job_queue.run_once(run_rev_replay, when=150, name="rev_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

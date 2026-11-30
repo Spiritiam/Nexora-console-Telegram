@@ -5065,6 +5065,91 @@ async def _ema5_pick_pairs(origin_key, scheduled=True, origin_busy=False, bank_o
     return out or (free if origin_busy else [])
 
 
+# ZONE GATE (Nov 30, Henry's instruction): the 1-hour ML model must say BUY/SELL with a positive predicted edge, AND price must be at
+# a key level on the 5-minute chart (BUY: demand zone or support, SELL: supply zone or resistance). Nothing else: no candle close or
+# rejection candle needed. If the asked pair is not lined up, the signal goes to another pair that is. ZONE_GATE_LIVE=0 restores the old flow.
+ZONE_GATE_LIVE = os.getenv("ZONE_GATE_LIVE", "1") == "1"
+_ZG_CACHE = {}
+
+
+def _zone_gate_calc(key, cfg, h1, h4, d1, c5):
+    r = _mlema_ml_dir("exness", key, cfg, h1, h4, d1, datetime.utcnow())
+    if not r:
+        return None
+    side, ev, thr, sl_d, tp_d = r
+    out = {"side": side, "ev": ev, "pos": ev > 0, "at": None, "where": None}
+    closed = c5[:-1]
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in closed]
+    if len(cc) < 100 or any(x["time"] is None for x in cc):
+        return out
+    tf = _KLTF(cc, 300)
+    n = len(cc)
+    a = tf.atr[n - 1]
+    if not a:
+        return out
+    price = float(c5[-1]["close"])
+    for z in _zones_5m(cc, tf.atr):
+        if z["c"] > n - 4 or z["inv"] < n or n - z["c"] > 300:
+            continue
+        if side == "BUY" and z["k"] == "D" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
+            out["at"], out["where"] = True, "demand zone"
+            return out
+        if side == "SELL" and z["k"] == "S" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a:
+            out["at"], out["where"] = True, "supply zone"
+            return out
+    lv, _a = tf.levels(n - 1)
+    for l in lv:
+        if side == "BUY" and l - 0.1 * a <= price <= l + 0.3 * a:
+            out["at"], out["where"] = True, "support"
+            return out
+        if side == "SELL" and l - 0.3 * a <= price <= l + 0.1 * a:
+            out["at"], out["where"] = True, "resistance"
+            return out
+    out["at"] = False
+    return out
+
+
+async def _zone_gate(key, cfg):
+    """One evaluation per pair per 5-minute slot. -> {side, ev, pos, at, where, ok} or None if data/model unavailable."""
+    slot = int(time.time() // 300)
+    hit = _ZG_CACHE.get(key)
+    if hit and hit[0] == slot:
+        return hit[1]
+    res = None
+    try:
+        h1 = await asyncio.to_thread(get_cached_candles, key, cfg, "1h", outputsize=210)
+        h4 = await asyncio.to_thread(get_cached_candles, key, cfg, "4h", outputsize=60)
+        d1 = await asyncio.to_thread(get_cached_candles, key, cfg, "1day", outputsize=10)
+        c5 = await asyncio.to_thread(get_cached_candles, key, cfg, "5min", outputsize=600, max_age=(time.time() % 300) + 3)
+        if h1 and len(h1) >= 100 and c5 and len(c5) > 120:
+            res = await asyncio.to_thread(_zone_gate_calc, key, cfg, h1, h4 or [], d1 or [], c5)
+            if res:
+                res["ok"] = bool(res["pos"] and res["at"])
+                print(f"[ZONE GATE] {key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
+                      f"5m {res['where'] or 'not at a zone'} -> {'OK' if res['ok'] else 'no'}", flush=True)
+    except Exception as e:
+        print(f"[ZONE GATE] {key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
+    _ZG_CACHE[key] = (slot, res)
+    return res
+
+
+async def _zone_pick_pairs(origin_key, scheduled=True):
+    """Free pairs where the ML side is positive AND price sits at a 5-minute key level, best predicted edge first."""
+    closed = is_forex_market_closed()
+    pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
+    keys = [k for k in pool if k != origin_key and (k == "btcusd" or not closed)]
+    res = await asyncio.gather(*[_zone_gate(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
+    busy = await asyncio.gather(*[_pair_busy(k, scheduled) for k in keys], return_exceptions=True)
+    ranked = []
+    for k, g, b in zip(keys, res, busy):
+        if b is True or isinstance(b, Exception) or isinstance(g, Exception) or not g or not g.get("ok"):
+            continue
+        ranked.append((g["ev"], k))
+    ranked.sort(key=lambda t: -t[0])
+    return [k for _, k in ranked]
+
+
 async def _ema5_pick_deriv(origin_key):
     """Same idea for Volatility/Deriv indices: best trending index other than origin_key."""
     keys = [k for k in SYNTHETIC_CONFIG if k != origin_key]
@@ -26106,7 +26191,40 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     # same market group (metals/oil/BTC/forex). If nothing trends, this pair gets the ML fallback.
     _ema = None
     _bank_best = None
-    if EMA5_LIVE and matched_key in FX_SCAN_KEYS:
+    _zg = None
+    if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS:
+        try:
+            _zg = await _zone_gate(matched_key, config)
+            if _zg is not None:
+                _sched = user_id is None
+                if _asked is None:
+                    _asked = _asked_side(question, None)
+                _busy = await _pair_busy(matched_key, _sched)
+                if _busy:
+                    print(f"[SIGNAL] {pair_name}: previous signal still open - no double entry", flush=True)
+                if _swapped_from and not _zg["ok"]:
+                    return None, None, None, None
+                if (not _zg["ok"] or _busy) and not _swapped_from:
+                    _why = "busy" if _busy else ("ML edge not positive" if not _zg["pos"] else "not at a 5-minute key level")
+                    for _alt in (await _zone_pick_pairs(matched_key, _sched))[:6]:
+                        print(f"[SIGNAL] {pair_name} {_why} -> trying {_alt.upper()}", flush=True)
+                        _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                           _swapped_from=pair_name, _swap_bank=True, _asked=_asked)
+                        if _res and _res[3] is not None:
+                            return _res
+                    if _busy and _sched:
+                        return None, None, "PAIR_BUSY", None
+                    if user_id is not None:
+                        _NO_ENTRY_INFO[user_id] = (display, _asked or "")
+                        await asyncio.to_thread(_trend_alert_register, user_id, matched_key)
+                        print(f"[SIGNAL] {pair_name}: no pair has ML positive + 5m key level -> told the user, alert saved", flush=True)
+                        return None, None, "NO_CLEAN_ENTRY", None
+                    print(f"[SIGNAL] {pair_name}: no pair has ML positive + 5m key level -> scheduled signal skipped", flush=True)
+                    return None, None, "NO_ZONE_ENTRY", None
+        except Exception as _e:
+            print(f"[SIGNAL] zone gate skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+            _zg = None
+    if EMA5_LIVE and matched_key in FX_SCAN_KEYS and _zg is None:
         try:
             _ema = await _ema5_exness(matched_key, config)
             _bk = await _bank_decision(matched_key, config)
@@ -26522,7 +26640,12 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     # ML model's direction stands. No simulation.
     _tdir = _ema_trend_dir(_ema) if EMA5_LIVE else None
     _bank_use = _bank_best
-    if _bank_use:
+    if _zg is not None and _zg.get("ok"):
+        direction = _zg["side"]
+        agreeing_strategies = []
+        reason = f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}."
+        _tdir = None
+    elif _bank_use:
         # Strategy bank decides the DIRECTION only; stop loss and take profits stay our normal fixed distances.
         direction = _bank_use["direction"]
         agreeing_strategies = []
@@ -34827,6 +34950,8 @@ async def _post_signal_for_pair(bot, pair_keyword):
         if signal_data is None:
             if signal == "PAIR_BUSY":
                 print(f"[AUTO SIGNAL] ⏸️ {pair_keyword.upper()} held — its previous trade is still open and no free pair in the group.")
+            elif signal == "NO_ZONE_ENTRY":
+                print(f"[AUTO SIGNAL] ⏸️ {pair_keyword.upper()} skipped — no pair has a positive ML edge at a 5-minute key level right now.")
             elif signal == "MARKET_CLOSED":
                 print(f"[AUTO SIGNAL] ⏸️ {pair_keyword.upper()} skipped — forex market closed.")
             elif signal == "NO_DATA_AVAILABLE":

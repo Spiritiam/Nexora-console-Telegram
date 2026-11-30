@@ -7790,24 +7790,26 @@ _APP_CONFIG_DEFAULT = {
     # Every ad surface. enabled:false hides it. Each key is optional; the app falls back to its built-in wording.
     #  strip  = broker tiles on the onboarding / pre-login screen (brokers: list of primexbt, exness)
     #  prompt = full-screen PrimeXBT offer after registration (points: up to 3 lines; max_shows, gap_days)
-    #  popup  = campaign bottom sheet (max_per_week, min_gap_hours) using the "campaigns" list above
+    #  popup  = campaign bottom sheet (max_per_week, min_gap_hours; only = text in the campaign title to show, title/line = wording) using the "campaigns" list above
     #  edu    = rotating campaign card in the footer of the course pages (same "campaigns" list)
     # The Home banner slides are the separate "slides" list.
     "ads": {
         "strip": {"enabled": True, "title": "Our recommended brokers", "button": "Open account",
                   "footnote": "Trading involves risk. Only trade money you can afford to lose.",
                   "brokers": ["primexbt", "exness"]},
-        "prompt": {"enabled": True, "badge": "Featured broker", "title": "Open your PrimeXBT account",
-                   "body": "Put what you learn into practice with our featured broker. It takes a few minutes and you can skip it for now.",
+        "prompt": {"enabled": True, "badge": "Featured broker offer", "title": "Get a 100% deposit bonus on PrimeXBT",
+                   "body": "Open your PrimeXBT account with our promo code and get a 100% margin deposit bonus on eligible deposits. It takes a few minutes and you can skip it for now.",
                    "promo_label": "Promo code", "promo_code": "spirit100",
                    "promo_note": "100% margin deposit bonus on eligible deposits when you register through this link. The bonus is extra trading margin and cannot be withdrawn. Terms apply.",
-                   "points": ["Deposit and withdraw in naira (NGN)", "PXTrader 2.0, built on TradingView",
-                              "Rewards Center tasks, welcome rewards and cashback"],
-                   "primary": "Open PrimeXBT account", "skip": "Skip for now",
+                   "points": ["100% margin deposit bonus with code spirit100", "Deposit and withdraw in naira (NGN)",
+                              "PXTrader 2.0, built on TradingView"],
+                   "primary": "Claim the 100% bonus", "skip": "Skip for now",
                    "have": "I already have a PrimeXBT account",
                    "footnote": "Trading involves risk. Only trade money you can afford to lose.",
                    "max_shows": 3, "gap_days": 3},
-        "popup": {"enabled": True, "button": "View offer", "dismiss": "Not now",
+        "popup": {"enabled": True, "button": "Claim the bonus", "dismiss": "Not now",
+                  "only": "100%", "title": "100% deposit bonus",
+                  "line": "Open your PrimeXBT account with code spirit100 and get a 100% margin deposit bonus on eligible deposits. Terms apply.",
                   "footnote": "Partner offer. Trading involves risk.", "max_per_week": 3, "min_gap_hours": 24},
         "edu": {"enabled": True, "button": "View offer"},
     },

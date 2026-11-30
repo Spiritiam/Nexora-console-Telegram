@@ -3918,6 +3918,30 @@ async def run_mlema_replay(context):
     print(f"[MLEMA REPLAY] done: {json.dumps({k: v for k, v in summ.items() if k != 'notes'})[:1500]}", flush=True)
 
 
+async def run_zdebug(context):
+    """One-off (ZDEBUG=<pair key>): records the 5-minute zones, levels and recent candles the zone gate sees for one pair. Read-only."""
+    key = os.getenv("ZDEBUG", "").strip().lower()
+    try:
+        cfg = PAIR_CONFIG[key]
+        c5 = await asyncio.to_thread(get_cached_candles, key, cfg, "5min", outputsize=600, force_fresh=True)
+        cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+               "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+        tf = _KLTF(cc, 300)
+        n = len(cc)
+        zs = _zones_5m(cc, tf.atr)
+        iso = lambda t: datetime.utcfromtimestamp(t).strftime("%m-%d %H:%M") if t else None
+        out = {"key": key, "n": n, "atr_last": tf.atr[n - 1],
+               "zones": [{"k": z["k"], "top": round(z["top"], 3), "bot": round(z["bot"], 3), "formed": iso(cc[z["c"]]["time"]),
+                          "ended": iso(cc[z["inv"]]["time"]) if z["inv"] < n else None} for z in zs if z["inv"] >= n - 300],
+               "levels_now": [round(l, 3) for l in tf.levels(n - 1)[0]],
+               "candles": [[iso(x["time"]), x["open"], x["high"], x["low"], x["close"]] for x in cc[-300:]]}
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": f"zone debug {key}", "summary": out}, timeout=20))
+        print(f"[ZDEBUG] saved {key}: {len(out['zones'])} zones", flush=True)
+    except Exception as e:
+        print(f"[ZDEBUG] failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
+
+
 
 def _mlema2_walk(kind, key, cfg, c5, h1, h4, d1):
     """ML model alone, once an hour: each hour the model picks BUY or SELL with a predicted edge. Variants test (a) only when
@@ -39617,6 +39641,8 @@ def main():
         job_queue.run_once(run_mlema2_replay, when=150, name="mlema2_replay")
     if os.getenv("MLKL_REPLAY", "0") == "1":
         job_queue.run_once(run_mlkl_replay, when=150, name="mlkl_replay")
+    if os.getenv("ZDEBUG", ""):
+        job_queue.run_once(run_zdebug, when=60, name="zdebug")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
 

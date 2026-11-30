@@ -8022,6 +8022,10 @@ _APP_CONFIG_DEFAULT = {
     # Every block may carry from / until (UTC ISO) and enabled:false. Actions: link:<url>, page:<id>, tab:<home|learn|autotrade|ai>,
     # screen:<signals|calculator|journal|calendar|earn|leaderboard|performance|notifications|certificate>, close.
     "pages": {},
+    # Blocks placed INSIDE existing pages, same block types as pages. Ids: autotrade_top, autotrade_bottom, exness_top,
+    # exness_bottom, primexbt_top, primexbt_bottom, prop_top, prop_bottom, deriv_top, signals_top, learn_top, menu_top,
+    # more_top, ai_top. Extra screen targets for buttons: screen:exness, screen:primexbt, screen:deriv, screen:prop.
+    "slots": {},
     # Blocks shown on the Home screen under the broker banner (same block types as pages).
     "home_blocks": [],
     # Extra tiles in the More menu: {"label": "Webinar", "icon": "star", "action": "page:webinar"}.

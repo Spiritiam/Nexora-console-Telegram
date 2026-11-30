@@ -9178,19 +9178,93 @@ def _napp_ex_limit_retry_at(kind, synth):
     return datetime.utcfromtimestamp(min(hits) + 3600)
 
 
+def _pxt_row_sync(synth):
+    """The stored PrimeXBT connection for this app user, or None."""
+    r = requests.get(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?user_id=eq.{synth}&select=*&limit=1",
+                     headers=sb_headers(), timeout=10)
+    rows = r.json() if r.status_code == 200 else []
+    return rows[0] if rows else None
+
+
+def _pxt_metrics_sync(key_id, secret_b64):
+    """(ok, metrics_dict_or_message). Read-only call that proves the key works."""
+    try:
+        st, m = _pxt_call(key_id, secret_b64, "GET", "/v3/trading/metrics", timeout=15)
+    except Exception as e:
+        print(f"[PXT CONNECT] call failed: {type(e).__name__}")
+        return False, "Could not reach PrimeXBT right now. Please try again in a moment."
+    if st == 200 and isinstance(m, dict) and m.get("accountId"):
+        return True, m
+    print(f"[PXT CONNECT] key rejected http={st}")
+    return False, ("PrimeXBT did not accept this key. Check that the key was made on a PXTrader 2.0 account "
+                   "with the Trade permission, and that you copied the Key ID and the secret fully.")
+
+
 @_napp_ex_guard
 async def nexora_app_primexbt_status_handler(request):
-    # PrimeXBT Auto-Trade is not open yet: the app card stays hidden until app_config lists
-    # "auto_enabled": ["primexbt"]. These three routes only answer safely until trading is built.
-    return web.json_response({"connected": False, "available": False, "settings": {}})
+    synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
+    if err:
+        return err
+    row = await asyncio.to_thread(_pxt_row_sync, synth)
+    if not row:
+        return _napp_json({"connected": False, "available": True, "settings": {}})
+    ok, m = await asyncio.to_thread(_pxt_metrics_sync, row["api_key"], decrypt_credential(row["secret_encrypted"]))
+    out = {"connected": True, "available": True, "settings": {}, "account": row.get("account_id")}
+    if ok:
+        out["balance"] = m.get("balance")
+        out["equity"] = m.get("equity")
+        out["demo"] = not m.get("realMoney", True)
+    else:
+        out["warning"] = "PrimeXBT is not answering with your saved key. Reconnect if this stays."
+    return _napp_json(out)
 
 
+@_napp_ex_guard
 async def nexora_app_primexbt_connect_handler(request):
-    return web.json_response({"message": "PrimeXBT Auto-Trade is not open yet."}, status=503)
+    synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True)
+    if err:
+        return err
+    body = await _napp_exness_body(request)
+    if body is None:
+        return _napp_json({"message": "Invalid request."}, 400)
+    key = str(body.get("api_key", "")).strip()
+    secret = str(body.get("api_secret", "")).strip()
+    if not (8 <= len(key) <= 120) or "\n" in key or not (20 <= len(secret) <= 400):
+        return _napp_json({"message": "Enter the Key ID and the secret key exactly as PrimeXBT shows them."}, 400)
+    try:
+        base64.b64decode(secret, validate=True)
+    except Exception:
+        return _napp_json({"message": "That secret key does not look right. Copy it again exactly as PrimeXBT shows it."}, 400)
+    ok, m = await asyncio.to_thread(_pxt_metrics_sync, key, secret)
+    if not ok:
+        return _napp_json({"message": m}, 400)
+    if m.get("closed") or m.get("blocked"):
+        return _napp_json({"message": "This PrimeXBT account is closed or blocked."}, 400)
+    acct = str(m.get("accountId"))
+
+    def _store():
+        h = {**sb_headers(), "Prefer": "return=minimal"}
+        requests.delete(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?user_id=eq.{synth}", headers=sb_headers(), timeout=10)
+        requests.delete(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?account_id=eq.{acct}", headers=sb_headers(), timeout=10)
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/pxt_api_accounts", headers=h, timeout=10, json={
+            "user_id": str(synth), "account_id": acct, "api_key": key,
+            "secret_encrypted": encrypt_credential(secret), "last_ok_at": datetime.utcnow().isoformat()})
+        return r.status_code in (200, 201, 204)
+    if not await asyncio.to_thread(_store):
+        return _napp_json({"message": "Could not save your connection right now. Please try again."}, 503)
+    print(f"[PXT CONNECT] connected {synth} account={acct} demo={not m.get('realMoney', True)}")
+    return _napp_json({"connected": True, "message": "PrimeXBT connected.", "account": acct,
+                       "balance": m.get("balance")})
 
 
+@_napp_ex_guard
 async def nexora_app_primexbt_disconnect_handler(request):
-    return web.json_response({"message": "Disconnected"})
+    synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
+    if err:
+        return err
+    await asyncio.to_thread(lambda: requests.delete(
+        f"{SUPABASE_URL}/rest/v1/pxt_api_accounts?user_id=eq.{synth}", headers=sb_headers(), timeout=10))
+    return _napp_json({"connected": False, "message": "Disconnected"})
 
 
 async def nexora_app_exness_disconnect_handler(request):

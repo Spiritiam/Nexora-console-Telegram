@@ -9252,7 +9252,10 @@ async def nexora_app_primexbt_status_handler(request):
     if not row:
         return _napp_json({"connected": False, "available": True, "settings": {}})
     ok, m = await asyncio.to_thread(_pxt_metrics_sync, row["api_key"], decrypt_credential(row["secret_encrypted"]))
-    out = {"connected": True, "available": True, "settings": {}, "account": row.get("account_id")}
+    mrow, _mrok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    out = {"connected": True, "available": True, "account": row.get("account_id"),
+           "settings": _napp_prop_settings(mrow), "options": _napp_exness_options(),
+           "paused": bool(mrow and mrow.get("trading_paused"))}
     if ok:
         out["balance"] = m.get("balance")
         out["equity"] = m.get("equity")
@@ -10214,6 +10217,72 @@ async def nexora_app_prop_config_handler(request):
     return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row)})
 
 
+async def nexora_app_primexbt_config_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
+    if err:
+        return err
+    body = await _napp_exness_body(request)
+    if body is None:
+        return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+    action = body.get("action")
+    if _napp_exness_killed() and action != "pause":
+        return _napp_json({"error": "unavailable", "message": "Auto-Trade in the app is switched off right now."}, 503)
+    pid = synth
+    row, rok = await asyncio.to_thread(_napp_exness_row_sync, pid)
+    if not rok:
+        return _napp_json({"error": "server", "message": "Could not check right now. Try again."}, 503)
+    bad = lambda m: _napp_json({"error": "bad_request", "message": m}, 400)
+    if not row or not row.get("metaapi_account_id"):
+        return bad("Connect your PrimeXBT account first.")
+
+    fields, done = None, ""
+    if action in ("pause", "resume"):
+        fields = {"trading_paused": action == "pause"}
+        done = ("Auto-Trade is off. No new trades will open; trades already open are left alone."
+                if action == "pause" else "Auto-Trade is on.")
+    elif action == "save":
+        # One simple save: how to trade + lot size + optional stop loss / take profit.
+        mode = body.get("mode")
+        lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
+        if lot is None:
+            return bad(f"Lot size must be {NAPP_EXNESS_LOT_MIN} to {NAPP_EXNESS_LOT_MAX}.")
+        fields = {"risk_mode": "lot", "lot_size": lot}
+        if mode == "bot":
+            bot_key, pair = body.get("bot"), body.get("pair")
+            if not mt5_bot_pair_ok(bot_key, pair):
+                return bad("Pick a bot and one of its pairs.")
+            fields.update({"bot_choice": bot_key, "pair_choice": pair})
+        elif mode in ("follow_channel", "copy_channel"):
+            fields.update({"bot_choice": mode, "pair_choice": None})
+        else:
+            return bad("Pick how the bot should trade.")
+        for key, col in (("sl_pips", "sl_override_pips"), ("tp_pips", "tp_override_pips")):
+            if body.get(key) in (None, "", 0):
+                fields[col] = None
+                continue
+            v = _napp_exness_num(body, key, NAPP_EXNESS_PIPS_MIN, NAPP_EXNESS_PIPS_MAX, 1)
+            if v is None:
+                return bad(f"Stop loss and take profit must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g} pips, or empty to use the automatic.")
+            fields[col] = v
+        if fields.get("bot_choice") in SC_MODES:
+            if fields.get("tp_override_pips") is not None:
+                return bad("Aggressive Scalper and Account Flip use a trailing stop, so they have no take profit.")
+            _sl = fields.get("sl_override_pips")
+            if _sl is not None and _sl < SC_MIN_CUSTOM_SL_PIPS:
+                return bad(f"The stop loss can be no lower than {SC_MIN_CUSTOM_SL_PIPS} pips on this bot.")
+        done = "Saved. It applies to the next trade."
+    else:
+        return bad("Unknown action.")
+
+    try:
+        await asyncio.to_thread(upsert_mt5_autotrade_account, pid, fields)
+    except Exception as e:
+        print(f"[PXT CONFIG] config save error: {type(e).__name__}")
+        return _napp_json({"error": "server", "message": "Could not save. Try again."}, 500)
+    new_row, _ = await asyncio.to_thread(_napp_exness_row_sync, pid)
+    return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row)})
+
+
 # ============================================
 # PUSH NOTIFICATIONS FOR APP USERS (Deriv trades, alerts)
 # ============================================
@@ -10714,6 +10783,7 @@ def run_korapay_webhook_server():
     webhook_app.router.add_get("/api/nexora/primexbt/status", nexora_app_primexbt_status_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/connect", nexora_app_primexbt_connect_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/disconnect", nexora_app_primexbt_disconnect_handler)
+    webhook_app.router.add_post("/api/nexora/primexbt/config", nexora_app_primexbt_config_handler)
     webhook_app.router.add_get("/api/nexora/prop/status", nexora_app_prop_status_handler)
     webhook_app.router.add_post("/api/nexora/prop/pay", nexora_app_prop_pay_handler)
     webhook_app.router.add_post("/api/nexora/prop/connect", nexora_app_prop_connect_handler)

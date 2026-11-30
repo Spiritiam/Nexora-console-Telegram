@@ -3577,6 +3577,95 @@ async def run_rev_replay(context):
 
 
 
+def _pat_fetch_sync(k, tf):
+    """Deep candle history for the pattern test: TwelveData directly (up to 5000), else the bot's normal candle fetch."""
+    cfg = PAIR_CONFIG[k]
+    iv = {"15m": "15min", "5m": "5min"}[tf]
+    try:
+        for sym in get_candle_symbol_candidates(cfg):
+            cs = get_candles_twelvedata(sym, iv, 5000)
+            if cs and len(cs) > 300:
+                return cs
+    except Exception:
+        pass
+    return get_cached_candles(k, cfg, iv, outputsize=5000, force_fresh=True)
+
+
+def _pat_summary(trades_by_key):
+    from collections import defaultdict
+    out = {}
+    for tf in ("15m", "5m"):
+        for kind in ("all", "exness", "deriv"):
+            agg = defaultdict(lambda: [0, 0])
+            for key, trades in trades_by_key.items():
+                ktf, kk = key.split("|")[0], key.split("|")[1].split(":")[0]
+                if ktf != tf or (kind != "all" and kk != kind):
+                    continue
+                for t in trades:
+                    a = agg[(t["rule"], t["style"])]
+                    a[0] += 1
+                    a[1] += int(t["win"])
+                    b = agg[(t["rule"] + "/" + t["pat"], t["style"])]
+                    b[0] += 1
+                    b[1] += int(t["win"])
+            out[f"{tf}_{kind}"] = {f"{r}|{st}": {"n": v[0], "win_pct": round(100.0 * v[1] / v[0], 1)} for (r, st), v in sorted(agg.items()) if v[0]}
+    return out
+
+
+async def run_pat_replay(context):
+    """One-off TEST (PAT_REPLAY=1 on Railway): pattern-first strategy (double top/bottom, head and shoulders; EMA as the trigger)
+    replayed over the available 15-minute and 5-minute history. Saves win rates to pat_replay. Does not touch live trading."""
+    import pattern_test
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/pat_replay?select=id&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[PAT REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[PAT REPLAY] starting", flush=True)
+    res, notes = {}, []
+    for tf, gran, hold in (("15m", 900, 96), ("5m", 300, 288)):
+        for k in FX_SCAN_KEYS:
+            try:
+                cs = await asyncio.to_thread(_pat_fetch_sync, k, tf)
+                if cs and len(cs) > 300:
+                    tr = await asyncio.to_thread(pattern_test.walk, cs[:-1], hold)
+                    res[f"{tf}|exness:{k}"] = tr
+                    notes.append(f"{tf} {k}: {len(cs)} candles, {len(tr)} trades")
+                else:
+                    notes.append(f"{tf} {k}: no data")
+            except Exception as e:
+                notes.append(f"{tf} {k}: {type(e).__name__} {str(e)[:60]}")
+            await asyncio.sleep(2)
+        for k, cfg in SYNTHETIC_CONFIG.items():
+            if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+                continue
+            try:
+                cs = await deriv_get_candles(cfg["symbol"], gran, 5000)
+                if cs and len(cs) > 300:
+                    tr = await asyncio.to_thread(pattern_test.walk, cs[:-1], hold)
+                    res[f"{tf}|deriv:{k}"] = tr
+                    notes.append(f"{tf} {k}: {len(cs)} candles, {len(tr)} trades")
+                else:
+                    notes.append(f"{tf} {k}: no data")
+            except Exception as e:
+                notes.append(f"{tf} {k}: {type(e).__name__} {str(e)[:60]}")
+            await asyncio.sleep(3)
+    summ = _pat_summary(res)
+    summ["notes"] = notes
+    summ["test"] = "pattern-first: setup = double top/bottom or head and shoulders; trigger = EMA rules A-E; exits: pattern (stop beyond the pattern, target 1:2) and atr (stop 1.5 ATR, target 3 ATR); 24h max hold; break-even at 1:2 is 33.3%"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/pat_replay", headers=sb_headers(),
+                                                      json={"note": "pattern-first strategy replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[PAT REPLAY] save failed: {e}", flush=True)
+    print(f"[PAT REPLAY] done ({len(notes)} instruments)", flush=True)
+
+
+
 async def _ema5_decision(kind, key, fetch, fetch_long=None):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -38377,6 +38466,8 @@ def main():
     job_queue.run_repeating(run_trend_alerts, interval=120, first=90, name="trend_alerts")
     if os.getenv("REV_REPLAY", "0") == "1":
         job_queue.run_once(run_rev_replay, when=150, name="rev_replay")
+    if os.getenv("PAT_REPLAY", "0") == "1":
+        job_queue.run_once(run_pat_replay, when=150, name="pat_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

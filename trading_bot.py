@@ -3666,6 +3666,218 @@ async def run_pat_replay(context):
 
 
 
+def _mlema_ts(t):
+    import ema_trend
+    return ema_trend._ts(t)
+
+
+def _mlema_ml_dir(kind, key, cfg, h1, h4, d1, when):
+    """The ML model's side (BUY/SELL) exactly as the live decision scores it, but on candles up to `when` and with no logging.
+    Deriv uses the Deriv ML model; no simulation anywhere."""
+    price = h1[-1]["close"]
+    if kind == "exness":
+        fns = STRATEGY_BANK_ENTRIES
+        pip = cfg.get("pip_size")
+        if not pip or ML_EV_MODEL is None:
+            return None
+        slm, tpm = get_sl_tp_multipliers(key, price)
+        sl_d, tp_d = pip * slm, pip * tpm
+    else:
+        fns = SYNTHETIC_STRATEGY_BANK
+        mult = cfg.get("default_multiplier")
+        if not mult or ML_EV_MODEL_SYNTHETIC is None:
+            return None
+        sl_d = (DEFAULT_RISK * price) / (DEFAULT_SYNTHETIC_STAKE * mult)
+        tp_d = (DEFAULT_WIN * price) / (DEFAULT_SYNTHETIC_STAKE * mult)
+    votes = []
+    for fn in fns:
+        try:
+            r = fn(key, cfg, h1, h4, d1)
+            if r:
+                votes.append(r)
+        except Exception:
+            continue
+    ev = {}
+    for d in ("BUY", "SELL"):
+        names = [v["strategy_name"] for v in votes if v["direction"] == d]
+        sl = price - sl_d if d == "BUY" else price + sl_d
+        tp = price + tp_d if d == "BUY" else price - tp_d
+        if kind == "exness":
+            e, _ = predict_signal_ev(key, d, names, price, sl, tp, h1, when)
+        else:
+            e = predict_signal_ev_synthetic(key, d, names, price, sl, tp, h1, when)
+        if e is None:
+            return None
+        ev[d] = e
+    return "BUY" if ev["BUY"] >= ev["SELL"] else "SELL"
+
+
+def _mlema_walk(kind, key, cfg, c5, h1, h4, d1):
+    """Replay one instrument: every 3 EMA entry on the 5-minute history, with the ML model's side at that moment.
+    Four ways of trading it (each one trade at a time, stop 1.5 ATR / target 3 ATR, 24h max):
+      ema = every 3 EMA signal; agree = only when ML says the same side; disagree = only when ML says the other side;
+      ml = the ML side alone, once per hour."""
+    import ema_trend
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+    if any(x["time"] is None for x in cc[-5:]):
+        return None
+    H1 = [(_mlema_ts(x.get("time")), x) for x in h1]
+    H4 = [(_mlema_ts(x.get("time")), x) for x in h4]
+    D1 = [(_mlema_ts(x.get("time")), x) for x in d1]
+    cache = {}
+
+    def ml_at(tclose):
+        a = [x for t, x in H1 if t is not None and t + 3600 <= tclose][-210:]
+        b = [x for t, x in H4 if t is not None and t + 14400 <= tclose][-60:]
+        d = [x for t, x in D1 if t is not None and t + 86400 <= tclose][-10:]
+        if len(a) < 100:
+            return None
+        ck = (len(a), a[-1]["close"])
+        if ck not in cache:
+            cache[ck] = _mlema_ml_dir(kind, key, cfg, a, b, d, datetime.utcfromtimestamp(tclose))
+        return cache[ck]
+
+    n = len(cc)
+
+    def sim(i, d, a):
+        entry = cc[i]["close"]
+        sl = entry - 1.5 * a if d == "BUY" else entry + 1.5 * a
+        tp = entry + 3.0 * a if d == "BUY" else entry - 3.0 * a
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            if (lo <= sl) if d == "BUY" else (hi >= sl):
+                return "SL", j
+            if (hi >= tp) if d == "BUY" else (lo <= tp):
+                return "TP", j
+        return None, i + 288
+
+    # every EMA entry, with ML side
+    entries = []
+    for i in range(320, n - 2):
+        res = ema_trend.evaluate(cc[i - 299:i + 1], 300, 10 ** 12)
+        d = _ema_trend_dir(res)
+        if d and res.get("atr"):
+            entries.append((i, d, res["atr"]))
+    mlside = {}
+    for i, d, a in entries:
+        mlside[i] = ml_at(cc[i]["time"] + 300)
+    out = {"ema": [], "agree": [], "disagree": [], "ml": [], "n_entries": len(entries), "n_ml_known": sum(1 for v in mlside.values() if v)}
+    for mode in ("ema", "agree", "disagree"):
+        nxt = 0
+        for i, d, a in entries:
+            if i < nxt:
+                continue
+            m = mlside.get(i)
+            if mode == "agree" and m != d:
+                continue
+            if mode == "disagree" and (m is None or m == d):
+                continue
+            oc, j = sim(i, d, a)
+            if oc:
+                out[mode].append(oc == "TP")
+            nxt = j + 1
+    nxt = 0
+    for i in range(320, n - 2):
+        tc = cc[i]["time"] + 300
+        if i < nxt or int(tc) % 3600 > 150:
+            continue
+        m = ml_at(tc)
+        a = ema_trend.atr(cc[i - 60:i + 1])
+        if not m or not a:
+            continue
+        oc, j = sim(i, m, a)
+        if oc:
+            out["ml"].append(oc == "TP")
+        nxt = j + 1
+    return out
+
+
+def _mlema_summary(by_key):
+    out = {}
+    for kind in ("all", "exness", "deriv"):
+        row = {}
+        ent = known = 0
+        for mode in ("ema", "agree", "disagree", "ml"):
+            w = [x for k, r in by_key.items() if kind == "all" or k.split(":")[0] == kind for x in r[mode]]
+            row[mode] = {"n": len(w), "win_pct": round(100.0 * sum(w) / len(w), 1) if w else None}
+        for k, r in by_key.items():
+            if kind == "all" or k.split(":")[0] == kind:
+                ent += r["n_entries"]
+                known += r["n_ml_known"]
+        row["ema_entries"] = ent
+        row["ema_entries_with_ml_side"] = known
+        out[kind] = row
+    return out
+
+
+async def run_mlema_replay(context):
+    """One-off TEST (MLEMA_REPLAY=1 on Railway): does a 3 EMA signal win more when the ML model agrees with its side?
+    Forex/gold/oil/BTC use the forex ML model, Deriv uses the Deriv ML model (no simulation). Saves to mlema_replay.
+    Does not touch live trading."""
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/mlema_replay?select=id&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[MLEMA REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[MLEMA REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlema_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(h1)} 1h candles, {r['n_entries']} EMA entries, ML side known on {r['n_ml_known']}")
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            c5 = await deriv_get_candles(sym, 300, 5000)
+            await asyncio.sleep(2)
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            await asyncio.sleep(2)
+            d1 = await deriv_get_candles(sym, 86400, 60)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlema_walk, "deriv", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m / {len(h1)} 1h candles, {r['n_entries']} EMA entries, ML side known on {r['n_ml_known']}")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _mlema_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = "3 EMA entry vs the ML model's side at that moment (ML only, no simulation); stop 1.5 ATR, target 3 ATR (1:2, break-even 33.3%); 24h max; one trade at a time"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "ML vs 3 EMA agreement replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[MLEMA REPLAY] save failed: {e}", flush=True)
+    print(f"[MLEMA REPLAY] done: {json.dumps({k: v for k, v in summ.items() if k != 'notes'})[:1500]}", flush=True)
+
+
+
 async def _ema5_decision(kind, key, fetch, fetch_long=None):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -38468,6 +38680,8 @@ def main():
         job_queue.run_once(run_rev_replay, when=150, name="rev_replay")
     if os.getenv("PAT_REPLAY", "0") == "1":
         job_queue.run_once(run_pat_replay, when=150, name="pat_replay")
+    if os.getenv("MLEMA_REPLAY", "0") == "1":
+        job_queue.run_once(run_mlema_replay, when=150, name="mlema_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

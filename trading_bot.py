@@ -7496,7 +7496,7 @@ def _deriv_loginid_owner_sync(loginid):
     return None
 
 
-async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False):
+async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket=None):
     """Returns (synthetic_id, None) or (None, error_response)."""
     if _napp_deriv_killed() and not allow_killed:
         return None, _napp_json({"error": "unavailable", "message": "Deriv in the app is switched off right now."}, 503)
@@ -7507,13 +7507,14 @@ async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False):
         return None, _napp_json({"error": "auth", "message": "Please log in again."}, 401)
     now = time.time()
     if limit_per_min is not None:   # None = no counting at all (unlinking)
-        hits = [t for t in _napp_deriv_hits.get(user_key, []) if now - t < 60]
+        hk = f"{bucket}:{user_key}" if bucket else user_key   # own counter per action when a bucket is given
+        hits = [t for t in _napp_deriv_hits.get(hk, []) if now - t < 60]
         if len(hits) >= limit_per_min:
             return None, _napp_json({"error": "slow_down", "message": "Too many requests. Wait a minute."}, 429)
         hits.append(now)
         if len(_napp_deriv_hits) > 5000:
             _napp_deriv_hits.clear()
-        _napp_deriv_hits[user_key] = hits
+        _napp_deriv_hits[hk] = hits
     synth = await asyncio.to_thread(_napp_synth_id_sync, user_key)
     if not synth:
         return None, _napp_json({"error": "server", "message": "Could not set up your account. Try again."}, 500)
@@ -9341,7 +9342,7 @@ def _pxt_metrics_sync(key_id, secret_b64):
 
 @_napp_ex_guard
 async def nexora_app_primexbt_status_handler(request):
-    synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
+    synth, err = await _napp_deriv_auth(request, limit_per_min=60, allow_killed=True, bucket="pxt_status")
     if err:
         return err
     if await asyncio.to_thread(_pxt_off_sync):
@@ -9366,7 +9367,7 @@ async def nexora_app_primexbt_status_handler(request):
 
 @_napp_ex_guard
 async def nexora_app_primexbt_connect_handler(request):
-    synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True)
+    synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True, bucket="pxt_connect")
     if err:
         return err
     if await asyncio.to_thread(_pxt_off_sync):
@@ -10319,7 +10320,7 @@ async def nexora_app_prop_config_handler(request):
 
 
 async def nexora_app_primexbt_config_handler(request):
-    synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
+    synth, err = await _napp_deriv_auth(request, limit_per_min=30, allow_killed=True, bucket="pxt_config")
     if err:
         return err
     body = await _napp_exness_body(request)

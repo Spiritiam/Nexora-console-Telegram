@@ -9440,7 +9440,8 @@ async def nexora_app_primexbt_connect_handler(request):
         return _napp_json({"message": "Could not check your account right now. Please try again."}, 503)
     old_ref = (row or {}).get("metaapi_account_id")
     if old_ref and not _is_pxt_ref(old_ref):
-        return _napp_json({"message": "You already have an auto-trade account linked. Disconnect it first, then connect PrimeXBT."}, 400)
+        _who = "Exness" if _is_exness_ref(old_ref) else "another broker"
+        return _napp_json({"message": f"Your {_who} account is currently linked for auto-trading, and only one broker can be linked at a time. Go to Auto-Trade, tap Manage on your {_who} account and disconnect it, then connect PrimeXBT."}, 400)
     if not await asyncio.to_thread(_store):
         return _napp_json({"message": "Could not save your connection right now. Please try again."}, 503)
     import pxt_api

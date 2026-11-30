@@ -4343,6 +4343,240 @@ async def run_mlkl_replay(context):
 
 
 
+def _zones_5m(cc, atr):
+    """Demand / supply zones on the 5-minute chart. Demand: the base candle (lowest low) before a strong up-move of at least
+    2.5 ATR within 6 bars; zone = that candle's low up to the top of its body. Supply is the mirror. A zone ends when a candle
+    closes through it. Returns [{k:'D'|'S', top, bot, c, inv}]."""
+    n = len(cc)
+    zones = []
+    last = {"D": -99, "S": -99}
+    for j in range(20, n):
+        a = atr[j]
+        if not a:
+            continue
+        w = range(j - 5, j + 1)
+        k = min(w, key=lambda t: cc[t]["low"])
+        if cc[j]["close"] > cc[j]["open"] and cc[j]["close"] - cc[k]["low"] >= 2.5 * a and j - last["D"] > 5 and k < j:
+            top, bot = max(cc[k]["open"], cc[k]["close"]), cc[k]["low"]
+            if top > bot:
+                inv = n
+                for m in range(j + 1, n):
+                    if cc[m]["close"] < bot:
+                        inv = m
+                        break
+                zones.append({"k": "D", "top": top, "bot": bot, "c": j, "inv": inv})
+                last["D"] = j
+        k = max(w, key=lambda t: cc[t]["high"])
+        if cc[j]["close"] < cc[j]["open"] and cc[k]["high"] - cc[j]["close"] >= 2.5 * a and j - last["S"] > 5 and k < j:
+            bot, top = min(cc[k]["open"], cc[k]["close"]), cc[k]["high"]
+            if top > bot:
+                inv = n
+                for m in range(j + 1, n):
+                    if cc[m]["close"] > top:
+                        inv = m
+                        break
+                zones.append({"k": "S", "top": top, "bot": bot, "c": j, "inv": inv})
+                last["S"] = j
+    return zones
+
+
+def _mlzone_walk(kind, key, cfg, c5, h1, h4, d1):
+    """ML model (1-hour, positive predicted edge only) decides the side; the entry is triggered on the 5-minute chart:
+    price must touch a key level / demand-or-supply zone of the right kind and be rejected by the candle (closes back away from it,
+    in the trade direction). Wait window: 12 bars (inside that ML hour) or up to 36 bars while the ML side stays the same and positive.
+    sr_* = support/resistance lines (2+ swing points); zone_* = demand/supply zones; *_wrong = control (the opposite kind of
+    level/zone). Exits: atr (1.5 / 3 ATR) and live (the signal's own stop/target). 24h max, one trade at a time per variant."""
+    import ema_trend
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+    if any(x["time"] is None for x in cc[-5:]):
+        return None
+    H1 = [(_mlema_ts(x.get("time")), x) for x in h1]
+    H4 = [(_mlema_ts(x.get("time")), x) for x in h4]
+    D1 = [(_mlema_ts(x.get("time")), x) for x in d1]
+    n = len(cc)
+    tf5 = _KLTF(cc, 300)
+    zones = _zones_5m(cc, tf5.atr)
+    cache = {}
+
+    def ml_at(tclose):
+        a = [x for t, x in H1 if t is not None and t + 3600 <= tclose][-210:]
+        b = [x for t, x in H4 if t is not None and t + 14400 <= tclose][-60:]
+        d = [x for t, x in D1 if t is not None and t + 86400 <= tclose][-10:]
+        if len(a) < 100:
+            return None
+        ck = (len(a), a[-1]["close"])
+        if ck not in cache:
+            cache[ck] = _mlema_ml_dir(kind, key, cfg, a, b, d, datetime.utcfromtimestamp(tclose))
+        return cache[ck]
+
+    def sim(i, d, sl_d, tp_d):
+        entry = cc[i]["close"]
+        sl = entry - sl_d if d == "BUY" else entry + sl_d
+        tp = entry + tp_d if d == "BUY" else entry - tp_d
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            if (lo <= sl) if d == "BUY" else (hi >= sl):
+                return False, j
+            if (hi >= tp) if d == "BUY" else (lo <= tp):
+                return True, j
+        return None, i + 288
+
+    dec = []
+    for i in range(320, n - 2):
+        tc = cc[i]["time"] + 300
+        if int(tc) % 3600 > 150:
+            continue
+        r = ml_at(tc)
+        a = ema_trend.atr(cc[i - 60:i + 1])
+        if not r or not a:
+            continue
+        m, evc, thr, sl_d, tp_d = r
+        dec.append({"i": i, "m": m, "pos": evc > 0, "atr": a, "sl": sl_d, "tp": tp_d})
+
+    def trig_sr(j, want):
+        """rejection at an S/R line: want 'BUY' = bounce up off a line, 'SELL' = bounce down off a line."""
+        lv, a = tf5.levels(j)
+        if a is None:
+            return False
+        c = cc[j]
+        for l in lv:
+            if want == "BUY" and c["low"] <= l + 0.15 * a and c["low"] >= l - 1.0 * a and c["close"] > l and c["close"] > c["open"]:
+                return True
+            if want == "SELL" and c["high"] >= l - 0.15 * a and c["high"] <= l + 1.0 * a and c["close"] < l and c["close"] < c["open"]:
+                return True
+        return False
+
+    def trig_zone(j, want):
+        c = cc[j]
+        for z in zones:
+            if z["c"] > j - 3 or z["inv"] <= j or j - z["c"] > 300:
+                continue
+            if want == "BUY" and z["k"] == "D" and c["low"] <= z["top"] and c["close"] > z["top"] and c["close"] > c["open"]:
+                return True
+            if want == "SELL" and z["k"] == "S" and c["high"] >= z["bot"] and c["close"] < z["bot"] and c["close"] < c["open"]:
+                return True
+        return False
+
+    tcache = {}
+
+    def trig(name, j, side):
+        k = (name, j, side)
+        if k not in tcache:
+            base, _, wrong = name.partition("_wrong")
+            want = side if not wrong else ("SELL" if side == "BUY" else "BUY")
+            tcache[k] = trig_sr(j, want) if base.startswith("sr") else trig_zone(j, want)
+        return tcache[k]
+
+    out = {"n_decisions": sum(1 for x in dec if x["pos"])}
+    names = ["ml_positive"] + [f"{b}{w}" for b in ("sr_reject", "sr_reject_wrong", "zone_reject", "zone_reject_wrong") for w in ("_w12", "_w36")]
+    for name in names:
+        for style in ("atr", "live"):
+            nxt, res = 0, []
+            for idx, x in enumerate(dec):
+                if not x["pos"]:
+                    continue
+                j0 = x["i"]
+                if name == "ml_positive":
+                    ent = j0 if j0 >= nxt else None
+                else:
+                    w = 12 if name.endswith("_w12") else 36
+                    end = j0 + w
+                    for y in dec[idx + 1:]:
+                        if y["i"] >= end:
+                            break
+                        if y["m"] != x["m"] or not y["pos"]:
+                            end = y["i"]
+                            break
+                    ent = None
+                    for j in range(max(j0, nxt), min(end, n - 2)):
+                        if trig(name[:-4], j, x["m"]):
+                            ent = j
+                            break
+                if ent is None:
+                    continue
+                if style == "atr":
+                    wv, jend = sim(ent, x["m"], 1.5 * x["atr"], 3.0 * x["atr"])
+                    rr = 2.0
+                else:
+                    wv, jend = sim(ent, x["m"], x["sl"], x["tp"])
+                    rr = x["tp"] / x["sl"] if x["sl"] else 2.0
+                if wv is not None:
+                    res.append((wv, rr))
+                nxt = jend + 1
+            out[f"{name}|{style}"] = res
+    out["n_zones"] = len(zones)
+    return out
+
+
+async def run_mlzone_replay(context):
+    """One-off TEST (MLZONE_REPLAY=1): 1-hour ML model (positive edge) with the entry triggered on the 5-minute chart by a
+    rejection at a key level / demand-supply zone. Saves to mlema_replay. Does not touch live trading."""
+    try:
+        chk = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/mlema_replay?select=id&note=like.*5m%20zones*&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        if isinstance(chk, list) and chk:
+            print("[MLZONE REPLAY] already ran in the last 3 hours - skipped", flush=True)
+            return
+    except Exception:
+        pass
+    print("[MLZONE REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlzone_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles, {r['n_zones']} zones, {r['n_decisions']} positive hourly decisions")
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            c5 = await deriv_get_candles(sym, 300, 5000)
+            await asyncio.sleep(2)
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            await asyncio.sleep(2)
+            d1 = await deriv_get_candles(sym, 86400, 60)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_mlzone_walk, "deriv", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles, {r['n_zones']} zones, {r['n_decisions']} positive hourly decisions")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    for r in by_key.values():
+        r.pop("n_zones", None)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = "1h ML side (positive edge only); entry on the 5-minute chart at a rejection of an S/R line or demand/supply zone of the right kind; w12 = wait inside that ML hour, w36 = up to 3 hours while the ML side holds; *_wrong = control; atr exit 1.5/3 ATR, live exit = signal's own stop/target; 24h max; one trade at a time"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "ML positive + 5m zones replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[MLZONE REPLAY] save failed: {e}", flush=True)
+    print(f"[MLZONE REPLAY] done ({len(notes)} instruments)", flush=True)
+
+
+
 async def _ema5_decision(kind, key, fetch, fetch_long=None):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -39151,6 +39385,8 @@ def main():
         job_queue.run_once(run_mlema2_replay, when=150, name="mlema2_replay")
     if os.getenv("MLKL_REPLAY", "0") == "1":
         job_queue.run_once(run_mlkl_replay, when=150, name="mlkl_replay")
+    if os.getenv("MLZONE_REPLAY", "0") == "1":
+        job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

@@ -3955,7 +3955,7 @@ async def run_pxtest(context):
         if isinstance(cat, dict):
             syms = cat.get("symbols") or []
             print(f"[PXT TEST] settings http={st} total_symbols={len(syms)} categories={sorted(set(str(x.get('category')) for x in syms))}")
-            keys = ("XAU", "XAG", "OIL", "WTI", "BRENT", "CRUDE", "BTC", "GOLD", "SILVER", "EUR", "GBP", "JPY")
+            keys = ("XAU", "XAG", "OIL", "WTI", "BRENT", "CRUDE", "BTC", "GOLD", "SILVER", "EUR", "GBP", "JPY", "AUD", "CAD", "CHF", "NZD")
             for x in syms:
                 sy = str(x.get("symbol", "")).upper()
                 if any(k in sy for k in keys) and x.get("marketType") != "CRYPTO" or sy.startswith("BTC/"):

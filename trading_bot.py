@@ -7486,19 +7486,39 @@ def _prop_id(synth):
     return str(int(synth) + PROP_OFFSET)
 
 
+# PrimeXBT Auto-Trade also gets its own row (user id + PXT_OFFSET), so one app user
+# can have Exness, a prop firm account AND PrimeXBT all linked at the same time.
+PXT_OFFSET = 20_000_000_000_000
+
+
+def _pxt_id(synth):
+    return str(int(synth) + PXT_OFFSET)
+
+
+def _is_pxt_id(user_id):
+    try:
+        return int(str(user_id)) >= PXT_OFFSET
+    except Exception:
+        return False
+
+
 def _is_prop_id(user_id):
     try:
-        return int(str(user_id)) >= PROP_OFFSET
+        return PROP_OFFSET <= int(str(user_id)) < PXT_OFFSET
     except Exception:
         return False
 
 
 def _real_synth(cid):
     n = int(cid)
+    if n >= PXT_OFFSET:
+        return n - PXT_OFFSET
     return n - PROP_OFFSET if n >= PROP_OFFSET else n
 
 
 def _autotrade_label(user_id):
+    if _is_pxt_id(user_id):
+        return "PrimeXBT Auto-Trade"
     return "Prop Firm Auto-Trade" if _is_prop_id(user_id) else "Exness Auto-Trade"
 
 
@@ -9389,7 +9409,7 @@ async def nexora_app_primexbt_status_handler(request):
     if not row:
         return _napp_json({"connected": False, "available": True, "settings": {}})
     ok, m = await asyncio.to_thread(_pxt_metrics_sync, row["api_key"], decrypt_credential(row["secret_encrypted"]))
-    mrow, _mrok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    mrow, _mrok = await asyncio.to_thread(_napp_exness_row_sync, _pxt_id(synth))
     out = {"connected": True, "available": True, "account": row.get("account_id"),
            "settings": _napp_prop_settings(mrow), "options": _napp_exness_options(),
            "paused": bool(mrow and mrow.get("trading_paused"))}
@@ -9435,19 +9455,12 @@ async def nexora_app_primexbt_connect_handler(request):
             "user_id": str(synth), "account_id": acct, "api_key": key,
             "secret_encrypted": encrypt_credential(secret), "last_ok_at": datetime.utcnow().isoformat()})
         return r.status_code in (200, 201, 204)
-    row, rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
-    if not rok:
-        return _napp_json({"message": "Could not check your account right now. Please try again."}, 503)
-    old_ref = (row or {}).get("metaapi_account_id")
-    if old_ref and not _is_pxt_ref(old_ref):
-        _who = "Exness" if _is_exness_ref(old_ref) else "another broker"
-        return _napp_json({"message": f"Your {_who} account is currently linked for auto-trading, and only one broker can be linked at a time. Go to Auto-Trade, tap Manage on your {_who} account and disconnect it, then connect PrimeXBT."}, 400)
     if not await asyncio.to_thread(_store):
         return _napp_json({"message": "Could not save your connection right now. Please try again."}, 503)
     import pxt_api
     _EXNESS_BROKERS.pop(f"{PXT_REF_PREFIX}{acct}", None)
     try:
-        await asyncio.to_thread(upsert_mt5_autotrade_account, synth, {
+        await asyncio.to_thread(upsert_mt5_autotrade_account, _pxt_id(synth), {
             "account_number": acct, "account_name": "PrimeXBT", "server": "PrimeXBT API",
             "encrypted_password": None, "metaapi_account_id": f"{PXT_REF_PREFIX}{acct}",
             "symbol_map": None, "is_active": pxt_api.trading_enabled(), "trading_paused": False,
@@ -9465,10 +9478,10 @@ async def nexora_app_primexbt_disconnect_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
     if err:
         return err
-    row, _rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    row, _rok = await asyncio.to_thread(_napp_exness_row_sync, _pxt_id(synth))
     if row and _is_pxt_ref(row.get("metaapi_account_id")):
         await asyncio.to_thread(lambda: requests.patch(
-            f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?user_id=eq.{synth}", headers=sb_headers(), timeout=10,
+            f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?user_id=eq.{_pxt_id(synth)}", headers=sb_headers(), timeout=10,
             json={"metaapi_account_id": None, "account_number": None, "encrypted_password": None,
                   "server": None, "account_name": None, "symbol_map": None, "is_active": False}))
         _EXNESS_BROKERS.pop(row["metaapi_account_id"], None)
@@ -10367,7 +10380,7 @@ async def nexora_app_primexbt_config_handler(request):
     action = body.get("action")
     if _napp_exness_killed() and action != "pause":
         return _napp_json({"error": "unavailable", "message": "Auto-Trade in the app is switched off right now."}, 503)
-    pid = synth
+    pid = _pxt_id(synth)
     row, rok = await asyncio.to_thread(_napp_exness_row_sync, pid)
     if not rok:
         return _napp_json({"error": "server", "message": "Could not check right now. Try again."}, 503)

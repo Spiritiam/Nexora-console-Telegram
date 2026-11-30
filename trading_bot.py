@@ -9098,7 +9098,7 @@ async def _napp_exness_status_build(synth):
 
     flip_open = None
     if row and row.get("bot_choice") == "account_flip" and connected:
-        flip_open = await asyncio.to_thread(_napp_exness_flip_open_sync, synth)
+        flip_open = await asyncio.to_thread(_napp_exness_flip_open_sync, uid)
 
     used, uok = await asyncio.to_thread(_napp_exness_unlinks_used_sync, synth)
     return {
@@ -9412,7 +9412,13 @@ async def nexora_app_primexbt_status_handler(request):
     mrow, _mrok = await asyncio.to_thread(_napp_exness_row_sync, _pxt_id(synth))
     out = {"connected": True, "available": True, "account": row.get("account_id"),
            "settings": _napp_prop_settings(mrow), "options": _napp_exness_options(),
-           "paused": bool(mrow and mrow.get("trading_paused"))}
+           "paused": bool(mrow and mrow.get("trading_paused")),
+           "xsettings": _napp_exness_settings(mrow) if mrow else {}}
+    try:
+        out["flip_open"] = bool(mrow and mrow.get("bot_choice") == "account_flip"
+                                and await asyncio.to_thread(_napp_exness_flip_open_sync, _pxt_id(synth)))
+    except Exception:
+        out["flip_open"] = False
     if ok:
         out["balance"] = m.get("balance")
         out["equity"] = m.get("equity")
@@ -9753,7 +9759,7 @@ async def _napp_exness_connect_job(synth, number, password, server, name, replac
             _napp_exness_spawn(deprovision_mt5_account(account_id))
             _napp_exness_jobs.pop(synth, None)
             return
-        if replace_old_id and await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
+        if replace_old_id and await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
             # An Account Flip stack opened while connecting: swapping now would
             # leave it unmanaged. Drop the new account and keep the old one.
             await asyncio.to_thread(resolve_pending_mt5_provisioning, pending_id, "failed")
@@ -9852,7 +9858,7 @@ async def _napp_exness_connect_checked(synth, number, password, server, name, re
     if old_id and str(row.get("account_number")) == number and (row.get("server") or "") == server:
         return _napp_ex_reply("already_connected", extra={})
     if old_id and row.get("bot_choice") == "account_flip":
-        if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
+        if await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
             return _napp_ex_reply("flip_trade_open")
     # The account must belong to this client under SpiritFX's Exness link.
     _, email_v, _ = await asyncio.to_thread(_napp_exness_verified_sync, synth)
@@ -9922,7 +9928,7 @@ async def nexora_app_exness_connect_api_handler(request):
         if expiry and datetime.utcnow() < expiry:
             return _napp_ex_reply("already_connected")
     if row and row.get("bot_choice") == "account_flip" and old_id:
-        if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
+        if await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
             return _napp_ex_reply("flip_trade_open")
 
     # The account must belong to this client under SpiritFX's Exness link.
@@ -9978,24 +9984,9 @@ def _napp_exness_num(body, key, lo, hi, decimals=2):
     return round(v, decimals)
 
 
-async def nexora_app_exness_config_handler(request):
-    synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
-    if err:
-        return err
-    body = await _napp_exness_body(request)
-    if body is None:
-        return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
-    action = body.get("action")
-    if _napp_exness_killed() and action != "pause":
-        return _napp_json({"error": "unavailable", "message": "Exness in the app is switched off right now."}, 503)
-
-    verified, _, vok = await asyncio.to_thread(_napp_exness_verified_sync, synth)
-    row, rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
-    if not vok or not rok:
-        return _napp_json({"error": "server", "message": "Could not check right now. Try again."}, 503)
-    if not verified and not (action in ("pause",) and row):
-        return _napp_json({"error": "not_verified", "message": "Verify your Exness account first."}, 403)
-
+async def _napp_config_logic(uid, row, body, action):
+    """Shared by Exness and PrimeXBT: turns a config request into the fields to save.
+    Returns a web response (error) or {"fields":..., "done":...}."""
     fields, done = None, ""
     bad = lambda m: _napp_json({"error": "bad_request", "message": m}, 400)
 
@@ -10011,7 +10002,7 @@ async def nexora_app_exness_config_handler(request):
         # Changing anything while an Account Flip stack is open would
         # change how that live stack is managed - wait until it closes.
         if cur_flip:
-            if await asyncio.to_thread(_napp_exness_flip_open_sync, synth):
+            if await asyncio.to_thread(_napp_exness_flip_open_sync, uid):
                 return _napp_json({"error": "flip_open", "message":
                                    "Your Account Flip trade is still open. You can change this once it closes."}, 409)
 
@@ -10104,7 +10095,7 @@ async def nexora_app_exness_config_handler(request):
                 continue
             v = _napp_exness_num(body, key, NAPP_EXNESS_PIPS_MIN, NAPP_EXNESS_PIPS_MAX, 1)
             if v is None:
-                return bad(f"Pips must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g}, or empty to use Nexora's own.")
+                return bad(f"Pips must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g}, or empty to use the automatic ones.")
             if _is_sc and col == "sl_override_pips" and v < SC_MIN_CUSTOM_SL_PIPS:
                 return bad(f"The stop loss can be no lower than {SC_MIN_CUSTOM_SL_PIPS} pips on this bot.")
             fields[col] = v
@@ -10113,6 +10104,31 @@ async def nexora_app_exness_config_handler(request):
         done = "Stop loss / take profit saved. It applies to the next trade."
     else:
         return bad("Unknown action.")
+    return {"fields": fields, "done": done}
+
+
+async def nexora_app_exness_config_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=20, allow_killed=True)
+    if err:
+        return err
+    body = await _napp_exness_body(request)
+    if body is None:
+        return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+    action = body.get("action")
+    if _napp_exness_killed() and action != "pause":
+        return _napp_json({"error": "unavailable", "message": "Exness in the app is switched off right now."}, 503)
+
+    verified, _, vok = await asyncio.to_thread(_napp_exness_verified_sync, synth)
+    row, rok = await asyncio.to_thread(_napp_exness_row_sync, synth)
+    if not vok or not rok:
+        return _napp_json({"error": "server", "message": "Could not check right now. Try again."}, 503)
+    if not verified and not (action in ("pause",) and row):
+        return _napp_json({"error": "not_verified", "message": "Verify your Exness account first."}, 403)
+
+    res = await _napp_config_logic(synth, row, body, action)
+    if not isinstance(res, dict):
+        return res
+    fields, done = res["fields"], res["done"]
 
     try:
         await asyncio.to_thread(upsert_mt5_autotrade_account, synth, fields)
@@ -10323,10 +10339,11 @@ async def nexora_app_prop_config_handler(request):
         return bad("Connect your prop firm account first.")
 
     fields, done = None, ""
-    if action in ("pause", "resume"):
-        fields = {"trading_paused": action == "pause"}
-        done = ("Auto-Trade is off. No new trades will open; trades already open are left alone."
-                if action == "pause" else "Auto-Trade is on.")
+    if action in ("pause", "resume", "strategy", "size", "sltp"):
+        res = await _napp_config_logic(pid, row, body, action)
+        if not isinstance(res, dict):
+            return res
+        fields, done = res["fields"], res["done"]
     elif action == "save":
         # One simple save: how to trade + lot size + optional stop loss / take profit.
         mode = body.get("mode")
@@ -10433,7 +10450,8 @@ async def nexora_app_primexbt_config_handler(request):
         print(f"[PXT CONFIG] config save error: {type(e).__name__}")
         return _napp_json({"error": "server", "message": "Could not save. Try again."}, 500)
     new_row, _ = await asyncio.to_thread(_napp_exness_row_sync, pid)
-    return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row)})
+    return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row),
+                       "xsettings": _napp_exness_settings(new_row)})
 
 
 # ============================================

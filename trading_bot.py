@@ -15432,7 +15432,7 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
                         if _tier == 2 and _g["pos"]:
                             print(f"[SIGNAL] {index_key}: no index at a key level -> ML positive edge alone", flush=True)
                             return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_g)
-                        for _alt in (await _zone_pick_deriv(index_key, need_zone=(_tier == 1)))[:4]:
+                        for _alt in (await _zone_pick_deriv(index_key, need_zone=(_tier == 1))):
                             _ga = await _zone_gate_deriv(_alt)
                             print(f"[SIGNAL] {index_key} -> trying {_alt} (tier {_tier})", flush=True)
                             _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
@@ -26302,7 +26302,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                             _zg = _g
                             print(f"[SIGNAL] {pair_name}: no pair at a key level -> ML positive edge alone", flush=True)
                             break
-                        for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=(_tier == 1)))[:6]:
+                        for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=(_tier == 1))):
                             print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (tier {_tier})", flush=True)
                             _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
                                                                _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=_tier)

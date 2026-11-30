@@ -7817,7 +7817,8 @@ _APP_CONFIG_DEFAULT = {
     #  strings  = {"original wording": "new wording"}  - any fixed wording anywhere in the app (also input hints and pop-up toasts)
     #  patterns = [{"match": "regex", "replace": "text with $1"}]  - wording that has live values, e.g. "Your MetaTrader accounts \\((\\d+)\\)" -> "Your accounts ($1)"
     #  order    = {"home": ["banner","blocks","autotrade","stats","signals","academy","news"], "learn": ["progress","certification","status_live","ai_tutor","courses"]}
-    #  auto_order = ["exness","deriv","prop"]  - order of the Auto-Trade cards
+    #  auto_order = ["exness","primexbt","deriv","prop"]  - order of the Auto-Trade cards
+    #  auto_enabled = ["primexbt"]  - shows the PrimeXBT card (hidden by default)
     #  theme    = {"dark": {"accent": "#14C9A8"}, "light": {...}}  - colours: bg, surface, card, cardHigh, border, textPrimary, textSecondary, textDisabled, accent, accentDeep, accentSoft, onAccent, profit, loss, warn, info (shown after the app is reopened)
     #  links    = {"img:assets/img/no-live.png": "https://..."}  - swap any picture bundled in the app
     #  page blocks also accept {"type":"list","items":[{"title","text","icon","action"}]} and {"type":"web","url":"https://...","h":400}
@@ -9130,6 +9131,20 @@ def _napp_ex_limit_retry_at(kind, synth):
 
 
 @_napp_ex_guard
+async def nexora_app_primexbt_status_handler(request):
+    # PrimeXBT Auto-Trade is not open yet: the app card stays hidden until app_config lists
+    # "auto_enabled": ["primexbt"]. These three routes only answer safely until trading is built.
+    return web.json_response({"connected": False, "available": False, "settings": {}})
+
+
+async def nexora_app_primexbt_connect_handler(request):
+    return web.json_response({"message": "PrimeXBT Auto-Trade is not open yet."}, status=503)
+
+
+async def nexora_app_primexbt_disconnect_handler(request):
+    return web.json_response({"message": "Disconnected"})
+
+
 async def nexora_app_exness_disconnect_handler(request):
     synth, err = await _napp_ex_auth(request, None)   # unlinking is never counted or limited
     if err:
@@ -10507,6 +10522,9 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/exness/connect_api", nexora_app_exness_connect_api_handler)
     webhook_app.router.add_post("/api/nexora/exness/config", nexora_app_exness_config_handler)
     webhook_app.router.add_post("/api/nexora/exness/disconnect", nexora_app_exness_disconnect_handler)
+    webhook_app.router.add_get("/api/nexora/primexbt/status", nexora_app_primexbt_status_handler)
+    webhook_app.router.add_post("/api/nexora/primexbt/connect", nexora_app_primexbt_connect_handler)
+    webhook_app.router.add_post("/api/nexora/primexbt/disconnect", nexora_app_primexbt_disconnect_handler)
     webhook_app.router.add_get("/api/nexora/prop/status", nexora_app_prop_status_handler)
     webhook_app.router.add_post("/api/nexora/prop/pay", nexora_app_prop_pay_handler)
     webhook_app.router.add_post("/api/nexora/prop/connect", nexora_app_prop_connect_handler)

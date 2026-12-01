@@ -35872,10 +35872,11 @@ async def _post_signal_for_pair(bot, pair_keyword):
             else:
                 print(f"[AUTO SIGNAL] ❌ Could not fetch price for {pair_keyword}.")
                 await notify_admin_of_scheduled_signal_failure(pair_keyword, "Could not get a live price from any available source.")
-            return
+            return {"posted": None, "reason": signal}
 
         signal_id = log_signal(signal_data)
         _tg_fid_saved = False
+        _posted_pair = signal_data.get("pair_name") or pair_name
 
         ic_signal_message_id = None
         for channel_id in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
@@ -35931,11 +35932,13 @@ async def _post_signal_for_pair(bot, pair_keyword):
         # silent or ambiguous when it does.
         print(f"[AUTO SIGNAL] ❌ CRASHED for {pair_keyword.upper()}: {e}")
         await notify_admin_of_scheduled_signal_failure(pair_keyword, f"Crashed with an unexpected error: {e}")
+        return {"posted": None, "reason": "CRASH"}
 
     # Placed exactly once per signal, regardless of how many
     # channels it's posted to - this used to fire once per channel
     # in the loop above, silently doubling every trade's exposure.
     asyncio.create_task(place_and_link_mt5_trade(signal_id, signal_data))
+    return {"posted": _posted_pair, "reason": None}
 
 async def post_morning_signal(context: ContextTypes.DEFAULT_TYPE):
     """
@@ -36346,21 +36349,32 @@ async def testsignal_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     pair_name = PAIR_CONFIG[pair_keyword].get("pair_name", pair_keyword.upper())
-    if has_open_signal_for_pair(pair_name):
-        await update.message.reply_text(
-            f"⚠️ {pair_name} already has an OPEN signal logged - "
-            f"_post_signal_for_pair will skip posting, nothing will "
-            f"appear in the channel. Close/clear that signal_log row "
-            f"first, or test a different pair."
-        )
-        return
 
-    await update.message.reply_text(f"Firing a fresh {pair_keyword.upper()} signal now...")
-    await _post_signal_for_pair(context.bot, pair_keyword)
     await update.message.reply_text(
-        "Done - check the channel, tap Get Your Own Signal, and confirm "
-        "it opens the bot directly."
+        f"Testing {pair_keyword.upper()} with the live strategy (ML + 5-minute zone + 50 EMA). "
+        f"If it does not line up, the bot picks a pair that does."
     )
+    out = await _post_signal_for_pair(context.bot, pair_keyword)
+    out = out or {}
+    if out.get("posted"):
+        posted = out["posted"]
+        if str(posted).upper() == str(pair_name).upper():
+            msg = f"Done - {posted} lined up and was posted to the channels."
+        else:
+            msg = (f"{pair_name} did not line up, so the bot posted {posted} instead "
+                   f"(the pair that does). Check the channels.")
+    else:
+        why = out.get("reason")
+        names = {
+            "NO_ZONE_ENTRY": "no pair has anything that lines up right now (not even the fallbacks)",
+            "PAIR_BUSY": f"{pair_name} has an open trade and no free pair was available",
+            "MARKET_CLOSED": "the forex market is closed",
+            "NO_DATA_AVAILABLE": "no price data was available",
+            "PRICE_SOURCE_MISMATCH": "price and chart data disagreed",
+            "CRASH": "an error happened - see the logs",
+        }
+        msg = "Nothing was posted: " + names.get(why, "no signal could be built right now") + "."
+    await update.message.reply_text(msg)
 
 # ============================================
 # WELCOME (admin only)

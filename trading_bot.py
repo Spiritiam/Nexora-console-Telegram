@@ -16231,25 +16231,23 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
     try:
         _from = None
         _t3 = False
+        _gd_saved = None
         if ZONE_GATE_LIVE and index_key in SYNTHETIC_CONFIG:
-            # Same order as forex: 1) ML positive edge + price at a 5-minute key level, 2) ML positive edge alone, 3) the 3 EMA.
+            # Same order as forex: 1) ML + 5-minute key level + 50 EMA, 2) the 3 EMA, 3) ML positive edge alone.
             try:
                 _g = await _zone_gate_deriv(index_key)
                 if _g is not None:
                     if _g["ok"]:
                         return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_g)
-                    for _tier in (1, 2):
-                        if _tier == 2 and _g["pos"]:
-                            print(f"[SIGNAL] {index_key}: no index at a key level -> ML positive edge alone", flush=True)
-                            return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_g)
-                        for _alt in (await _zone_pick_deriv(index_key, need_zone=(_tier == 1))):
-                            _ga = await _zone_gate_deriv(_alt)
-                            print(f"[SIGNAL] {index_key} -> trying {_alt} (tier {_tier})", flush=True)
-                            _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
-                            if _res:
-                                return _res
+                    _gd_saved = _g
+                    for _alt in (await _zone_pick_deriv(index_key, need_zone=True)):
+                        _ga = await _zone_gate_deriv(_alt)
+                        print(f"[SIGNAL] {index_key} -> trying {_alt} (ML + zone + 50 EMA)", flush=True)
+                        _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
+                        if _res:
+                            return _res
                     _t3 = True
-                    print(f"[SIGNAL] {index_key}: no ML-positive index anywhere -> last resort, the 3 EMA", flush=True)
+                    print(f"[SIGNAL] {index_key}: no index has ML + zone + 50 EMA -> second strategy, the 3 EMA", flush=True)
             except Exception as _e:
                 print(f"[SIGNAL] Deriv zone gate skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
                 _t3 = False
@@ -16265,6 +16263,16 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
                         if _res:
                             return _res
                     if _t3:
+                        # Third and last strategy: ML positive edge alone (this index first, then the best other one).
+                        if _gd_saved and _gd_saved.get("pos"):
+                            print(f"[SIGNAL] {index_key}: no 3 EMA entry anywhere -> last strategy, ML alone", flush=True)
+                            return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_gd_saved)
+                        for _alt in (await _zone_pick_deriv(index_key, need_zone=False)):
+                            _ga = await _zone_gate_deriv(_alt)
+                            print(f"[SIGNAL] {index_key} -> trying {_alt} (ML alone)", flush=True)
+                            _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
+                            if _res:
+                                return _res
                         print(f"[SIGNAL] {index_key}: no tier has an entry -> skipped", flush=True)
                         return None
             except Exception as _e:
@@ -27083,7 +27091,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     _ema = None
     _bank_best = None
     _zg = None        # gate result when tier 1 (ML positive + 5m key level) or tier 2 (ML positive) decides this signal
-    _zg_ema = False   # tier 3: the 3 EMA flow (no strategy bank, no negative-edge ML)
+    _zg_ema = False   # tier 2: the 3 EMA flow (no strategy bank, no negative-edge ML)
+    _g_saved = None   # gate result of the asked pair, kept for the last tier (ML alone)
     if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS:
         try:
             _g = await _zone_gate(matched_key, config)
@@ -27107,20 +27116,16 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                     _zg = _g
                 else:
                     print(f"[SIGNAL] {pair_name}: {'busy' if _busy else ('ML edge not positive' if not _g['pos'] else ('not at a 5-minute key level' if not _g['at'] else '50 EMA on the wrong side'))} -> looking for another pair", flush=True)
-                    for _tier in (1, 2):
-                        if _tier == 2 and not _busy and _g["pos"]:
-                            _zg = _g
-                            print(f"[SIGNAL] {pair_name}: no pair at a key level -> ML positive edge alone", flush=True)
-                            break
-                        for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=(_tier == 1))):
-                            print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (tier {_tier})", flush=True)
-                            _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
-                                                               _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=_tier)
-                            if _res and _res[3] is not None:
-                                return _res
+                    _g_saved = _g
+                    for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True)):
+                        print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA)", flush=True)
+                        _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                           _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=1)
+                        if _res and _res[3] is not None:
+                            return _res
                     if _zg is None:
                         _zg_ema = True
-                        print(f"[SIGNAL] {pair_name}: no ML-positive pair anywhere -> last resort, the 3 EMA", flush=True)
+                        print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA -> second strategy, the 3 EMA", flush=True)
         except Exception as _e:
             print(f"[SIGNAL] zone gate skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
             _zg = None
@@ -27153,12 +27158,24 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                     if _res and _res[3] is not None:
                         return _res
                     print(f"[SIGNAL] {_alt.upper()} could not be built - trying the next trending pair", flush=True)
-            if _busy and _sched:
+            if _zg_ema and _zg is None and not _swapped_from and not _ema_trend_dir(_ema):
+                # Third and last strategy: the ML model alone (positive edge). Asked pair first, then the best other pair.
+                if _g_saved and _g_saved.get("pos") and not _busy:
+                    _zg = _g_saved
+                    print(f"[SIGNAL] {pair_name}: no 3 EMA entry anywhere -> last strategy, ML alone", flush=True)
+                else:
+                    for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=False)):
+                        print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML alone)", flush=True)
+                        _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                           _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=2)
+                        if _res and _res[3] is not None:
+                            return _res
+            if _busy and _sched and _zg is None:
                 return None, None, "PAIR_BUSY", None
-            if _zg_ema and _sched and not _swapped_from and not _ema_trend_dir(_ema):
+            if _zg_ema and _zg is None and _sched and not _swapped_from and not _ema_trend_dir(_ema):
                 print(f"[SIGNAL] {pair_name}: no tier has an entry -> scheduled signal skipped", flush=True)
                 return None, None, "NO_ZONE_ENTRY", None
-            if (user_id is not None and not _swapped_from and not _busy and not _bank_best
+            if (user_id is not None and not _swapped_from and not _busy and not _bank_best and _zg is None
                     and not _ema_trend_dir(_ema) and NO_ML_MANUAL):
                 # Manual request, nothing at a good entry anywhere: say so (no ML guess) and alert the person later.
                 _NO_ENTRY_INFO[user_id] = (display, _asked or "")

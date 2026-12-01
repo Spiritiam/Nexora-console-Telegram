@@ -27106,7 +27106,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 elif not _busy and _g["ok"]:
                     _zg = _g
                 else:
-                    print(f"[SIGNAL] {pair_name}: {'busy' if _busy else ('ML edge not positive' if not _g['pos'] else 'not at a 5-minute key level')} -> looking for another pair", flush=True)
+                    print(f"[SIGNAL] {pair_name}: {'busy' if _busy else ('ML edge not positive' if not _g['pos'] else ('not at a 5-minute key level' if not _g['at'] else '50 EMA on the wrong side'))} -> looking for another pair", flush=True)
                     for _tier in (1, 2):
                         if _tier == 2 and not _busy and _g["pos"]:
                             _zg = _g

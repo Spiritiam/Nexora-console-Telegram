@@ -4582,6 +4582,187 @@ async def run_mlzone_replay(context):
 
 
 
+def _emazone_walk(kind, key, cfg, c5, h1, h4, d1):
+    """TEST of the live gate: 1-hour ML side with positive edge + price at a 5-minute demand/supply zone or key level (same rules as
+    _zone_gate_calc), with and without the 5-minute 50 EMA on the right side (BUY: price above it, SELL: below it).
+    Entry = first 5-minute bar inside the ML hour where the condition holds. Exits: atr (1.5 / 3 ATR) and live (signal's own stop/target).
+    24h max, one trade at a time per variant."""
+    import ema_trend
+    cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+           "low": float(x["low"]), "close": float(x["close"])} for x in c5]
+    if any(x["time"] is None for x in cc[-5:]):
+        return None
+    H1 = [(_mlema_ts(x.get("time")), x) for x in h1]
+    H4 = [(_mlema_ts(x.get("time")), x) for x in h4]
+    D1 = [(_mlema_ts(x.get("time")), x) for x in d1]
+    n = len(cc)
+    tf5 = _KLTF(cc, 300)
+    zones = _zones_5m(cc, tf5.atr)
+    kk = 2.0 / 51.0
+    e50 = [cc[0]["close"]]
+    for x in cc[1:]:
+        e50.append(x["close"] * kk + e50[-1] * (1 - kk))
+    cache = {}
+
+    def ml_at(tclose):
+        a = [x for t, x in H1 if t is not None and t + 3600 <= tclose][-210:]
+        b = [x for t, x in H4 if t is not None and t + 14400 <= tclose][-60:]
+        d = [x for t, x in D1 if t is not None and t + 86400 <= tclose][-10:]
+        if len(a) < 100:
+            return None
+        ck = (len(a), a[-1]["close"])
+        if ck not in cache:
+            cache[ck] = _mlema_ml_dir(kind, key, cfg, a, b, d, datetime.utcfromtimestamp(tclose))
+        return cache[ck]
+
+    def sim(i, d, sl_d, tp_d):
+        entry = cc[i]["close"]
+        sl = entry - sl_d if d == "BUY" else entry + sl_d
+        tp = entry + tp_d if d == "BUY" else entry - tp_d
+        for j in range(i + 1, min(n, i + 289)):
+            hi, lo = cc[j]["high"], cc[j]["low"]
+            if (lo <= sl) if d == "BUY" else (hi >= sl):
+                return False, j
+            if (hi >= tp) if d == "BUY" else (lo <= tp):
+                return True, j
+        return None, i + 288
+
+    def at_level(j, side):
+        """price (close of bar j) at a zone/level of the right kind, bars up to j-1 closed (as in the live gate)."""
+        m = j
+        a = tf5.atr[m - 1] if m - 1 < len(tf5.atr) else None
+        if not a:
+            return False
+        price = cc[j]["close"]
+        zs = [z for z in zones if not (z["c"] > m - 4 or z["inv"] < m or m - z["c"] > 300)]
+        for z in zs:
+            if side == "BUY" and z["k"] == "S" and z["top"] > price and z["bot"] - price < 1.0 * a:
+                return False
+            if side == "SELL" and z["k"] == "D" and z["bot"] < price and price - z["top"] < 1.0 * a:
+                return False
+
+        def origin(z):
+            b = z.get("b")
+            if b is None or b < 6:
+                return True
+            lo, hi = max(0, b - 24), b
+            if z["k"] == "D":
+                return z["bot"] <= min(cc[t]["low"] for t in range(lo, hi)) + 0.25 * a
+            return z["top"] >= max(cc[t]["high"] for t in range(lo, hi)) - 0.25 * a
+
+        for z in zs:
+            if side == "BUY" and z["k"] == "D" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a and origin(z):
+                return True
+            if side == "SELL" and z["k"] == "S" and z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a and origin(z):
+                return True
+        lv, _a = tf5.levels(m - 1)
+        for l in lv:
+            if side == "BUY" and l - 0.1 * a <= price <= l + 0.3 * a:
+                return True
+            if side == "SELL" and l - 0.3 * a <= price <= l + 0.1 * a:
+                return True
+        return False
+
+    dec = []
+    for i in range(320, n - 2):
+        tc = cc[i]["time"] + 300
+        if int(tc) % 3600 > 150:
+            continue
+        r = ml_at(tc)
+        a = ema_trend.atr(cc[i - 60:i + 1])
+        if not r or not a:
+            continue
+        m, evc, thr, sl_d, tp_d = r
+        dec.append({"i": i, "m": m, "pos": evc > 0, "atr": a, "sl": sl_d, "tp": tp_d})
+
+    out = {"n_decisions": sum(1 for x in dec if x["pos"])}
+    for name in ("ml_zone", "ml_zone_ema50"):
+        for style in ("atr", "live"):
+            nxt, res = 0, []
+            for x in dec:
+                if not x["pos"]:
+                    continue
+                ent = None
+                for j in range(max(x["i"], nxt), min(x["i"] + 12, n - 2)):
+                    if not at_level(j, x["m"]):
+                        continue
+                    if name == "ml_zone_ema50":
+                        ev = cc[j]["close"] * kk + e50[j - 1] * (1 - kk)
+                        if not ((cc[j]["close"] > ev) if x["m"] == "BUY" else (cc[j]["close"] < ev)):
+                            continue
+                    ent = j
+                    break
+                if ent is None:
+                    continue
+                if style == "atr":
+                    wv, jend = sim(ent, x["m"], 1.5 * x["atr"], 3.0 * x["atr"])
+                    rr = 2.0
+                else:
+                    wv, jend = sim(ent, x["m"], x["sl"], x["tp"])
+                    rr = x["tp"] / x["sl"] if x["sl"] else 2.0
+                if wv is not None:
+                    res.append((wv, rr))
+                nxt = jend + 1
+            out[f"{name}|{style}"] = res
+    return out
+
+
+async def run_emazone_replay(context):
+    """One-off TEST (EMAZONE_REPLAY=1): the live ML + 5-minute zone gate, with and without the 50 EMA side rule. Saves to mlema_replay."""
+    print("[EMAZONE REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_emazone_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles, {r['n_decisions']} positive hourly decisions")
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            c5 = await deriv_get_candles(sym, 300, 5000)
+            await asyncio.sleep(2)
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            await asyncio.sleep(2)
+            d1 = await deriv_get_candles(sym, 86400, 60)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_emazone_walk, "deriv", k, cfg, c5[:-1], h1, h4 or [], d1 or [])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles, {r['n_decisions']} positive hourly decisions")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = "1h ML side (positive edge) + price at a 5-minute zone/level (live gate rules); ml_zone_ema50 adds the 5-minute 50 EMA on the right side; entry = first bar inside the ML hour; atr exit 1.5/3 ATR, live exit = signal's own stop/target; 24h max; one trade at a time"
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "ML + zone + EMA50 replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[EMAZONE REPLAY] save failed: {e}", flush=True)
+    print(f"[EMAZONE REPLAY] done ({len(notes)} instruments)", flush=True)
+    print("[EMAZONE REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
+
+
 async def _ema5_decision(kind, key, fetch):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -5059,7 +5240,8 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
     if not r:
         return None
     side, ev, thr, sl_d, tp_d = r
-    out = {"side": side, "ev": ev, "pos": ev > 0, "at": None, "where": None, "zone": None, "blocked": None}
+    out = {"side": side, "ev": ev, "pos": ev > 0, "at": None, "where": None, "zone": None, "blocked": None,
+           "ema50": None, "ema_ok": True}
     closed = c5[:-1]
     cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
            "low": float(x["low"]), "close": float(x["close"])} for x in closed]
@@ -5071,6 +5253,15 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
     if not a:
         return out
     price = float(c5[-1]["close"])
+    # 50 EMA on the 5-minute chart (Dec 1): a BUY needs the 50 EMA below the candle, a SELL needs it above. ZONE_EMA50=0 turns this off.
+    if os.getenv("ZONE_EMA50", "1") == "1":
+        _k = 2.0 / 51.0
+        _ema50 = cc[0]["close"]
+        for _x in cc[1:]:
+            _ema50 = _x["close"] * _k + _ema50 * (1 - _k)
+        _ema50 = price * _k + _ema50 * (1 - _k)
+        out["ema50"] = _ema50
+        out["ema_ok"] = (price > _ema50) if side == "BUY" else (price < _ema50)
     zs = [z for z in _zones_5m(cc, tf.atr) if not (z["c"] > n - 4 or z["inv"] < n or n - z["c"] > 300)]
     # Opposing zone right in the way (a supply zone overlapping or within 1 ATR above a BUY, a demand zone for a SELL):
     # the trade would run straight into it, so this pair is skipped. ZONE_BLOCK_OPP=0 turns this check off.
@@ -5129,9 +5320,9 @@ async def _zone_gate(key, cfg):
         if h1 and len(h1) >= 100 and c5 and len(c5) > 120:
             res = await asyncio.to_thread(_zone_gate_calc, key, cfg, h1, h4 or [], d1 or [], c5)
             if res:
-                res["ok"] = bool(res["pos"] and res["at"])
+                res["ok"] = bool(res["pos"] and res["at"] and res["ema_ok"])
                 print(f"[ZONE GATE] {key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
-                      f"5m {res['where'] or 'not at a zone'}"
+                      f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'}"
                       + (f" {res['zone'][0]:.3f}-{res['zone'][1]:.3f}" if res.get("zone") else "")
                       + (f" | BLOCKED: {res['blocked']}" if res.get("blocked") else "")
                       + f" -> {'OK' if res['ok'] else 'no'}", flush=True)
@@ -5178,9 +5369,9 @@ async def _zone_gate_deriv(index_key):
         if h1 and len(h1) >= 100 and c5 and len(c5) > 120:
             res = await asyncio.to_thread(_zone_gate_calc, index_key, cfg, h1, h4 or [], d1 or [], c5, "deriv")
             if res:
-                res["ok"] = bool(res["pos"] and res["at"])
+                res["ok"] = bool(res["pos"] and res["at"] and res["ema_ok"])
                 print(f"[ZONE GATE] deriv {index_key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
-                      f"5m {res['where'] or 'not at a zone'} -> {'OK' if res['ok'] else 'no'}", flush=True)
+                      f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'} -> {'OK' if res['ok'] else 'no'}", flush=True)
     except Exception as e:
         print(f"[ZONE GATE] deriv {index_key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
     _ZG_CACHE["deriv:" + index_key] = (slot, res)
@@ -40278,6 +40469,8 @@ def main():
     if os.environ.get("PXPTEST"):
         job_queue.run_once(run_pxptest, when=80, name="pxptest")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
+    if os.getenv("EMAZONE_REPLAY", "0") == "1":
+        job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
 

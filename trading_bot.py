@@ -3463,175 +3463,6 @@ _EMA5_LOCKS = {}
 _EMA5_LOGGED = {}
 
 
-_REV_DERIV_LONG = {}
-REV_MODE = os.getenv("REV_MODE", "log").lower()    # off = nothing, log = record only (no effect on trades), on = block entries against a turning market
-REV_RULE = os.getenv("REV_RULE", "fresh").lower()  # fresh = 15+30 minute charts newly flipped (a real turn), ladder = 15+30 minute charts agree (even if old), pattern = confirmed double top/bottom or head and shoulders only, either = fresh flip or pattern
-
-
-def _rev_bias(rev, rule=None):
-    """'DOWN' / 'UP' / None: which way the reversal detector says the market is turning, under REV_RULE (or `rule`)."""
-    if not rev:
-        return None
-    rule = rule or REV_RULE
-    lad = rev.get("ladder") if rule == "ladder" else (rev.get("ladder_fresh") if rule in ("fresh", "either") else None)
-    pat = {"TOP": "DOWN", "BOTTOM": "UP"}.get(rev.get("pattern")) if rule in ("pattern", "fresh", "either") else None
-    if rule == "pattern":
-        return pat
-    if lad and pat and lad != pat:
-        return None
-    return lad or (pat if rule == "either" else None)
-
-
-async def _rev_attach(kind, key, fetch_long, res):
-    import ema_trend, reversal
-    raw = await fetch_long()
-    if not raw:
-        return None
-    c = ema_trend.closed_only([
-        {"time": x.get("time"), "open": float(x["open"]), "high": float(x["high"]),
-         "low": float(x["low"]), "close": float(x["close"])} for x in raw])
-    out = await asyncio.to_thread(reversal.analyze, c)
-    d = _ema_trend_dir(res)
-    bias = _rev_bias(out)
-    would_block = (d == "BUY" and bias == "DOWN") or (d == "SELL" and bias == "UP")
-    row = {"kind": kind, "key": str(key), "ema_dir": d, "ladder": out["ladder"], "ladder_fresh": out["ladder_fresh"],
-           "pattern": out["pattern"], "would_block": bool(would_block), "mode": REV_MODE,
-           "close": res.get("close"), "atr": res.get("atr"), "detail": out["detail"]}
-
-    def _save():
-        try:
-            requests.post(f"{SUPABASE_URL}/rest/v1/rev_shadow", headers=sb_headers(), json=row, timeout=10)
-        except Exception:
-            pass
-    asyncio.get_running_loop().run_in_executor(None, _save)
-    if would_block or out["ladder_fresh"] or out["pattern"]:
-        print(f"[REV] {kind} {key}: 3EMA {d} | ladder {out['ladder']} fresh {out['ladder_fresh']} pattern {out['pattern']}"
-              f"{' -> WOULD BLOCK' if would_block else ''} (mode {REV_MODE})", flush=True)
-    return out
-
-
-def _rev_replay_one(c):
-    """Walk one instrument's 5-minute history bar by bar: wherever the 3 EMA would give a direction, enter at that close
-    (one trade at a time) with a standard test exit (stop 1.5 ATR, target 3 ATR = 1:2, 24 hours max), and note what the
-    reversal detector said at that moment. Returns a list of trade dicts."""
-    import ema_trend, reversal
-    cc = [{"time": 0, "open": float(x["open"]), "high": float(x["high"]), "low": float(x["low"]), "close": float(x["close"])} for x in c]
-    n = len(cc)
-    trades = []
-    i = 320
-    while i < n - 2:
-        res = ema_trend.evaluate(cc[i - 299:i + 1], 300, 10 ** 12)
-        d = _ema_trend_dir(res)
-        if not d or not res.get("atr"):
-            i += 1
-            continue
-        a, entry = res["atr"], cc[i]["close"]
-        rev = reversal.analyze(cc[max(0, i - 899):i + 1])
-        sl = entry - 1.5 * a if d == "BUY" else entry + 1.5 * a
-        tp = entry + 3.0 * a if d == "BUY" else entry - 3.0 * a
-        outcome, j = None, i
-        for j in range(i + 1, min(n, i + 289)):
-            hi, lo = cc[j]["high"], cc[j]["low"]
-            hit_sl = lo <= sl if d == "BUY" else hi >= sl
-            hit_tp = hi >= tp if d == "BUY" else lo <= tp
-            if hit_sl:
-                outcome = "SL"
-                break
-            if hit_tp:
-                outcome = "TP"
-                break
-        if outcome:
-            trades.append({"dir": d, "win": outcome == "TP", "rev": {k: rev[k] for k in ("ladder", "ladder_fresh", "pattern")},
-                           "flips": rev["detail"]["flips"]})
-            i = j + 1
-        else:
-            i += 289
-    return trades
-
-
-def _rev_replay_summary(by_kind):
-    out = {}
-    for kind in ("exness", "deriv", "all"):
-        trades = [t for k, ts in by_kind.items() if kind == "all" or k.split(":")[0] == kind for t in ts]
-        row = {"trades": len(trades), "win_pct": round(100.0 * sum(t["win"] for t in trades) / len(trades), 1) if trades else None}
-        for rule in ("fresh", "ladder", "pattern", "either"):
-            blk, ok = [], []
-            for t in trades:
-                b = _rev_bias(t["rev"], rule)
-                (blk if (t["dir"] == "BUY" and b == "DOWN") or (t["dir"] == "SELL" and b == "UP") else ok).append(t)
-            f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
-            row[rule] = {"blocked": f(blk), "allowed": f(ok)}
-        # simpler rules: block when that timeframe has flipped the opposite way to the entry
-        for tf in ("m15", "m30", "h1"):
-            blk, ok = [], []
-            for t in trades:
-                fl = (t.get("flips") or {}).get(tf)
-                (blk if (t["dir"] == "BUY" and fl == "DOWN") or (t["dir"] == "SELL" and fl == "UP") else ok).append(t)
-            f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
-            row["flip_" + tf] = {"blocked": f(blk), "allowed": f(ok)}
-        blk, ok = [], []
-        for t in trades:
-            fl = t.get("flips") or {}
-            opp = "DOWN" if t["dir"] == "BUY" else "UP"
-            (blk if fl.get("m15") == opp and fl.get("m30") == opp else ok).append(t)
-        f = lambda L: {"n": len(L), "win_pct": round(100.0 * sum(x["win"] for x in L) / len(L), 1) if L else None}
-        row["flip_m15_and_m30"] = {"blocked": f(blk), "allowed": f(ok)}
-        out[kind] = row
-    return out
-
-
-async def run_rev_replay(context):
-    """One-off test (REV_REPLAY=1 on Railway): replay the 3 EMA + reversal detector over about 2 weeks of 5-minute history
-    for every forex/gold/oil/BTC pair and Deriv volatility index, then save the win-rate table to rev_replay."""
-    try:
-        chk = await asyncio.to_thread(lambda: requests.get(
-            f"{SUPABASE_URL}/rest/v1/rev_replay?select=id&created_at=gte.{(datetime.utcnow() - timedelta(hours=3)).isoformat()}Z&limit=1",
-            headers=sb_headers(), timeout=10).json())
-        if isinstance(chk, list) and chk:
-            print("[REV REPLAY] already ran in the last 3 hours - skipped", flush=True)
-            return
-    except Exception:
-        pass
-    print("[REV REPLAY] starting", flush=True)
-    by_kind, notes = {}, []
-    for k in FX_SCAN_KEYS:
-        try:
-            cs = await asyncio.to_thread(get_cached_candles, k, PAIR_CONFIG[k], "5min", outputsize=5000, force_fresh=True)
-            if cs and len(cs) > 400:
-                tr = await asyncio.to_thread(_rev_replay_one, cs[:-1])
-                by_kind[f"exness:{k}"] = tr
-                notes.append(f"{k}: {len(cs)} candles, {len(tr)} trades")
-            else:
-                notes.append(f"{k}: no data")
-        except Exception as e:
-            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
-        await asyncio.sleep(3)
-    for k, cfg in SYNTHETIC_CONFIG.items():
-        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
-            continue
-        try:
-            cs = await deriv_get_candles(cfg["symbol"], 300, 5000)
-            if cs and len(cs) > 400:
-                tr = await asyncio.to_thread(_rev_replay_one, cs[:-1])
-                by_kind[f"deriv:{k}"] = tr
-                notes.append(f"{k}: {len(cs)} candles, {len(tr)} trades")
-            else:
-                notes.append(f"{k}: no data")
-        except Exception as e:
-            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
-        await asyncio.sleep(3)
-    summ = _rev_replay_summary(by_kind)
-    summ["notes"] = notes
-    summ["test"] = "stop 1.5 ATR, target 3 ATR (1:2, break-even 33.3%), 24h max, one trade at a time per instrument"
-    try:
-        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/rev_replay", headers=sb_headers(),
-                                                      json={"note": "3 EMA + reversal detector replay", "summary": summ}, timeout=15))
-    except Exception as e:
-        print(f"[REV REPLAY] save failed: {e}", flush=True)
-    print(f"[REV REPLAY] done: {json.dumps(summ)[:1500]}", flush=True)
-
-
-
 def _pat_fetch_sync(k, tf):
     """Deep candle history for the pattern test: TwelveData directly (up to 5000), else the bot's normal candle fetch."""
     cfg = PAIR_CONFIG[k]
@@ -4751,7 +4582,7 @@ async def run_mlzone_replay(context):
 
 
 
-async def _ema5_decision(kind, key, fetch, fetch_long=None):
+async def _ema5_decision(kind, key, fetch):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
     import ema_trend
@@ -4769,13 +4600,6 @@ async def _ema5_decision(kind, key, fetch, fetch_long=None):
             candles = await fetch()
             if candles:
                 res = await asyncio.to_thread(ema_trend.evaluate, candles)
-                # Reversal detector (REV_MODE=log records only, REV_MODE=on also blocks entries against a turning market).
-                # Looked at only when the 3 EMA would actually give a direction right now, so it costs nothing the rest of the time.
-                if res and REV_MODE in ("log", "on") and fetch_long is not None and _ema_trend_dir(res):
-                    try:
-                        res["rev"] = await _rev_attach(kind, key, fetch_long, res)
-                    except Exception as rex:
-                        print(f"[REV] {kind} {key} failed: {type(rex).__name__}: {str(rex)[:100]}", flush=True)
         except Exception as e:
             print(f"[EMA5] {kind} {key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
         _EMA5_DEC[(kind, key)] = (slot, res)
@@ -4788,24 +4612,13 @@ async def _ema5_decision(kind, key, fetch, fetch_long=None):
 async def _ema5_exness(pair_key, pair_config):
     async def fetch():
         return await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=300, max_age=(time.time() % 300) + 3)
-    async def fetch_long():
-        return await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=900, max_age=(time.time() % 300) + 3)
-    return await _ema5_decision("exness", pair_key, fetch, fetch_long)
+    return await _ema5_decision("exness", pair_key, fetch)
 
 
 async def _ema5_deriv(index_key, config):
     async def fetch():
         return await get_cached_synthetic_candles(index_key, config["symbol"], "5m", 300, 300)
-    async def fetch_long():
-        # Deriv is rate-limited (Cloudflare bans our address if we ask too often), so the long history is reused for up to 10 minutes.
-        hit = _REV_DERIV_LONG.get(index_key)
-        if hit and time.time() - hit[0] < 600:
-            return hit[1]
-        cs = await get_cached_synthetic_candles(index_key, config["symbol"], "5m", 300, 900)
-        if cs:
-            _REV_DERIV_LONG[index_key] = (time.time(), cs)
-        return cs
-    return await _ema5_decision("deriv", index_key, fetch, fetch_long)
+    return await _ema5_decision("deriv", index_key, fetch)
 
 
 # 1-minute burst entry (gold, BTC) for the Aggressive Scalper and Account Flip. BURST_ENTRY_LIVE=0 reverts to the 5-minute EMA entry.
@@ -5199,11 +5012,6 @@ def _ema_trend_dir(e):
     _c, _e25 = e.get("close"), e.get("e25")
     if d and _c is not None and _e25 is not None:
         if (d == "SELL" and _c >= _e25) or (d == "BUY" and _c <= _e25):
-            return None
-    # Reversal detector (REV_MODE=on only): a BUY while the market is turning down, or a SELL while it is turning up, is not given.
-    if d and REV_MODE == "on" and e.get("rev"):
-        _b = _rev_bias(e["rev"])
-        if (d == "BUY" and _b == "DOWN") or (d == "SELL" and _b == "UP"):
             return None
     return d
 
@@ -40455,8 +40263,6 @@ def main():
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")
     job_queue.run_repeating(run_bot_migration, interval=600, first=20, name="bot_lineup_migration")
     job_queue.run_repeating(run_trend_alerts, interval=120, first=90, name="trend_alerts")
-    if os.getenv("REV_REPLAY", "0") == "1":
-        job_queue.run_once(run_rev_replay, when=150, name="rev_replay")
     if os.getenv("PAT_REPLAY", "0") == "1":
         job_queue.run_once(run_pat_replay, when=150, name="pat_replay")
     if os.getenv("MLEMA_REPLAY", "0") == "1":

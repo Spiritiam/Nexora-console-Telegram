@@ -5235,7 +5235,68 @@ ZONE_GATE_LIVE = os.getenv("ZONE_GATE_LIVE", "1") == "1"
 _ZG_CACHE = {}
 
 
-def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness"):
+def _h4_manip(h4, c5, now, sessions=True):
+    """4-hour manipulation (Dec 2). The latest completed 4-hour candle swept the previous candle's high and closed back down
+    (-> SELL) or swept the previous candle's low and closed back up (-> BUY). Exness pairs: the candle must have opened in the
+    London or New York session (08, 12 or 16 UTC). Not valid once price has taken that high/low out again since the close.
+    -> "BUY" / "SELL" / None. M4_MANIP=0 turns it off."""
+    if os.getenv("M4_MANIP", "1") != "1":
+        return None
+    try:
+        cs = []
+        for x in h4 or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None:
+                cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+        cs.sort()
+        done = [c for c in cs if c[0] + 14400 <= now + 1]
+        if len(done) < 2:
+            return None
+        t, o, h, l, c = done[-1]
+        ph, pl = done[-2][2], done[-2][3]
+        if now - (t + 14400) > 14400 or done[-1][0] - done[-2][0] > 14400 + 60:
+            return None   # not the candle that just closed, or a gap in the data
+        if sessions and datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+            return None
+        if h > ph and c < ph and c < o:
+            side, ext = "SELL", h
+        elif l < pl and c > pl and c > o:
+            side, ext = "BUY", l
+        else:
+            return None
+        for x in (c5 or []):
+            tx = _mlema_ts(x.get("time"))
+            if tx is None or tx < t + 14400:
+                continue
+            if (side == "SELL" and float(x["high"]) > ext) or (side == "BUY" and float(x["low"]) < ext):
+                return None
+        return side
+    except Exception:
+        return None
+
+
+def _m4_gate(g):
+    """The gate result with the 4-hour manipulation side deciding the direction."""
+    z = dict(g)
+    z["side"] = g["m4"]
+    z["ok"] = True
+    z["m4_used"] = True
+    return z
+
+
+def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
+    out = _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind)
+    m4 = _h4_manip(h4m or h4, c5, time.time(), sessions=(kind == "exness"))
+    if out is None:
+        if not m4:
+            return None
+        out = {"side": m4, "ev": 0.0, "pos": False, "at": False, "where": None, "zone": None, "blocked": None,
+               "ema50": None, "ema_ok": True}
+    out["m4"] = m4
+    return out
+
+
+def _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind="exness"):
     r = _mlema_ml_dir(kind, key, cfg, h1, h4, d1, datetime.utcnow())
     if not r:
         return None
@@ -5317,14 +5378,16 @@ async def _zone_gate(key, cfg):
         h4 = await asyncio.to_thread(get_cached_candles, key, cfg, "4h", outputsize=60)
         d1 = await asyncio.to_thread(get_cached_candles, key, cfg, "1day", outputsize=10)
         c5 = await asyncio.to_thread(get_cached_candles, key, cfg, "5min", outputsize=600, max_age=(time.time() % 300) + 3)
+        h4m = await asyncio.to_thread(get_cached_candles, key, cfg, "4h", outputsize=61, max_age=900)   # fresher 4-hour copy for the manipulation check
         if h1 and len(h1) >= 100 and c5 and len(c5) > 120:
-            res = await asyncio.to_thread(_zone_gate_calc, key, cfg, h1, h4 or [], d1 or [], c5)
+            res = await asyncio.to_thread(_zone_gate_calc, key, cfg, h1, h4 or [], d1 or [], c5, "exness", h4m)
             if res:
                 res["ok"] = bool(res["pos"] and res["at"] and res["ema_ok"])
                 print(f"[ZONE GATE] {key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
                       f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'}"
                       + (f" {res['zone'][0]:.3f}-{res['zone'][1]:.3f}" if res.get("zone") else "")
                       + (f" | BLOCKED: {res['blocked']}" if res.get("blocked") else "")
+                      + (f" | 4H MANIPULATION {res['m4']}" if res.get("m4") else "")
                       + f" -> {'OK' if res['ok'] else 'no'}", flush=True)
     except Exception as e:
         print(f"[ZONE GATE] {key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
@@ -5332,7 +5395,7 @@ async def _zone_gate(key, cfg):
     return res
 
 
-async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True):
+async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True, need_m4=False):
     """Free pairs where the ML side is positive (and, with need_zone, price sits at a 5-minute key level), best predicted edge first."""
     closed = is_forex_market_closed()
     pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
@@ -5343,7 +5406,7 @@ async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True):
     for k, g, b in zip(keys, res, busy):
         if b is True or isinstance(b, Exception) or isinstance(g, Exception) or not g:
             continue
-        if not (g.get("ok") if need_zone else g.get("pos")):
+        if not (g.get("m4") if need_m4 else (g.get("ok") if need_zone else g.get("pos"))):
             continue
         ranked.append((g["ev"], k))
     ranked.sort(key=lambda t: -t[0])
@@ -5366,26 +5429,28 @@ async def _zone_gate_deriv(index_key):
         h4 = await get_cached_synthetic_candles(index_key, sym, "4h", 14400, 60)
         d1 = await get_cached_synthetic_candles(index_key, sym, "1day", 86400, 10)
         c5 = await get_cached_synthetic_candles(index_key, sym, "5m", 300, 300)
+        h4m = await get_cached_synthetic_candles(index_key, sym, "4hm", 14400, 61)   # fresher 4-hour copy for the manipulation check
         if h1 and len(h1) >= 100 and c5 and len(c5) > 120:
-            res = await asyncio.to_thread(_zone_gate_calc, index_key, cfg, h1, h4 or [], d1 or [], c5, "deriv")
+            res = await asyncio.to_thread(_zone_gate_calc, index_key, cfg, h1, h4 or [], d1 or [], c5, "deriv", h4m)
             if res:
                 res["ok"] = bool(res["pos"] and res["at"] and res["ema_ok"])
                 print(f"[ZONE GATE] deriv {index_key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
-                      f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'} -> {'OK' if res['ok'] else 'no'}", flush=True)
+                      f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'}"
+                      + (f" | 4H MANIPULATION {res['m4']}" if res.get("m4") else "") + f" -> {'OK' if res['ok'] else 'no'}", flush=True)
     except Exception as e:
         print(f"[ZONE GATE] deriv {index_key} failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
     _ZG_CACHE["deriv:" + index_key] = (slot, res)
     return res
 
 
-async def _zone_pick_deriv(origin_key, need_zone=True):
+async def _zone_pick_deriv(origin_key, need_zone=True, need_m4=False):
     keys = [k for k in SYNTHETIC_CONFIG if k != origin_key]
     res = await asyncio.gather(*[_zone_gate_deriv(k) for k in keys], return_exceptions=True)
     ranked = []
     for k, g in zip(keys, res):
         if isinstance(g, Exception) or not g:
             continue
-        if not (g.get("ok") if need_zone else g.get("pos")):
+        if not (g.get("m4") if need_m4 else (g.get("ok") if need_zone else g.get("pos"))):
             continue
         ranked.append((g["ev"], k))
     ranked.sort(key=lambda t: -t[0])
@@ -15084,7 +15149,7 @@ def match_synthetic_key(question):
                 return key
     return None
 
-SYNTHETIC_CANDLE_CACHE_SECONDS = {"1m": 30, "5m": 120, "30m": 300, "1h": 900, "4h": 14400}
+SYNTHETIC_CANDLE_CACHE_SECONDS = {"1m": 30, "5m": 120, "30m": 300, "1h": 900, "4h": 14400, "4hm": 900}
 synthetic_candle_cache = {}
 
 async def _deriv_get_candles_once(symbol, granularity, count):
@@ -16237,9 +16302,18 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
             try:
                 _g = await _zone_gate_deriv(index_key)
                 if _g is not None:
+                    if _g.get("m4"):
+                        print(f"[SIGNAL] {index_key}: 4-hour manipulation -> {_g['m4']}", flush=True)
+                        return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_m4_gate(_g))
                     if _g["ok"]:
                         return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_g)
                     _gd_saved = _g
+                    for _alt in (await _zone_pick_deriv(index_key, need_m4=True)):
+                        _ga = await _zone_gate_deriv(_alt)
+                        print(f"[SIGNAL] {index_key} -> trying {_alt} (4-hour manipulation)", flush=True)
+                        _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_m4_gate(_ga))
+                        if _res:
+                            return _res
                     for _alt in (await _zone_pick_deriv(index_key, need_zone=True)):
                         _ga = await _zone_gate_deriv(_alt)
                         print(f"[SIGNAL] {index_key} -> trying {_alt} (ML + zone + 50 EMA)", flush=True)
@@ -16367,7 +16441,8 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             agreeing_strategies = []
             winning_votes = []
         direction = _zg["side"]
-        reason = (f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if _zg.get("ok")
+        reason = (f"Backed by: 4-hour market structure \u2192 {direction}." if _zg.get("m4_used")
+                  else f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if _zg.get("ok")
                   else f"Backed by: ML model \u2192 {direction}.")
         _tdir = None
     elif _dbk:
@@ -27104,7 +27179,9 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 if _busy:
                     print(f"[SIGNAL] {pair_name}: previous signal still open - no double entry", flush=True)
                 if _swapped_from:
-                    if _zg_tier == 1 and _g["ok"] and not _busy:
+                    if _zg_tier == 0 and _g.get("m4") and not _busy:
+                        _zg = _m4_gate(_g)
+                    elif _zg_tier == 1 and _g["ok"] and not _busy:
                         _zg = _g
                     elif _zg_tier == 2 and _g["pos"] and not _busy:
                         _zg = _g
@@ -27112,11 +27189,20 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                         _zg_ema = True
                     else:
                         return None, None, None, None
+                elif not _busy and _g.get("m4"):
+                    _zg = _m4_gate(_g)
+                    print(f"[SIGNAL] {pair_name}: 4-hour manipulation -> {_zg['side']}", flush=True)
                 elif not _busy and _g["ok"]:
                     _zg = _g
                 else:
                     print(f"[SIGNAL] {pair_name}: {'busy' if _busy else ('ML edge not positive' if not _g['pos'] else ('not at a 5-minute key level' if not _g['at'] else '50 EMA on the wrong side'))} -> looking for another pair", flush=True)
                     _g_saved = _g
+                    for _alt in (await _zone_pick_pairs(matched_key, _sched, need_m4=True)):
+                        print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (4-hour manipulation)", flush=True)
+                        _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                           _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=0)
+                        if _res and _res[3] is not None:
+                            return _res
                     for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True)):
                         print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA)", flush=True)
                         _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
@@ -27564,7 +27650,9 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     if _zg is not None:
         direction = _zg["side"]
         agreeing_strategies = []
-        if _zg.get("ok"):
+        if _zg.get("m4_used"):
+            reason = f"Backed by: 4-hour market structure \u2192 {direction}."
+        elif _zg.get("ok"):
             reason = f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}."
         else:
             reason = f"Backed by: ML model \u2192 {direction}."

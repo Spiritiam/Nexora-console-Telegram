@@ -71,8 +71,9 @@ def closed_only(candles, secs=300, now=None):
 
 
 CLEAN_BARS = int(os.getenv("SIG_EMA_CLEAN_BARS", "25"))     # signals only: bars the three EMAs must have run in parallel, no consolidation
-CLEAN_FAST_ATR = float(os.getenv("SIG_EMA_CLEAN_FAST", "0.10"))  # 25<->50 gap that must hold on EVERY one of those bars (in ATR)
-CLEAN_SLOW_ATR = float(os.getenv("SIG_EMA_CLEAN_SLOW", "0.25"))  # 50<->100 gap that must hold on EVERY one of those bars (in ATR)
+CLEAN_FAST_ATR = float(os.getenv("SIG_EMA_CLEAN_FAST", "0.07"))  # 25<->50 gap that must hold on EVERY one of those bars (in ATR)
+CLEAN_SLOPE_ATR = float(os.getenv("SIG_EMA_CLEAN_SLOPE", "0.05"))  # slope tolerance: an EMA may be this flat (in ATR over the run) and still count
+CLEAN_SLOW_ATR = float(os.getenv("SIG_EMA_CLEAN_SLOW", "0.18"))  # 50<->100 gap that must hold on EVERY one of those bars (in ATR)
 
 
 def _clean_run(c, e25, e50, e100, a, side):
@@ -102,7 +103,7 @@ def _clean_run(c, e25, e50, e100, a, side):
                 return False, "price closed through the 50 EMA"
     for arr in (e25, e50, e100):
         d = arr[-1] - arr[s0]
-        if (up and d <= 0) or ((not up) and d >= 0):
+        if (up and d <= -CLEAN_SLOPE_ATR * a) or ((not up) and d >= CLEAN_SLOPE_ATR * a):
             return False, "an EMA is not sloping the trend's way"
     return True, ""
 

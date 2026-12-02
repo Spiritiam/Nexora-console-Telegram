@@ -4941,7 +4941,7 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
                 for j in range(max(x["i"], nxt), min(x["i"] + 12, n - 2)):
                     if not at_level(j, x["m"]):
                         continue
-                    if name != "ml_zone" and not name.startswith("s3new_"):
+                    if name != "ml_zone":
                         ev = cc[j]["close"] * kk + e50[j - 1] * (1 - kk)
                         if not ((cc[j]["close"] > ev) if x["m"] == "BUY" else (cc[j]["close"] < ev)):
                             continue
@@ -5025,7 +5025,7 @@ async def run_emazone_replay(context):
 
 
 async def run_manip_replay(context):
-    """One-off TEST (MANIP_REPLAY=1): the new strategy 3 (ML + 5-minute zone + 1-hour manipulation) and strategy 4
+    """One-off TEST (MANIP_REPLAY=1): the new strategy 3 (ML + 5-minute zone + 50 EMA + 1-hour manipulation) and strategy 4
     (ML + 5-minute zone + 50 EMA + 30-minute manipulation) against the current ones. Saves to mlema_replay. Does not touch live trading."""
     print("[MANIP REPLAY] starting", flush=True)
     by_key, notes = {}, []
@@ -5050,7 +5050,7 @@ async def run_manip_replay(context):
     summ = _mlema2_summary(by_key)
     summ["notes"] = notes
     summ["days"] = "about 17 days of 5-minute data per pair (up to 5000 candles)"
-    summ["test"] = ("s3new_h1_N = ML positive + 5-minute zone + latest 1-hour manipulation (last N 1-hour bars) in the ML direction; "
+    summ["test"] = ("s3new_h1_N = ML positive + 5-minute zone + 50 EMA + latest 1-hour manipulation (last N 1-hour bars) in the ML direction; "
                     "s4new_m30_N = ML positive + 5-minute zone + 50 EMA + latest 30-minute manipulation (last N 30-minute bars); "
                     "all4_12 = current strategy 1, ml_zone_ema50 = current strategy 3; atr exit 1.5/3 ATR, live exit = signal's own stop/target; 24h max; one trade at a time")
     try:

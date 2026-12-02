@@ -4763,6 +4763,129 @@ async def run_emazone_replay(context):
     print("[EMAZONE REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
 
 
+def _m4_walk(kind, key, h1, h4):
+    """TEST of the 4-hour manipulation on its own. Signal: a completed 4-hour candle swept the previous candle's high and closed back
+    down (SELL) or swept its low and closed back up (BUY); Exness pairs only when the candle opened at 08/12/16 UTC. Entry = open of the
+    first 1-hour bar after that candle closes. Exits: atr (stop 1.5 ATR, target 3 ATR) and video (stop just beyond the swept high/low,
+    target 2x that distance). 24 hours max, a timeout counts by its sign, stop and target in the same bar counts as a loss,
+    one trade at a time per exit style."""
+    H1 = sorted((_mlema_ts(x.get("time")), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])) for x in h1
+                if _mlema_ts(x.get("time")) is not None)
+    H4 = sorted((_mlema_ts(x.get("time")), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])) for x in h4
+                if _mlema_ts(x.get("time")) is not None)
+    if len(H1) < 60 or len(H4) < 3:
+        return None
+    import bisect
+    t1 = [x[0] for x in H1]
+    out = {"m4|atr": [], "m4|video": [], "m4_buy|atr": [], "m4_sell|atr": [], "m4_buy|video": [], "m4_sell|video": [], "n_decisions": 0}
+    busy = {"atr": 0, "video": 0}
+    for i in range(1, len(H4)):
+        t, o, h, l, c = H4[i]
+        _, _, ph, pl, _ = H4[i - 1]
+        if t - H4[i - 1][0] > 14400 + 60:
+            continue
+        if kind == "exness" and datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+            continue
+        if h > ph and c < ph and c < o:
+            side, ext = "SELL", h
+        elif l < pl and c > pl and c > o:
+            side, ext = "BUY", l
+        else:
+            continue
+        j = bisect.bisect_left(t1, t + 14400)
+        if j >= len(H1) or j < 15 or H1[j][0] - (t + 14400) > 3600:
+            continue
+        out["n_decisions"] += 1
+        entry = H1[j][1]
+        a = sum(max(H1[k][2] - H1[k][3], abs(H1[k][2] - H1[k - 1][4]), abs(H1[k][3] - H1[k - 1][4])) for k in range(j - 14, j)) / 14.0
+        if a <= 0:
+            continue
+        for style in ("atr", "video"):
+            if H1[j][0] < busy[style]:
+                continue
+            if style == "atr":
+                risk = 1.5 * a
+                sl = entry - risk if side == "BUY" else entry + risk
+                tp = entry + 3 * a if side == "BUY" else entry - 3 * a
+            else:
+                sl = ext - 0.1 * a if side == "BUY" else ext + 0.1 * a
+                risk = abs(entry - sl)
+                if risk <= 0 or risk > 4 * a or (side == "BUY" and sl >= entry) or (side == "SELL" and sl <= entry):
+                    continue
+                tp = entry + 2 * risk if side == "BUY" else entry - 2 * risk
+            win, end = None, min(j + 24, len(H1)) - 1
+            for k in range(j, end + 1):
+                _, _, hh, ll, cl = H1[k]
+                hit_sl = (ll <= sl) if side == "BUY" else (hh >= sl)
+                hit_tp = (hh >= tp) if side == "BUY" else (ll <= tp)
+                if hit_sl:
+                    win = False
+                elif hit_tp:
+                    win = True
+                if win is not None:
+                    end = k
+                    break
+            if win is None:
+                win = (H1[end][4] > entry) if side == "BUY" else (H1[end][4] < entry)
+            busy[style] = H1[end][0] + 3600
+            rr = 2.0
+            out[f"m4|{style}"].append((win, rr))
+            out[f"m4_{side.lower()}|{style}"].append((win, rr))
+    return out
+
+
+async def run_m4_replay(context):
+    """One-off TEST (M4_REPLAY=1): the 4-hour manipulation on its own. Saves to mlema_replay. Does not touch live trading."""
+    print("[M4 REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=1000, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=1000, force_fresh=True)
+            if h1 and h4 and len(h1) > 100 and len(h4) > 20:
+                r = await asyncio.to_thread(_m4_walk, "exness", k, h1[:-1], h4[:-1])
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(h1)} 1h / {len(h4)} 4h candles, {r['n_decisions']} manipulations")
+                    await asyncio.sleep(2)
+                    continue
+            notes.append(f"{k}: no data ({len(h1 or [])} 1h, {len(h4 or [])} 4h)")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    for k, cfg in SYNTHETIC_CONFIG.items():
+        if not str(k).lower().startswith("r") or not cfg.get("symbol"):
+            continue
+        try:
+            sym = cfg["symbol"]
+            h1 = await deriv_get_candles(sym, 3600, 1000)
+            await asyncio.sleep(2)
+            h4 = await deriv_get_candles(sym, 14400, 300)
+            if h1 and h4 and len(h1) > 100 and len(h4) > 20:
+                r = await asyncio.to_thread(_m4_walk, "deriv", k, h1[:-1], h4[:-1])
+                if r:
+                    by_key[f"deriv:{k}"] = r
+                    notes.append(f"{k}: {len(h1)} 1h / {len(h4)} 4h candles, {r['n_decisions']} manipulations")
+                    await asyncio.sleep(3)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(3)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = ("4-hour manipulation alone: swept the previous 4h high/low and closed back; entry = first 1h bar after the close; "
+                    "atr exit 1.5/3 ATR, video exit = stop just beyond the swept level and target 2x that distance; 24h max; one trade at a time")
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "4H manipulation replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[M4 REPLAY] save failed: {e}", flush=True)
+    print(f"[M4 REPLAY] done ({len(notes)} instruments)", flush=True)
+    print("[M4 REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
+
+
 async def _ema5_decision(kind, key, fetch):
     """One EMA evaluation per instrument per closed 5-minute bar, shared by every user.
     fetch() -> list of M5 candles (oldest first). Returns evaluate()'s dict, or None."""
@@ -40592,6 +40715,8 @@ def main():
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
+    if os.getenv("M4_REPLAY", "0") == "1":
+        job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

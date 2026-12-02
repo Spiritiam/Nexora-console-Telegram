@@ -3898,6 +3898,16 @@ async def run_redopic(context):
         print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+def _short_backed_line(text):
+    """'Backed by: ML model at a 5-minute support with 4-hour manipulation -> BUY.' becomes
+    'ML + 5-minute support + 4-hour manipulation' (no 'Backed by', no arrow and side)."""
+    t = str(text or "").strip()
+    t = re.sub(r"^Backed by:\s*", "", t)
+    t = re.sub(r"\s*\u2192\s*(BUY|SELL)\.?\s*$", "", t)
+    t = t.replace("ML model at a 5-minute ", "ML + 5-minute ").replace(" with 4-hour manipulation", " + 4-hour manipulation")
+    return t
+
+
 async def run_editsig(context):
     """One-off (env EDITSIG="<signal id>"): adds ' with 4-hour manipulation' to the 'Backed by' line of an already posted
     signal, editing the caption in place in every channel (no delete, no repost; picture and button stay)."""
@@ -26756,7 +26766,7 @@ def _chart_fmt_price(value, all_values):
     return f"{value:.5f}" if ref < 10 else f"{value:.2f}"
 
 
-def _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title, save_path, sub_ax=None, tp1=None, extra_y=None, zone_from=None):
+def _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title, save_path, sub_ax=None, tp1=None, extra_y=None, zone_from=None, side_tag=None):
     C = _CH
     n = len(x)
     span = (x[-1] - x[0]) if n > 1 else 1
@@ -26873,7 +26883,9 @@ def _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title, save_path, s
 
     ax.set_title(title, color=C["text"], fontsize=15, fontweight="bold", loc="left", pad=12)
     tf = _chart_tf_label(times)
-    if tf:
+    if side_tag:
+        ax.set_title(side_tag, color=C["sub"], fontsize=10, loc="right", pad=12)
+    elif tf:
         ax.set_title(f"{tf} \u00b7 UTC", color=C["sub"], fontsize=10, loc="right", pad=12)
 
     try:
@@ -26980,7 +26992,7 @@ def _generate_daily_line_chart_unlocked(display_name, direction, daily_history, 
         return False
 
 
-def _generate_signal_chart_unlocked(display_name, strategy_name, direction, candles, entry, sl, tp, save_path, display_window=45, anchor_live=True, tp1=None, show_emas=True, title_note=None, zone_from=None):
+def _generate_signal_chart_unlocked(display_name, strategy_name, direction, candles, entry, sl, tp, save_path, display_window=45, anchor_live=True, tp1=None, show_emas=True, title_note=None, zone_from=None, side_tag=None):
     """
     Generates one chart PNG for a signal. candles = the SAME candle
     list the winning strategy actually used (h1_candles for most
@@ -27328,7 +27340,7 @@ def _generate_signal_chart_unlocked(display_name, strategy_name, direction, cand
                 ax.plot(x, _v, color=_col, linewidth=1.2, alpha=0.95, label=f"EMA {_n}", zorder=4)
                 _ema_y += [t for t in _v[-12:] if t is not None]
 
-        _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title_suffix, save_path, sub_ax=sub_ax, tp1=tp1, extra_y=_ema_y, zone_from=zone_from)
+        _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title_suffix, save_path, sub_ax=sub_ax, tp1=tp1, extra_y=_ema_y, zone_from=zone_from, side_tag=side_tag)
         return True
     except Exception as e:
         print(f"[CHART] Failed to generate chart for {display_name}/{strategy_name}: {e}")
@@ -27339,7 +27351,7 @@ def _generate_signal_chart_unlocked(display_name, strategy_name, direction, cand
         return False
 
 
-def _generate_bank_chart_unlocked(display_name, direction, candles, entry, sl, tp, tp1, save_path, label="", levels=None, pivot=None, window=80, zone_from=None):
+def _generate_bank_chart_unlocked(display_name, direction, candles, entry, sl, tp, tp1, save_path, label="", levels=None, pivot=None, window=80, zone_from=None, side_tag=None):
     """Plain chart for strategy-bank signals: candles plus the entry / SL / TP1 / TP2 box, nothing else. The strategy
     names go in the caption, not on the chart."""
     try:
@@ -27359,7 +27371,7 @@ def _generate_bank_chart_unlocked(display_name, direction, candles, entry, sl, t
         x = _chart_draw_candles(ax, wc, times)
         _plain = re.sub(r"[^\x20-\x7E]", "", str(display_name)).strip()
         title = f"{_plain} \u2014 {direction}"
-        _chart_finish(fig, ax, x, times, wc, entry, sl, tp, title, save_path, tp1=tp1, zone_from=zone_from)
+        _chart_finish(fig, ax, x, times, wc, entry, sl, tp, title, save_path, tp1=tp1, zone_from=zone_from, side_tag=side_tag)
         return True
     except Exception as e:
         print(f"[CHART] Failed to generate bank chart for {display_name}: {e}")
@@ -28281,6 +28293,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     # already IS the model's real decision, computed once, not
     # recomputed a second time for the same signal.
     session = get_market_session()
+    # The session goes on the chart (top right) instead of a line in the text; flag emoji cannot be drawn in the chart font.
+    _chart_side_tag = re.sub(r"[^\x20-\x7E]", "", session).strip().replace(" Session", " session")
 
     # Real generated chart, using the SAME candles and winning
     # strategy that actually produced this signal - falls back to the
@@ -28339,7 +28353,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 if _chart_candles and len(_chart_candles) >= 110 and _chart_name == "Momentum":
                     chart_ok = await asyncio.to_thread(
                         generate_bank_chart, display, direction, _chart_candles, entry_price, stop_loss, take_profit,
-                        take_profit_1, chart_path, _bank_use["label"], None, None)
+                        take_profit_1, chart_path, _bank_use["label"], None, None, side_tag=_chart_side_tag)
             except Exception as _e:
                 print(f"[CHART] {display}: bank chart failed: {type(_e).__name__}: {str(_e)[:100]}")
         if not chart_ok:
@@ -28347,7 +28361,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 generate_signal_chart,
                 display, _chart_name, direction, _chart_candles,
                 entry_price, stop_loss, take_profit, chart_path,
-                45, True, take_profit_1, bool(_tdir),
+                45, True, take_profit_1, bool(_tdir), side_tag=_chart_side_tag,
             )
         if not chart_ok:
             # RETRY: per explicit instruction, after a real
@@ -28371,7 +28385,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                     generate_signal_chart,
                     display, chart_strategy_name, direction, retry_candles,
                     entry_price, stop_loss, take_profit, chart_path,
-                    45, True, take_profit_1,
+                    45, True, take_profit_1, side_tag=_chart_side_tag,
                 )
         if chart_ok:
             image_file_id = chart_path
@@ -28407,13 +28421,12 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         tp2_pips_txt = f" ({int(round(pip_size * tp_multiplier / _pip_unit))} pips)"
 
     response = (
-        f"{signal_emoji} <b>{strength} {direction} {display}</b>\n\n"
-        f"{narrative}\n\n"
-        f"<b>Entry Price:</b> {entry_price}\n"
-        f"<b>SL:</b> {stop_loss}{sl_pips_txt}\n"
-        f"<b>TP1:</b> {take_profit_1}{tp1_pips_txt}\n"
-        f"<b>TP2:</b> {take_profit}{tp2_pips_txt}\n\n"
-        f"<b>Session:</b> {session}\n\n"
+        f"{signal_emoji} <b>{strength} {direction} {display}</b>\n"
+        f"{_short_backed_line(narrative)}\n\n"
+        f"<b>Entry</b> {entry_price}\n"
+        f"<b>SL</b> {stop_loss}{sl_pips_txt}\n"
+        f"<b>TP1</b> {take_profit_1}{tp1_pips_txt}\n"
+        f"<b>TP2</b> {take_profit}{tp2_pips_txt}\n\n"
     )
     if fundamental_reason:
         response += f"<b>Fundamental Analysis:</b> {fundamental_reason}\n\n"

@@ -17082,8 +17082,7 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
         )
 
     message = (
-        f"{emoji} <b>STRONG {direction} {config['display']}</b> ⚡\n"
-        f"<b>Confidence:</b> {confidence}%\n\n"
+        f"{emoji} <b>STRONG {direction} {config['display']}</b> ⚡\n\n"
         f"{_short_ml_reason(narrative)}\n\n"
         f"{entry_sl_tp_block}"
         f"<b>Suggested:</b> ${DEFAULT_SYNTHETIC_STAKE} stake "

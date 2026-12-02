@@ -3827,6 +3827,29 @@ def _pxt_call(key_id, secret_b64, method, path, body=None, timeout=20):
         return r.status_code, r.text[:300]
 
 
+async def run_redopic(context):
+    """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
+    try:
+        ep = os.environ.get("REDOPIC", "").strip()
+        pn = PAIR_CONFIG["btcusd"]["pair_name"]
+        rows = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pn}&entry_price=eq.{ep}&order=id.desc&limit=1&select=*",
+            headers=sb_headers(), timeout=15).json())
+        if not rows:
+            print(f"[REDOPIC] no signal found for {pn} entry {ep}", flush=True)
+            return
+        sig = rows[0]
+        candles = await asyncio.to_thread(get_cached_candles, "btcusd", PAIR_CONFIG["btcusd"], "5min", outputsize=1500)
+        res = _walk_signal_candles(sig, candles) if candles else None
+        if not res or res.get("tp1_t") is None:
+            print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
+            return
+        ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", admin_only=True)
+        print(f"[REDOPIC] signal {sig.get('id')} picture sent to admin only: {ok}", flush=True)
+    except Exception as e:
+        print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_symprobe(context):
     """One-off (env SYMPROBE=1): can the MT5 account (MetaAPI) price and chart the index symbols? Logs price, 1-hour average range."""
     def go():
@@ -39307,7 +39330,7 @@ def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
     return best
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -39341,7 +39364,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
         # Same picture, posted automatically as a reply under the signal in every channel it went to.
         try:
-            for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, sig["id"]):
+            for _cid, _mid in ([] if admin_only else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
                 try:
                     with open(path, "rb") as fh2:
                         _sent = await _app_instance.bot.send_photo(
@@ -39355,7 +39378,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                     print(f"[RESULT PIC] {sig['id']} {label} channel {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}")
         except Exception as _e:
             print(f"[RESULT PIC] channel posting failed: {type(_e).__name__}")
-        if label == "TP2":
+        if label == "TP2" and not admin_only:
             # TP2 is posted: delete the earlier TP1 picture(s) of this signal so the channels are not spammed
             try:
                 _old = await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"]))
@@ -40987,6 +41010,8 @@ def main():
         job_queue.run_once(run_pxptest, when=80, name="pxptest")
     if os.environ.get("SYMPROBE") == "1":
         job_queue.run_once(run_symprobe, when=85, name="symprobe")
+    if os.environ.get("REDOPIC"):
+        job_queue.run_once(run_redopic, when=90, name="redopic")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
     if os.getenv("EMAZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")

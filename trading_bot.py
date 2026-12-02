@@ -3831,15 +3831,19 @@ async def run_redopic(context):
     """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
     try:
         ep = os.environ.get("REDOPIC", "").strip()
-        pn = PAIR_CONFIG["btcusd"]["pair_name"]
+        if ep.startswith("id:"):
+            _q = f"id=eq.{ep[3:]}"
+        else:
+            _q = f"pair_name=eq.{PAIR_CONFIG['btcusd']['pair_name']}&entry_price=eq.{ep}"
         rows = await asyncio.to_thread(lambda: requests.get(
-            f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pn}&entry_price=eq.{ep}&order=id.desc&limit=1&select=*",
+            f"{SUPABASE_URL}/rest/v1/signal_log?{_q}&order=id.desc&limit=1&select=*",
             headers=sb_headers(), timeout=15).json())
         if not rows:
-            print(f"[REDOPIC] no signal found for {pn} entry {ep}", flush=True)
+            print(f"[REDOPIC] no signal found for {ep}", flush=True)
             return
         sig = rows[0]
-        candles = await asyncio.to_thread(get_cached_candles, "btcusd", PAIR_CONFIG["btcusd"], "5min", outputsize=1500)
+        _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "btcusd")
+        candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
         res = _walk_signal_candles(sig, candles) if candles else None
         if not res or res.get("tp1_t") is None:
             print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
@@ -39406,12 +39410,38 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
     try:
         posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
         # More history, so a slower timeframe still has candles before the signal.
-        try:
-            _big = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500)
-            if _big and len(_big) > len(candles):
-                candles = _big
-        except Exception:
-            pass
+        # Always fresh candles (the cached copy can be minutes old), and the picture is only sent when the candles
+        # really show price reaching the level. If the feed has not caught up yet, wait for it instead of sending a
+        # picture where the candle stops short of the line.
+        _level = float(sig["tp1"]) if (label == "TP1" and sig.get("tp1") is not None) else float(sig["take_profit"])
+        _is_buy = str(sig.get("direction", "")).upper() == "BUY"
+
+        def _touched(cs):
+            _after = [c for c in cs if _candle_dt(c) is not None and posted - timedelta(minutes=5) <= _candle_dt(c) <= upto_t]
+            if not _after:
+                return False
+            return (max(float(c["high"]) for c in _after) >= _level) if _is_buy else (min(float(c["low"]) for c in _after) <= _level)
+
+        _tries = 0
+        while True:
+            try:
+                _big = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500, force_fresh=True)
+                if _big and len(_big) >= len(candles) - 5:
+                    candles = _big
+            except Exception:
+                pass
+            if _touched(candles) or admin_only or _tries >= 5:
+                break
+            _tries += 1
+            await asyncio.sleep(25)
+        if not _touched(candles) and not admin_only:
+            print(f"[RESULT PIC] {sig['id']} {label}: candles do not show the {_level} touch yet - picture held", flush=True)
+            try:
+                await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID),
+                    text=f"\u26a0\ufe0f Signal #{sig['id']} {label}: the trade shows the target was hit, but the candle feed does not show price reaching {_level} yet. I held the picture so a wrong one is not posted.")
+            except Exception:
+                pass
+            return False
         keep = _result_picture_candles(candles, posted, upto_t)
         if not keep or len(keep) < 8:
             return False

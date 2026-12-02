@@ -3906,6 +3906,19 @@ async def run_sigcheck(context):
         print(f"[SIGCHECK] failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
 
 
+async def run_cdump(context):
+    """One-off (env CDUMP="<pair key>"): logs the last 5-minute candles as compact lines."""
+    try:
+        key = os.environ.get("CDUMP", "").strip()
+        cs = await asyncio.to_thread(get_cached_candles, key, PAIR_CONFIG[key], "5min", outputsize=200, force_fresh=True)
+        for c in cs or []:
+            t = _candle_dt(c)
+            print(f"[CDUMP] {t.strftime('%Y-%m-%dT%H:%M')} {c['open']} {c['high']} {c['low']} {c['close']}", flush=True)
+        print(f"[CDUMP] done {len(cs or [])}", flush=True)
+    except Exception as e:
+        print(f"[CDUMP] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_symprobe(context):
     """One-off (env SYMPROBE=1): can the MT5 account (MetaAPI) price and chart the index symbols? Logs price, 1-hour average range."""
     def go():
@@ -41123,6 +41136,8 @@ def main():
         job_queue.run_once(run_pxptest, when=80, name="pxptest")
     if os.environ.get("SYMPROBE") == "1":
         job_queue.run_once(run_symprobe, when=85, name="symprobe")
+    if os.environ.get("CDUMP"):
+        job_queue.run_once(run_cdump, when=90, name="cdump")
     if os.environ.get("SIGCHECK"):
         job_queue.run_once(run_sigcheck, when=90, name="sigcheck")
     if os.environ.get("REDOPIC"):

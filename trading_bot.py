@@ -4789,7 +4789,7 @@ async def run_mlzone_replay(context):
 
 
 
-def _emazone_walk(kind, key, cfg, c5, h1, h4, d1):
+def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
     """TEST of the live gate: 1-hour ML side with positive edge + price at a 5-minute demand/supply zone or key level (same rules as
     _zone_gate_calc), with and without the 5-minute 50 EMA on the right side (BUY: price above it, SELL: below it).
     Entry = first 5-minute bar inside the ML hour where the condition holds. Exits: atr (1.5 / 3 ATR) and live (signal's own stop/target).
@@ -4878,6 +4878,43 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1):
             m4c[k] = _h4_dir(h4, tc, sessions=(kind == "exness"), lookback=lb)
         return m4c[k]
 
+    # small-timeframe manipulation (TEST only): same idea as the 4-hour one, on 1-hour bars and on 30-minute bars made from the 5-minute ones.
+    import bisect as _bis
+    B1 = sorted((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])) for t, x in H1 if t is not None)
+    g30 = {}
+    for x in cc:
+        g30.setdefault(int(x["time"] // 1800), []).append(x)
+    B30 = []
+    for gk in sorted(g30):
+        g = g30[gk]
+        if len(g) == 6:
+            B30.append((gk * 1800, g[0]["open"], max(y["high"] for y in g), min(y["low"] for y in g), g[-1]["close"]))
+    TFB = {"h1": (B1, 3600, [b[0] for b in B1]), "m30": (B30, 1800, [b[0] for b in B30])}
+    mtc = {}
+
+    def mt_at(tc, tf, lb):
+        ck = (int(tc // 300), tf, lb)
+        if ck in mtc:
+            return mtc[ck]
+        bars, secs, times = TFB[tf]
+        hi = _bis.bisect_right(times, tc - secs)
+        res = None
+        for i in range(hi - 1, max(hi - 1 - lb, 0), -1):
+            t, o, h, l, c = bars[i]
+            if t - bars[i - 1][0] > secs + 60:
+                continue
+            if kind == "exness" and not (8 <= datetime.utcfromtimestamp(t).hour < 20):
+                continue
+            ph, pl = bars[i - 1][2], bars[i - 1][3]
+            if h > ph and c < ph and c < o:
+                res = "SELL"
+                break
+            if l < pl and c > pl and c > o:
+                res = "BUY"
+                break
+        mtc[ck] = res
+        return res
+
     dec = []
     for i in range(320, n - 2):
         tc = cc[i]["time"] + 300
@@ -4891,7 +4928,10 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1):
         dec.append({"i": i, "m": m, "pos": evc > 0, "atr": a, "sl": sl_d, "tp": tp_d})
 
     out = {"n_decisions": sum(1 for x in dec if x["pos"])}
-    for name in ("ml_zone", "ml_zone_ema50", "all4_6", "all4_12", "all4_30"):
+    _names = ("ml_zone", "ml_zone_ema50", "all4_6", "all4_12", "all4_30")
+    if variants:
+        _names = ("ml_zone_ema50", "all4_12", "s3new_h1_4", "s3new_h1_8", "s3new_h1_12", "s4new_m30_6", "s4new_m30_12", "s4new_m30_24")
+    for name in _names:
         for style in ("atr", "live"):
             nxt, res = 0, []
             for x in dec:
@@ -4901,12 +4941,16 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1):
                 for j in range(max(x["i"], nxt), min(x["i"] + 12, n - 2)):
                     if not at_level(j, x["m"]):
                         continue
-                    if name != "ml_zone":
+                    if name != "ml_zone" and not name.startswith("s3new_"):
                         ev = cc[j]["close"] * kk + e50[j - 1] * (1 - kk)
                         if not ((cc[j]["close"] > ev) if x["m"] == "BUY" else (cc[j]["close"] < ev)):
                             continue
                     if name.startswith("all4_") and m4_at(cc[j]["time"] + 300, int(name.split("_")[1])) != x["m"]:
                         continue
+                    if name.startswith(("s3new_", "s4new_")):
+                        _p = name.split("_")
+                        if mt_at(cc[j]["time"] + 300, _p[1], int(_p[2])) != x["m"]:
+                            continue
                     ent = j
                     break
                 if ent is None:
@@ -4978,6 +5022,44 @@ async def run_emazone_replay(context):
         print(f"[EMAZONE REPLAY] save failed: {e}", flush=True)
     print(f"[EMAZONE REPLAY] done ({len(notes)} instruments)", flush=True)
     print("[EMAZONE REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
+
+
+async def run_manip_replay(context):
+    """One-off TEST (MANIP_REPLAY=1): the new strategy 3 (ML + 5-minute zone + 1-hour manipulation) and strategy 4
+    (ML + 5-minute zone + 50 EMA + 30-minute manipulation) against the current ones. Saves to mlema_replay. Does not touch live trading."""
+    print("[MANIP REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=5000, force_fresh=True)
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                r = await asyncio.to_thread(_emazone_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [], True)
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles, {r['n_decisions']} positive hourly decisions")
+                    await asyncio.sleep(2)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["days"] = "about 17 days of 5-minute data per pair (up to 5000 candles)"
+    summ["test"] = ("s3new_h1_N = ML positive + 5-minute zone + latest 1-hour manipulation (last N 1-hour bars) in the ML direction; "
+                    "s4new_m30_N = ML positive + 5-minute zone + 50 EMA + latest 30-minute manipulation (last N 30-minute bars); "
+                    "all4_12 = current strategy 1, ml_zone_ema50 = current strategy 3; atr exit 1.5/3 ATR, live exit = signal's own stop/target; 24h max; one trade at a time")
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "manipulation strategies 3/4 replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[MANIP REPLAY] save failed: {e}", flush=True)
+    print(f"[MANIP REPLAY] done ({len(notes)} instruments)", flush=True)
+    print("[MANIP REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
 
 
 def _m4_walk(kind, key, h1, h4):
@@ -41347,6 +41429,8 @@ def main():
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
+    if os.getenv("MANIP_REPLAY", "0") == "1":
+        job_queue.run_once(run_manip_replay, when=150, name="manip_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

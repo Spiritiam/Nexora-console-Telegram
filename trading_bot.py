@@ -26132,6 +26132,9 @@ FUNDAMENTAL: [one sentence + closing clause, max 24 words] OR FUNDAMENTAL: NONE
 # technical analysis based on actual price action.
 # ============================================
 
+SLOW_PAIR_KEYS = ("eurusd", "audusd", "usdcad", "usdjpy", "usdchf", "nzdusd")
+
+
 def get_sl_tp_multipliers(pair_key, entry_price=None):
     """
     Shared lookup, per explicit instruction (extracted from the
@@ -26164,7 +26167,13 @@ def get_sl_tp_multipliers(pair_key, entry_price=None):
     # placed with); TP1 is always half of it - see get_tp1_multiplier.
     if pair_key == "xauusd":
         return 2.0, 6.0
-    elif pair_key in ("gbpusd", "eurusd", "audusd", "usdcad", "usdjpy", "usdchf", "nzdusd"):
+    elif pair_key in SLOW_PAIR_KEYS:
+        # 2 Dec 2026, per explicit instruction: slow pairs get half the old forex distances
+        # (stop 15 pips, TP1 15, TP2 30). SLOW_PAIR_TIGHT=0 puts them back on 30 / 30 / 60.
+        if os.getenv("SLOW_PAIR_TIGHT", "1") == "1":
+            return 0.9, 1.8
+        return 1.8, 3.6
+    elif pair_key == "gbpusd":
         return 1.8, 3.6
     elif pair_key in ("usoil", "xagusd"):
         return 3.0, 9.0

@@ -3827,6 +3827,25 @@ def _pxt_call(key_id, secret_b64, method, path, body=None, timeout=20):
         return r.status_code, r.text[:300]
 
 
+async def run_symprobe(context):
+    """One-off (env SYMPROBE=1): which Exness symbols exist for ETH / US30 / NAS100, with price, spread and 1-hour average range."""
+    def go():
+        try:
+            broker = _exness_md_broker()
+            names = [str(n) for n in broker.instruments()]
+            hit = [n for n in names if any(t in n.upper() for t in ("ETH", "US30", "DJ", "WS30", "USTEC", "NAS", "US100", "NDX", "EURJPY"))]
+            print(f"[SYMPROBE] {len(names)} instruments; matches: {hit[:40]}")
+            for sym in [n for n in hit if n.upper().rstrip("M") in ("ETHUSD", "US30", "USTEC", "NAS100", "US100", "EURJPY", "DJ30", "WS30")][:10]:
+                q = get_quote_exness(sym)
+                cs = get_candles_exness(sym, "1h", 60) or []
+                rng = [c["high"] - c["low"] for c in cs[-24:]]
+                avg = sum(rng) / len(rng) if rng else None
+                print(f"[SYMPROBE] {sym}: quote={q} h1_avg_range_24={avg} last_close={cs[-1]['close'] if cs else None} candles={len(cs)}")
+        except Exception as e:
+            print(f"[SYMPROBE] error {type(e).__name__}: {str(e)[:200]}")
+    await asyncio.to_thread(go)
+
+
 async def run_pxptest(context):
     """One-off test (env PXPTEST=1) of the PrimeXBT partner credentials. Logs status codes only: no keys, no client details."""
     key = os.environ.get("PXT_PARTNER_KEY", "").strip()
@@ -40813,8 +40832,10 @@ def main():
         job_queue.run_once(run_zdebug, when=60, name="zdebug")
     if os.environ.get("PXTEST"):
         job_queue.run_once(run_pxtest, when=75, name="pxtest")
-    if os.environ.get("PXPTEST"):
+    if os.environ.get("PXPTEST") == "1":
         job_queue.run_once(run_pxptest, when=80, name="pxptest")
+    if os.environ.get("SYMPROBE") == "1":
+        job_queue.run_once(run_symprobe, when=85, name="symprobe")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
     if os.getenv("EMAZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")

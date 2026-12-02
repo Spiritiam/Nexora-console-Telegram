@@ -44,6 +44,7 @@ from telegram import (
     InputMediaPhoto,
     InputFile,
     BotCommandScopeChat,
+    MessageEntity,
 )
 
 from telegram.ext import (

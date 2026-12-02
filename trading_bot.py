@@ -26704,8 +26704,12 @@ def _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title, save_path, s
         except Exception:
             _i0 = None
         if _i0 is not None and _i0 < n - 1:
+            # Same box as the "signal just came in" picture: same width, starting at the entry candle. Only the candles
+            # after the entry move inside it; the box grows only when more candles than its width have come since.
+            _span0 = (x[_i0] - x[0]) if _i0 > 0 else 1
             zx0 = x[_i0] + 0.5
-            zx1 = x[-1] + max(span * 0.03, 1.5)
+            zx1 = max(zx0 + max(_span0 * 0.34, 4), x[-1] + 1.5)
+            span = _span0
 
     all_lows = [c["low"] for c in candles]
     all_highs = [c["high"] for c in candles]
@@ -39384,7 +39388,7 @@ def _resample_candles(candles, minutes):
     return out
 
 
-def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
+def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14):
     """Pick the smallest timeframe (M5, M15, M30, H1, H4) where the part after the signal is about
     10 candles or fewer, so the red/green box stays narrow and the chart reads at a glance."""
     best = None
@@ -39397,8 +39401,8 @@ def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
             continue
         # Same look as the "signal just came in" picture: the red/green box takes about a quarter of the width.
         # Fewer candles before the signal when the box is short, so the box never looks small next to the entry picture.
-        _keep_before = max(12, min(pre, int(round(3 * (len(after) + 1.5)))))
-        before = before_all[-_keep_before:]
+        # Always the same 45 candles up to the entry candle as the signal picture; the box keeps the signal picture's size.
+        before = before_all[-pre:]
         best = before + after
         if len(after) <= max_after and len(before_all) >= 20:
             return best

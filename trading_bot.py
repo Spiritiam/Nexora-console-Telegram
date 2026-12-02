@@ -5444,7 +5444,20 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
     m4 = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"))
     out["m4"] = m4
     out["m4_ok"] = True if os.getenv("M4_MANIP", "1") != "1" else (m4 == out["side"])
+    # Second strategy (Dec 2): the 4-hour manipulation on its own. Only a recent one counts (default: within the last 3 completed 4-hour candles).
+    try:
+        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "3")))
+    except Exception:
+        out["m4_alone"] = None
     return out
+
+
+def _m4_alone_gate(g):
+    """Gate dict for the 4-hour manipulation on its own (direction = the manipulation), or None."""
+    d = (g or {}).get("m4_alone")
+    if d in ("BUY", "SELL"):
+        return dict(g, side=d, ok=False, ok2=False, m4only=True)
+    return None
 
 
 def _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind="exness"):
@@ -16513,8 +16526,17 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
                         _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
                         if _res:
                             return _res
+                    if _m4_alone_gate(_gd_saved):
+                        print(f"[SIGNAL] {index_key}: second strategy (4-hour manipulation alone)", flush=True)
+                        return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_m4_alone_gate(_gd_saved))
+                    for _alt in (await _zone_pick_deriv(index_key, need_zone=True, flag="m4_alone")):
+                        _ga = _m4_alone_gate(await _zone_gate_deriv(_alt))
+                        print(f"[SIGNAL] {index_key} -> trying {_alt} (4-hour manipulation alone)", flush=True)
+                        _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
+                        if _res:
+                            return _res
                     if _gd_saved.get("ok2"):
-                        print(f"[SIGNAL] {index_key}: second strategy (ML + zone + 50 EMA, no 4H)", flush=True)
+                        print(f"[SIGNAL] {index_key}: third strategy (ML + zone + 50 EMA, no 4H)", flush=True)
                         return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_gd_saved)
                     for _alt in (await _zone_pick_deriv(index_key, need_zone=True, flag="ok2")):
                         _ga = await _zone_gate_deriv(_alt)
@@ -16643,7 +16665,8 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             agreeing_strategies = []
             winning_votes = []
         direction = _zg["side"]
-        reason = (f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if (_zg.get("ok") or _zg.get("ok2"))
+        reason = (f"Backed by: 4-hour manipulation \u2192 {direction}." if _zg.get("m4only") else
+                  f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if (_zg.get("ok") or _zg.get("ok2"))
                   else f"Backed by: ML model \u2192 {direction}.")
         _tdir = None
     elif _dbk:
@@ -19522,13 +19545,13 @@ PAIR_CONFIG = {
         "td_symbol": "BTC/USD",
     },
     # 2 Dec 2026: ETHUSD (Exness market data confirmed live: price ~1663, spread ~$1, 1-hour range ~$15).
-    # pip_size 5.0 with the (3, 6) bucket = stop $15, TP1 $15, TP2 $30. The ML model has no ETH pair flag (untrained).
+    # Same stop as BTCUSD in percent (0.83% of price): pip_size 4.6 with the (3, 6) bucket = stop ~$13.80, TP1 same, TP2 ~$27.60. The ML model has no ETH pair flag (untrained).
     # US30 and NAS100 (Exness USTEC): priced through the MT5 account (MetaAPI); Exness's own data API does not serve them.
-    # Stop = about one average 1-hour range (US30 ~100 points, NAS100 ~105): pip_size x 3 = stop, TP1 = stop, TP2 = 2 x stop.
+    # Per instruction: stop 30 points, TP1 30, TP2 60 (1 pip = 1 index point): pip_size 10 x 3 = stop, TP1 = stop, TP2 = 2 x stop.
     "us30": {
         "symbol": "US30",
         "pair_name": "US30",
-        "pip_size": 33.3333,
+        "pip_size": 10.0,
         "pip_value": 1.0,
         "pip_label": "points",
         "decimals": 2,
@@ -19541,7 +19564,7 @@ PAIR_CONFIG = {
     "nas100": {
         "symbol": "NAS100",
         "pair_name": "NAS100",
-        "pip_size": 35.0,
+        "pip_size": 10.0,
         "pip_value": 1.0,
         "pip_label": "points",
         "decimals": 2,
@@ -19554,7 +19577,7 @@ PAIR_CONFIG = {
     "ethusd": {
         "symbol": "ETH/USD",
         "pair_name": "ETHUSD",
-        "pip_size": 5.0,
+        "pip_size": 4.6,
         "pip_value": 1.0,
         "pip_label": "points",
         "decimals": 2,
@@ -27479,6 +27502,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                         _zg = _g
                     elif _zg_tier == 4 and _g.get("ok2") and not _busy:
                         _zg = _g
+                    elif _zg_tier == 5 and _m4_alone_gate(_g) and not _busy:
+                        _zg = _m4_alone_gate(_g)
                     elif _zg_tier == 2 and _g["pos"] and not _busy:
                         _zg = _g
                     elif _zg_tier == 3:
@@ -27497,10 +27522,22 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                         if _res and _res[3] is not None:
                             return _res
                     if _zg is None and not _busy:
-                        # Second strategy: ML + 5-minute key level + 50 EMA, without the 4-hour manipulation (asked pair first, then the rest).
+                        # Second strategy: the 4-hour manipulation on its own (asked pair first, then the rest).
+                        if _m4_alone_gate(_g):
+                            _zg = _m4_alone_gate(_g)
+                            print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA + 4H -> second strategy on this pair (4-hour manipulation alone)", flush=True)
+                        else:
+                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="m4_alone")):
+                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (4-hour manipulation alone)", flush=True)
+                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=5)
+                                if _res and _res[3] is not None:
+                                    return _res
+                    if _zg is None and not _busy:
+                        # Third strategy: ML + 5-minute key level + 50 EMA, without the 4-hour manipulation (asked pair first, then the rest).
                         if _g.get("ok2"):
                             _zg = _g
-                            print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA + 4H -> second strategy on this pair (ML + zone + 50 EMA)", flush=True)
+                            print(f"[SIGNAL] {pair_name}: 4-hour manipulation alone has nothing -> third strategy on this pair (ML + zone + 50 EMA)", flush=True)
                         else:
                             for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="ok2")):
                                 print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA)", flush=True)
@@ -27510,7 +27547,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                     return _res
                     if _zg is None:
                         _zg_ema = True
-                        print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA (with or without 4H) -> third strategy, the 3 EMA", flush=True)
+                        print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA (with or without 4H), nor a 4H manipulation -> fourth strategy, the 3 EMA", flush=True)
         except Exception as _e:
             print(f"[SIGNAL] zone gate skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
             _zg = None
@@ -27949,7 +27986,9 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     if _zg is not None:
         direction = _zg["side"]
         agreeing_strategies = []
-        if _zg.get("ok") or _zg.get("ok2"):
+        if _zg.get("m4only"):
+            reason = f"Backed by: 4-hour manipulation \u2192 {direction}."
+        elif _zg.get("ok") or _zg.get("ok2"):
             reason = f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}."
         else:
             reason = f"Backed by: ML model \u2192 {direction}."
@@ -40012,8 +40051,8 @@ SCHEDULED_PAIR_PIPS = {
     "GBPJPY": (50, 100),
     "BTCUSD": (50, 100),
     "ETHUSD": (50, 100),
-    "US30": (100, 200),
-    "NAS100": (105, 210),
+    "US30": (30, 60),
+    "NAS100": (30, 60),
     "XAGUSD": (50, 150),
     "USOIL": (50, 150),
 }
@@ -40022,7 +40061,7 @@ SCHEDULED_PAIR_PIPS = {
 # BTC: $9.918 (= 165.3 * 3 / 50, so SL shows as exactly 50 and TP2 as 100),
 # silver/oil: $0.01, EURUSD/GBPUSD: 0.0001, GBPJPY: 0.01.
 REPORT_PIP_UNIT = {
-    "XAUUSD": 0.1, "BTCUSD": 9.918, "ETHUSD": 0.3, "US30": 1.0, "NAS100": 1.0, "XAGUSD": 0.01, "USOIL": 0.01,
+    "XAUUSD": 0.1, "BTCUSD": 9.918, "ETHUSD": 0.276, "US30": 1.0, "NAS100": 1.0, "XAGUSD": 0.01, "USOIL": 0.01,
     "EURUSD": 0.0001, "GBPUSD": 0.0001, "GBPJPY": 0.01,
 }
 

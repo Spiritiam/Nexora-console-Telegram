@@ -5574,7 +5574,10 @@ async def run_trend_alerts(context):
 # Strategy bank (15-minute candles): scheduled and manual signals ask it first. BANK_LIVE=0 switches it off.
 BANK_LIVE = os.getenv("BANK_LIVE", "1") == "1"
 MANUAL_PAIR_FIRST = os.getenv("MANUAL_PAIR_FIRST", "1") == "1"   # manual request: each pair runs strategies 1-4 before the next pair; ML alone only at the very end
-MANUAL_SWAP_ORDER = ["xagusd", "usoil", "btcusd", "ethusd"]
+# Main pairs, searched first (Henry, Dec 2) when a pair has no entry and another one is looked for; all other pairs only after these.
+PRIORITY_KEYS = ["xauusd", "btcusd", "usoil", "ethusd", "xagusd", "gbpjpy", "gbpusd", "eurjpy", "nas100", "us30", "usdjpy"]
+_PRIO = {k: i for i, k in enumerate(PRIORITY_KEYS)}
+MANUAL_SWAP_ORDER = [k for k in PRIORITY_KEYS if k != "xauusd"] if os.getenv("PRIORITY_PAIRS", "1") == "1" else ["xagusd", "usoil", "btcusd", "ethusd"]
 NO_ML_MANUAL = os.getenv("NO_ML_MANUAL", "1") == "1"   # manual request with no good entry anywhere: say so instead of an ML guess
 # "pa" = price-action bank checked on 1h / 15m / 5m (default). "exness" = the earlier bank built from the Exness cards.
 BANK_MODE = os.getenv("BANK_MODE", "pa")
@@ -5769,7 +5772,10 @@ async def _ema5_pick_pairs(origin_key, scheduled=True, origin_busy=False, bank_o
         if not _bank_hit and not _ema_hit:
             continue
         ranked.append(((4 + bk["agree"]) if _bank_hit else (2 if e.get("trigger") else 1), k))
-    ranked.sort(key=lambda t: -t[0])
+    if os.getenv("PRIORITY_PAIRS", "1") == "1":
+        ranked.sort(key=lambda t: (_PRIO.get(t[1], 99), -t[0]))
+    else:
+        ranked.sort(key=lambda t: -t[0])
     out = [k for _, k in ranked]
     if bank_only:
         return out
@@ -6016,7 +6022,10 @@ async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True, flag="ok"
         if not (g.get(flag) if need_zone else g.get("pos")):
             continue
         ranked.append((g["ev"], k))
-    ranked.sort(key=lambda t: -t[0])
+    if os.getenv("PRIORITY_PAIRS", "1") == "1":
+        ranked.sort(key=lambda t: (_PRIO.get(t[1], 99), -t[0]))
+    else:
+        ranked.sort(key=lambda t: -t[0])
     return [k for _, k in ranked]
 
 

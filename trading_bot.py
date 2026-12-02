@@ -5093,10 +5093,10 @@ async def _pick_decision(kind, pair_key, pair_config, strat):
 
 
 # Pairs the scheduled/manual signal scan may swap in (one market group: metals, oil, BTC, forex).
-FX_SCAN_KEYS = ["xauusd", "xagusd", "usoil", "btcusd", "gbpjpy", "eurjpy", "usdjpy", "gbpusd",
+FX_SCAN_KEYS = ["xauusd", "xagusd", "usoil", "btcusd", "ethusd", "us30", "nas100", "gbpjpy", "eurjpy", "usdjpy", "gbpusd",
                 "eurusd", "audusd", "usdcad", "usdchf", "nzdusd"]
 # Scheduled signals: when a core pair (gold, oil, BTC) is busy, the replacement comes from these.
-SCHED_SWAP_KEYS = ["xauusd", "xagusd", "usoil", "btcusd", "gbpjpy", "eurjpy", "gbpusd", "usdchf"]
+SCHED_SWAP_KEYS = ["xauusd", "xagusd", "usoil", "btcusd", "ethusd", "us30", "nas100", "gbpjpy", "eurjpy", "gbpusd", "usdchf"]
 DERIV_SCAN_KEYS = []  # filled from SYNTHETIC_CONFIG at use time
 
 
@@ -5176,7 +5176,7 @@ async def run_trend_alerts(context):
             done = False
             if age_h > TREND_ALERT_MAX_HOURS:
                 done = True   # too old: drop it quietly
-            elif k == "btcusd" or not closed:
+            elif k in ("btcusd", "ethusd") or not closed:
                 if k not in state:
                     try:
                         state[k] = _ema_trend_dir(await _ema5_exness(k, cfg))
@@ -5378,7 +5378,7 @@ async def _ema5_pick_pairs(origin_key, scheduled=True, origin_busy=False, bank_o
         return []
     closed = is_forex_market_closed()
     pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
-    keys = [k for k in pool if k != origin_key and (k == "btcusd" or not closed)]
+    keys = [k for k in pool if k != origin_key and (k in ("btcusd", "ethusd") or not closed)]
     res = await asyncio.gather(*[_ema5_exness(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
     busy = await asyncio.gather(*[_pair_busy(k, scheduled) for k in keys], return_exceptions=True)
     bank = await asyncio.gather(*[_bank_decision(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
@@ -5551,7 +5551,7 @@ async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True, flag="ok"
     """Free pairs where the ML side is positive (and, with need_zone, price sits at a 5-minute key level), best predicted edge first."""
     closed = is_forex_market_closed()
     pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
-    keys = [k for k in pool if k != origin_key and (k == "btcusd" or not closed)]
+    keys = [k for k in pool if k != origin_key and (k in ("btcusd", "ethusd") or not closed)]
     res = await asyncio.gather(*[_zone_gate(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
     busy = await asyncio.gather(*[_pair_busy(k, scheduled) for k in keys], return_exceptions=True)
     ranked = []
@@ -19521,6 +19521,49 @@ PAIR_CONFIG = {
         "av_type": "crypto",
         "td_symbol": "BTC/USD",
     },
+    # 2 Dec 2026: ETHUSD (Exness market data confirmed live: price ~1663, spread ~$1, 1-hour range ~$15).
+    # pip_size 5.0 with the (3, 6) bucket = stop $15, TP1 $15, TP2 $30. The ML model has no ETH pair flag (untrained).
+    # US30 and NAS100 (Exness USTEC): priced through the MT5 account (MetaAPI); Exness's own data API does not serve them.
+    # Stop = about one average 1-hour range (US30 ~100 points, NAS100 ~105): pip_size x 3 = stop, TP1 = stop, TP2 = 2 x stop.
+    "us30": {
+        "symbol": "US30",
+        "pair_name": "US30",
+        "pip_size": 33.3333,
+        "pip_value": 1.0,
+        "pip_label": "points",
+        "decimals": 2,
+        "mt5_symbol": "US30m",
+        "display": "US30 📈",
+        "av_symbol": "DJI",
+        "av_type": "index",
+        "td_symbol": "DJI",
+    },
+    "nas100": {
+        "symbol": "NAS100",
+        "pair_name": "NAS100",
+        "pip_size": 35.0,
+        "pip_value": 1.0,
+        "pip_label": "points",
+        "decimals": 2,
+        "mt5_symbol": "USTECm",
+        "display": "NAS100 📈",
+        "av_symbol": "NDX",
+        "av_type": "index",
+        "td_symbol": "NDX",
+    },
+    "ethusd": {
+        "symbol": "ETH/USD",
+        "pair_name": "ETHUSD",
+        "pip_size": 5.0,
+        "pip_value": 1.0,
+        "pip_label": "points",
+        "decimals": 2,
+        "mt5_symbol": "ETHUSDm",
+        "display": "ETH/USD Ξ",
+        "av_symbol": "ETH",
+        "av_type": "crypto",
+        "td_symbol": "ETH/USD",
+    },
     "xagusd": {
         "symbol": "XAG/USD",
         "pair_name": "XAGUSD",
@@ -19755,6 +19798,9 @@ def is_stock_market_open():
 PAIR_ALIASES = {
     "xauusd": ["xauusd", "xau/usd", "xau usd", "gold"],
     "btcusd": ["btcusd", "btc/usd", "btc usd", "bitcoin", "btc"],
+    "ethusd": ["ethusd", "eth/usd", "eth usd", "ethereum", "eth"],
+    "us30": ["us30", "dow jones", "dow", "dji", "wall street"],
+    "nas100": ["nas100", "nasdaq", "us100", "ustec", "nas 100"],
     "xagusd": ["xagusd", "xag/usd", "xag usd", "silver"],
     "usoil": ["usoil", "us oil", "oil", "crude", "crude oil", "wti"],
     "gbpusd": ["gbpusd", "gbp/usd", "gbp usd", "cable", "pound dollar", "pound usd"],
@@ -21527,6 +21573,8 @@ def get_candles_exness(mt5_symbol, interval, outputsize):
     Shared short cache (so many users/jobs on one symbol cost one request) and, after a 429,
     the symbol rests for 10s (a recent copy, at most 90s old, is used meanwhile)."""
     tf = {"1min": "M1", "5min": "M5", "15min": "M15", "1h": "H1", "4h": "H4", "1day": "D1"}.get(interval)
+    if str(mt5_symbol).upper().startswith(("US30", "USTEC")):
+        return None
     broker = _exness_md_broker()
     if not tf or broker is None:
         return None
@@ -21579,6 +21627,8 @@ _EXQ_BLOCK = {}  # symbol -> do not call Exness before this time (after a 429)
 def get_quote_exness(mt5_symbol):
     """(bid, ask) or None. Shared 2s cache so many users/jobs on one symbol cost one request,
     and after a 429 the symbol rests for 8s (a recent quote, at most 8s old, is used meanwhile)."""
+    if str(mt5_symbol).upper().startswith(("US30", "USTEC")):
+        return None
     now = time.time()
     hit = _EXQ.get(mt5_symbol)
     if hit and now - hit[0] < 4:
@@ -22228,7 +22278,7 @@ async def backfillmlfeatures_command(update: Update, context: ContextTypes.DEFAU
 
 
 METAAPI_FIRST_PAIRS = {
-    "xauusd", "xauusd247", "btcusd", "xagusd", "usoil",
+    "xauusd", "xauusd247", "btcusd", "ethusd", "xagusd", "usoil",
     "gbpusd", "gbpjpy", "eurusd", "usdjpy",
     "audusd", "usdcad", "eurjpy", "usdchf", "nzdusd",
 }
@@ -26034,6 +26084,9 @@ PAIR_RELEVANCE_KEYWORDS = {
     "xauusd": ["gold", "xau", "fed", "federal reserve", "interest rate", "rate cut", "rate hike", "inflation", "dollar", "usd", "treasury yield", "real yield"],
     "xagusd": ["silver", "xag", "gold", "fed", "federal reserve", "interest rate", "rate cut", "rate hike", "inflation", "dollar", "usd"],
     "btcusd": ["bitcoin", "btc", "crypto", "cryptocurrency"],
+    "ethusd": ["ethereum", "eth", "crypto", "cryptocurrency"],
+    "us30": ["dow", "wall street", "stocks", "equities", "fed", "federal reserve", "interest rate", "inflation"],
+    "nas100": ["nasdaq", "tech stocks", "stocks", "equities", "fed", "federal reserve", "interest rate", "inflation"],
     "eurusd": ["euro", "eur", "ecb", "european central bank", "dollar", "usd", "fed", "federal reserve"],
     "gbpusd": ["pound", "sterling", "gbp", "bank of england", "boe", "dollar", "usd", "fed"],
     "gbpjpy": ["pound", "sterling", "gbp", "bank of england", "boe", "yen", "jpy", "bank of japan", "boj"],
@@ -27382,7 +27435,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         print(f"[SIGNAL] ❌ No matching pair found for: {question}")
         return None, None, None, None
 
-    if matched_key != "btcusd" and is_forex_market_closed():
+    if matched_key not in ("btcusd", "ethusd") and is_forex_market_closed():
         print(f"[SIGNAL] ⏸️ {matched_key} blocked — forex market closed for the week")
         return None, None, "MARKET_CLOSED", None
 
@@ -35318,7 +35371,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if (
             requested_key
-            and requested_key != "btcusd"
+            and requested_key not in ("btcusd", "ethusd")
             and is_forex_market_closed()
         ):
             sent_market_closed = await update.message.reply_text(
@@ -39958,6 +40011,9 @@ SCHEDULED_PAIR_PIPS = {
     "GBPUSD": (30, 60),
     "GBPJPY": (50, 100),
     "BTCUSD": (50, 100),
+    "ETHUSD": (50, 100),
+    "US30": (100, 200),
+    "NAS100": (105, 210),
     "XAGUSD": (50, 150),
     "USOIL": (50, 150),
 }
@@ -39966,7 +40022,7 @@ SCHEDULED_PAIR_PIPS = {
 # BTC: $9.918 (= 165.3 * 3 / 50, so SL shows as exactly 50 and TP2 as 100),
 # silver/oil: $0.01, EURUSD/GBPUSD: 0.0001, GBPJPY: 0.01.
 REPORT_PIP_UNIT = {
-    "XAUUSD": 0.1, "BTCUSD": 9.918, "XAGUSD": 0.01, "USOIL": 0.01,
+    "XAUUSD": 0.1, "BTCUSD": 9.918, "ETHUSD": 0.3, "US30": 1.0, "NAS100": 1.0, "XAGUSD": 0.01, "USOIL": 0.01,
     "EURUSD": 0.0001, "GBPUSD": 0.0001, "GBPJPY": 0.01,
 }
 

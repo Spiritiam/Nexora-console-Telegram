@@ -9698,8 +9698,39 @@ async def nexora_app_form_submit_handler(request):
 def _pxt_verify_mode():
     """'open' = collect the email and accept it (no referral check yet); 'closed' = nobody can verify
     until the referral check is switched on. Set with the PXT_VERIFY_MODE variable on Railway."""
-    m = (os.environ.get("PXT_VERIFY_MODE") or "open").strip().lower()
-    return m if m in ("open", "closed", "off") else "open"
+    m = (os.environ.get("PXT_VERIFY_MODE") or "check").strip().lower()
+    return m if m in ("check", "open", "closed", "off") else "check"
+
+
+def _pxt_check_email_sync(email):
+    """Ask PrimeXBT whether this email is a client under SpiritFX's partner account.
+    ('approved' | 'declined' | 'unknown', detail). 200 = ours, 404 = not found under us, anything else = unknown."""
+    key = os.environ.get("PXT_PARTNER_KEY", "").strip()
+    if not key:
+        return "unknown", "no partner key"
+    try:
+        r = requests.post("https://api.primexbt.com/v2/partner/check-client", json={"email": email},
+                          headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, timeout=15)
+        if r.status_code == 200:
+            return "approved", ""
+        if r.status_code == 404:
+            return "declined", "no client found"
+        return "unknown", f"http {r.status_code}"
+    except Exception as e:
+        return "unknown", type(e).__name__
+
+
+def _pxt_email_owner_sync(email):
+    """(owner_user_id or None, ok): which app user already holds this PrimeXBT email."""
+    try:
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/pxt_verified_users?email=eq.{email}&status=eq.verified&select=user_id&limit=1",
+                         headers=sb_headers(), timeout=10)
+        rows = r.json()
+        if r.status_code != 200 or not isinstance(rows, list):
+            return None, False
+        return (str(rows[0]["user_id"]) if rows else None), True
+    except Exception:
+        return None, False
 
 
 def _pxt_verified_sync(synth):
@@ -9732,6 +9763,23 @@ async def nexora_app_primexbt_verify_handler(request):
     if _pxt_verify_mode() == "closed":
         return _napp_json({"verified": False, "result": "unavailable",
                            "message": "PrimeXBT verification is not open yet. Please try again soon."}, 200)
+
+    if _pxt_verify_mode() == "check":
+        owner, ook = await asyncio.to_thread(_pxt_email_owner_sync, email)
+        if not ook:
+            return _napp_json({"message": "Could not check that right now. Please try again."}, 503)
+        if owner and owner != str(synth):
+            return _napp_json({"verified": False, "result": "taken",
+                               "message": "This PrimeXBT email is already linked to another account."}, 200)
+        verdict, detail = await asyncio.to_thread(_pxt_check_email_sync, email)
+        if verdict == "declined":
+            print(f"[PXT VERIFY] app user {synth}: email not under SpiritFX")
+            return _napp_json({"verified": False, "result": "declined",
+                               "message": "We could not find a PrimeXBT account with that email under SpiritFX. Create your PrimeXBT account with the SpiritFX link, then come back here and verify."}, 200)
+        if verdict != "approved":
+            print(f"[PXT VERIFY] referral check unavailable for {synth}: {detail}")
+            return _napp_json({"verified": False, "result": "unknown",
+                               "message": "PrimeXBT could not be checked right now. Please try again in a few minutes."}, 200)
 
     def _save():
         h = {**sb_headers(), "Prefer": "resolution=merge-duplicates,return=minimal"}

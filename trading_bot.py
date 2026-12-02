@@ -5577,7 +5577,7 @@ MANUAL_PAIR_FIRST = os.getenv("MANUAL_PAIR_FIRST", "1") == "1"   # manual reques
 # Main pairs, searched first (Henry, Dec 2) when a pair has no entry and another one is looked for; all other pairs only after these.
 PRIORITY_KEYS = ["xauusd", "btcusd", "usoil", "ethusd", "xagusd", "gbpjpy", "gbpusd", "eurjpy", "nas100", "us30", "usdjpy"]
 _PRIO = {k: i for i, k in enumerate(PRIORITY_KEYS)}
-MANUAL_SWAP_ORDER = [k for k in PRIORITY_KEYS if k != "xauusd"] if os.getenv("PRIORITY_PAIRS", "1") == "1" else ["xagusd", "usoil", "btcusd", "ethusd"]
+MANUAL_SWAP_ORDER = list(PRIORITY_KEYS) if os.getenv("PRIORITY_PAIRS", "1") == "1" else ["xagusd", "usoil", "btcusd", "ethusd"]
 NO_ML_MANUAL = os.getenv("NO_ML_MANUAL", "1") == "1"   # manual request with no good entry anywhere: say so instead of an ML guess
 # "pa" = price-action bank checked on 1h / 15m / 5m (default). "exness" = the earlier bank built from the Exness cards.
 BANK_MODE = os.getenv("BANK_MODE", "pa")

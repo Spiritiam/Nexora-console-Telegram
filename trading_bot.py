@@ -5444,9 +5444,9 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
     m4 = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"))
     out["m4"] = m4
     out["m4_ok"] = True if os.getenv("M4_MANIP", "1") != "1" else (m4 == out["side"])
-    # Second strategy (Dec 2): the 4-hour manipulation on its own. Only a recent one counts (default: within the last 3 completed 4-hour candles).
+    # Second strategy (Dec 2): the 4-hour manipulation on its own. Only a recent one counts (default 12 candles = the same window as the 4-hour rule in the first strategy; M4_ALONE_BARS narrows it).
     try:
-        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "3")))
+        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "12")))
     except Exception:
         out["m4_alone"] = None
     return out
@@ -22301,7 +22301,7 @@ async def backfillmlfeatures_command(update: Update, context: ContextTypes.DEFAU
 
 
 METAAPI_FIRST_PAIRS = {
-    "xauusd", "xauusd247", "btcusd", "ethusd", "xagusd", "usoil",
+    "xauusd", "xauusd247", "btcusd", "ethusd", "us30", "nas100", "xagusd", "usoil",
     "gbpusd", "gbpjpy", "eurusd", "usdjpy",
     "audusd", "usdcad", "eurjpy", "usdchf", "nzdusd",
 }

@@ -3909,49 +3909,42 @@ def _short_backed_line(text):
 
 
 async def run_editsig(context):
-    """One-off (env EDITSIG="<signal id>"): adds ' with 4-hour manipulation' to the 'Backed by' line of an already posted
-    signal, editing the caption in place in every channel (no delete, no repost; picture and button stay)."""
+    """One-off (env EDITSIG="<signal id>"): rewrites the price labels of an already posted signal to
+    'Entry Price:', 'SL:', 'TP1:', 'TP2:' (bold, with the colon), editing the caption in place in every channel
+    (no delete, no repost; picture and button stay)."""
     try:
         sid = int(os.environ.get("EDITSIG", "").strip())
         cms = await asyncio.to_thread(get_signal_channel_messages, sid)
         bot = _app_instance.bot
-        cap, ents = None, None
+        html = None
         for _cid, _mid in cms:
             try:
                 fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=int(_mid))
-                cap, ents = fw.caption, list(fw.caption_entities or [])
+                html = fw.caption_html
                 try:
                     await bot.delete_message(chat_id=ADMIN_USER_ID, message_id=fw.message_id)
                 except Exception:
                     pass
-                if cap:
+                if html:
                     break
             except Exception as _e:
                 print(f"[EDITSIG] forward failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
-        if not cap:
+        if not html:
             print("[EDITSIG] could not read the caption", flush=True)
             return
-        m = re.search(r"(Backed by: ML model at a 5-minute [A-Za-z ]+?)( \u2192 )", cap)
-        if not m or "4-hour manipulation" in cap:
-            print(f"[EDITSIG] nothing to change (match={bool(m)})", flush=True)
+        new_html = html
+        for a, b in (("<b>Entry</b>", "<b>Entry Price:</b>"), ("<b>SL</b>", "<b>SL:</b>"),
+                     ("<b>TP1</b>", "<b>TP1:</b>"), ("<b>TP2</b>", "<b>TP2:</b>")):
+            new_html = new_html.replace(a, b)
+        if new_html == html:
+            print("[EDITSIG] nothing to change", flush=True)
             return
-        ins = " with 4-hour manipulation"
-        at = m.end(1)
-        new_cap = cap[:at] + ins + cap[at:]
-        new_ents = []
-        for e in ents:
-            d = e.to_dict()
-            if d["offset"] >= at:
-                d["offset"] += len(ins)
-            elif d["offset"] + d["length"] > at:
-                d["length"] += len(ins)
-            new_ents.append(MessageEntity.de_json(d, bot))
         done = 0
         for _cid, _mid in cms:
             try:
                 markup = get_channel_button() if str(_cid) in (str(CHANNEL_1_ID), str(CHANNEL_3_ID)) else None
-                await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_cap,
-                                               caption_entities=new_ents, reply_markup=markup)
+                await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_html,
+                                               parse_mode=ParseMode.HTML, reply_markup=markup)
                 done += 1
             except Exception as _e:
                 print(f"[EDITSIG] edit in {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
@@ -28480,10 +28473,10 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     response = (
         f"{signal_emoji} <b>{strength} {direction} {display}</b>\n"
         f"{_short_backed_line(narrative)}\n\n"
-        f"<b>Entry</b> {entry_price}\n"
-        f"<b>SL</b> {stop_loss}{sl_pips_txt}\n"
-        f"<b>TP1</b> {take_profit_1}{tp1_pips_txt}\n"
-        f"<b>TP2</b> {take_profit}{tp2_pips_txt}\n\n"
+        f"<b>Entry Price:</b> {entry_price}\n"
+        f"<b>SL:</b> {stop_loss}{sl_pips_txt}\n"
+        f"<b>TP1:</b> {take_profit_1}{tp1_pips_txt}\n"
+        f"<b>TP2:</b> {take_profit}{tp2_pips_txt}\n\n"
     )
     if fundamental_reason:
         response += f"<b>Fundamental Analysis:</b> {fundamental_reason}\n\n"

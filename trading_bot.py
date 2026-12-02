@@ -3849,6 +3849,25 @@ async def run_redopic(context):
             print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
             return
         modes = os.environ.get("REDOPIC_MODE", "").split(",")
+        if "app" in modes:
+            # Point the app at the picture that is already posted for this signal's TP1 (read its Telegram file id).
+            _fid = None
+            for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"])):
+                try:
+                    fw = await _app_instance.bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=int(_mid))
+                    if fw.photo:
+                        _fid = fw.photo[-1].file_id
+                    try:
+                        await _app_instance.bot.delete_message(chat_id=ADMIN_USER_ID, message_id=fw.message_id)
+                    except Exception:
+                        pass
+                    if _fid:
+                        break
+                except Exception as _e:
+                    print(f"[REDOPIC] forward failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
+            if _fid:
+                await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid})
+            print(f"[REDOPIC] signal {sig.get('id')} app picture set to the TP1 picture: {bool(_fid)}", flush=True)
         if "post" in modes:
             # Replace the TP1 picture in every channel with the corrected one.
             # Edited in place: the posted message keeps its reactions and no new post is made.
@@ -31320,6 +31339,8 @@ async def _be_classify_and_store(sid, info):
     _BE_PENDING.pop(sid, None)
     if detail == "TP2":
         await _send_result_picture_by_id(sid, "TP2")
+    elif detail == "SL":
+        await _send_result_picture_by_id(sid, "SL")
     print(f"[BREAK-EVEN] signal {sid} finished as {detail} (TP1 leg {pa:+.2f}, TP2 leg {pb:+.2f}).")
 
 
@@ -39423,13 +39444,16 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         # really show price reaching the level. If the feed has not caught up yet, wait for it instead of sending a
         # picture where the candle stops short of the line.
         _level = float(sig["tp1"]) if (label == "TP1" and sig.get("tp1") is not None) else float(sig["take_profit"])
+        if label == "SL":
+            _level = float(sig["stop_loss"])
         _is_buy = str(sig.get("direction", "")).upper() == "BUY"
 
         def _touched(cs):
             _after = [c for c in cs if _candle_dt(c) is not None and posted - timedelta(minutes=5) <= _candle_dt(c) <= upto_t]
             if not _after:
                 return False
-            return (max(float(c["high"]) for c in _after) >= _level) if _is_buy else (min(float(c["low"]) for c in _after) <= _level)
+            _up = _is_buy if label != "SL" else (not _is_buy)
+            return (max(float(c["high"]) for c in _after) >= _level) if _up else (min(float(c["low"]) for c in _after) <= _level)
 
         _tries = 0
         while True:
@@ -39443,7 +39467,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 break
             _tries += 1
             await asyncio.sleep(25)
-        if not _touched(candles) and not admin_only:
+        if not _touched(candles) and (not admin_only or label == "SL"):
             print(f"[RESULT PIC] {sig['id']} {label}: candles do not show the {_level} touch yet - picture held", flush=True)
             try:
                 await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID),
@@ -39463,13 +39487,31 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         )
         if not ok or not os.path.exists(path):
             return False
-        caption = (f"\u2705 {label} hit \u2014 {sig.get('pair_name')} {sig.get('direction')}\n"
-                   f"Entry {sig['entry_price']}  \u2022  {label} {sig['tp1'] if label == 'TP1' else sig['take_profit']}")
+        _lvl_txt = sig['tp1'] if label == 'TP1' else (sig['stop_loss'] if label == 'SL' else sig['take_profit'])
+        _mark = "\u274c" if label == "SL" else "\u2705"
+        caption = (f"{_mark} {label} hit \u2014 {sig.get('pair_name')} {sig.get('direction')}\n"
+                   f"Entry {sig['entry_price']}  \u2022  {label} {_lvl_txt}")
         if note:
             caption += f"\n{note}"
+        _fid_admin = None
+        _fid_chan = None
         if not skip_admin:
             with open(path, "rb") as fh:
-                await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
+                _adm = await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
+            try:
+                _fid_admin = _adm.photo[-1].file_id
+            except Exception:
+                pass
+        if label == "SL":
+            # SL picture goes to the admin only (not the channels). The app shows this same picture.
+            if _fid_admin and not admin_only:
+                await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid_admin})
+                print(f"[RESULT PIC] {sig['id']} SL picture saved for the app", flush=True)
+            try:
+                os.remove(path)
+            except Exception:
+                pass
+            return True
         if edit_existing:
             # CORRECTION: swap the picture inside the message that is already posted (no new post, reactions stay).
             try:
@@ -39477,13 +39519,21 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"])):
                     try:
                         with open(path, "rb") as fh3:
-                            await _app_instance.bot.edit_message_media(
+                            _em = await _app_instance.bot.edit_message_media(
                                 chat_id=_cid, message_id=_mid,
                                 media=InputMediaPhoto(fh3, caption=f"<b>{label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
+                        try:
+                            _fid_chan = _fid_chan or _em.photo[-1].file_id
+                        except Exception:
+                            pass
                         _done += 1
                         print(f"[RESULT PIC] {sig['id']} {label} picture edited in place in {_cid}", flush=True)
                     except Exception as _e:
                         print(f"[RESULT PIC] {sig['id']} {label} edit in {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+                _ff = _fid_chan or _fid_admin
+                if _ff and _done > 0 and not admin_only:
+                    await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _ff})
+                    print(f"[RESULT PIC] {sig['id']} {label} picture saved for the app", flush=True)
                 try:
                     os.remove(path)
                 except Exception:
@@ -39501,6 +39551,10 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                             chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705",
                             parse_mode=ParseMode.HTML, reply_to_message_id=_mid, allow_sending_without_reply=True)
                     print(f"[RESULT PIC] {sig['id']} {label} posted to {_cid}")
+                    try:
+                        _fid_chan = _fid_chan or _sent.photo[-1].file_id
+                    except Exception:
+                        pass
                     if label == "TP1":
                         # remember it (stored under the negative signal id) so the TP2 picture can replace it
                         await asyncio.to_thread(log_channel_message, -int(sig["id"]), _cid, _sent.message_id)
@@ -39508,6 +39562,11 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                     print(f"[RESULT PIC] {sig['id']} {label} channel {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}")
         except Exception as _e:
             print(f"[RESULT PIC] channel posting failed: {type(_e).__name__}")
+        # The app shows the same picture that Telegram got (it never draws its own).
+        _ff = _fid_chan or _fid_admin
+        if _ff and not admin_only:
+            await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _ff})
+            print(f"[RESULT PIC] {sig['id']} {label} picture saved for the app", flush=True)
         if label == "TP2" and not admin_only:
             # TP2 is posted: delete the earlier TP1 picture(s) of this signal so the channels are not spammed
             try:
@@ -39570,6 +39629,8 @@ async def _check_signal_by_candles(sig):
         await asyncio.to_thread(_patch_signal_sync, sid, {"tp_detail": "TP1", "be_done": True})
         update_signal_status(sid, "TP_HIT", sig.get("source"))
     elif final == "SL":
+        if scheduled:
+            await _send_signal_result_picture(sig, candles, res["final_t"] + timedelta(minutes=5), "SL")
         await asyncio.to_thread(_patch_signal_sync, sid, {"tp_detail": "SL"})
         update_signal_status(sid, "SL_HIT", sig.get("source"))
     return True

@@ -70,6 +70,43 @@ def closed_only(candles, secs=300, now=None):
     return candles[:-1] if ts + secs > now else candles
 
 
+CLEAN_BARS = int(os.getenv("SIG_EMA_CLEAN_BARS", "25"))     # signals only: bars the three EMAs must have run in parallel, no consolidation
+CLEAN_FAST_ATR = float(os.getenv("SIG_EMA_CLEAN_FAST", "0.10"))  # 25<->50 gap that must hold on EVERY one of those bars (in ATR)
+CLEAN_SLOW_ATR = float(os.getenv("SIG_EMA_CLEAN_SLOW", "0.25"))  # 50<->100 gap that must hold on EVERY one of those bars (in ATR)
+
+
+def _clean_run(c, e25, e50, e100, a, side):
+    """Extra check used by the signal flow only (the scalper ignores it): over the last CLEAN_BARS closed bars the
+    25/50/100 EMAs stayed in order, kept their gaps (no squeezing together), all three sloped the trend's way, and price
+    never closed through the 50 EMA. Returns (ok, why)."""
+    n = len(c)
+    if CLEAN_BARS <= 0 or n < CLEAN_BARS + 2:
+        return True, ""
+    up = side == "up"
+    s0 = n - CLEAN_BARS
+    for i in range(s0, n):
+        f, m, sl = e25[i], e50[i], e100[i]
+        if up:
+            if not (f > m > sl):
+                return False, "EMAs not in order for the whole run"
+            if (f - m) < CLEAN_FAST_ATR * a or (m - sl) < CLEAN_SLOW_ATR * a:
+                return False, "EMAs squeezed together (consolidation)"
+            if c[i]["close"] < m:
+                return False, "price closed through the 50 EMA"
+        else:
+            if not (f < m < sl):
+                return False, "EMAs not in order for the whole run"
+            if (m - f) < CLEAN_FAST_ATR * a or (sl - m) < CLEAN_SLOW_ATR * a:
+                return False, "EMAs squeezed together (consolidation)"
+            if c[i]["close"] > m:
+                return False, "price closed through the 50 EMA"
+    for arr in (e25, e50, e100):
+        d = arr[-1] - arr[s0]
+        if (up and d <= 0) or ((not up) and d >= 0):
+            return False, "an EMA is not sloping the trend's way"
+    return True, ""
+
+
 def evaluate(candles, secs=300, now=None):
     c = closed_only([
         {"time": x.get("time"), "open": float(x["open"]), "high": float(x["high"]),
@@ -114,7 +151,9 @@ def evaluate(candles, secs=300, now=None):
             (last["high"] >= e25[-1] - tol and last["close"] < e25[-1]) or
             (last["high"] >= e50[-1] - tol and last["close"] < e50[-1]))
         direction = "SELL"
+    clean, clean_why = _clean_run(c, e25, e50, e100, a, side)
     return {"state": side, "direction": direction if bounce else None, "trigger": bool(bounce),
+            "clean": clean, "clean_why": clean_why,
             "bar_t": bar_t, "why": "bounce" if bounce else "trending, waiting for a bounce",
             "close": last["close"], "e25": e25[-1], "run": run, "gap_slow": gap_slow, "gap_fast": gap_fast,
             "atr": a, "high": last["high"], "low": last["low"],

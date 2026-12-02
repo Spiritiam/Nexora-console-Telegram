@@ -5278,6 +5278,9 @@ def _has_open_signal_any(pair_name):
         return False
 
 
+_BUSY_WHY = {}
+
+
 async def _pair_busy(pair_key, scheduled):
     """No double entries: a pair is busy while its previous signal is still open
     (scheduled: also while the account holds a live position on it)."""
@@ -5286,11 +5289,16 @@ async def _pair_busy(pair_key, scheduled):
     cfg = PAIR_CONFIG.get(pair_key) or {}
     name = cfg.get("pair_name", pair_key.upper())
     if await asyncio.to_thread(has_open_signal_for_pair, name):
+        _BUSY_WHY[pair_key] = "previous signal still open"
         return True
     if await asyncio.to_thread(has_scheduled_signal_today, name):
+        _BUSY_WHY[pair_key] = "already had its one scheduled signal today"
         return True   # one scheduled signal per pair per day (Lagos day); the slot goes to another pair
     sym = cfg.get("mt5_symbol")
-    return bool(sym and await has_real_open_mt5_position(sym))
+    if sym and await has_real_open_mt5_position(sym):
+        _BUSY_WHY[pair_key] = "a live position is open on the account"
+        return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -5501,7 +5509,8 @@ def _bank_valid(best, live_price):
         return None
 
 
-SIG_EMA_HOLD = int(os.getenv("SIG_EMA_HOLD", "12"))
+SIG_EMA_HOLD = int(os.getenv("SIG_EMA_HOLD", "25"))
+SIG_EMA_CLEAN = os.getenv("SIG_EMA_CLEAN", "1") == "1"
 SIG_EMA_GAP = float(os.getenv("SIG_EMA_GAP", "0.40"))
 SIG_EMA_NEAR = float(os.getenv("SIG_EMA_NEAR", "0.4"))
 SIG_EMA_DIP = float(os.getenv("SIG_EMA_DIP", "0.8"))  # price must sit at least this many ATR back from the recent extreme (0 = off)
@@ -5516,6 +5525,9 @@ def _ema_trend_dir(e):
     # in order for SIG_EMA_HOLD closed 5-minute bars (default 12 = 1 hour) and 50<->100 gap of at least SIG_EMA_GAP ATR.
     # Set SIG_EMA_HOLD=0 / SIG_EMA_GAP=0 to go back to the looser rule. The scalper and Account Flip entries are not affected.
     if d and (e.get("run", 0) < SIG_EMA_HOLD or e.get("gap_slow", 0) < SIG_EMA_GAP):
+        return None
+    # No consolidation: the three lines must have run in parallel for SIG_EMA_CLEAN_BARS (25) bars (see ema_trend._clean_run).
+    if d and SIG_EMA_CLEAN and e.get("clean") is False:
         return None
     # Pullback: the last closed 5-minute candle must CLOSE touching or very close to the 25 EMA (within SIG_EMA_NEAR x ATR).
     # A candle that only dipped to the 25 and closed far above it does not count. SIG_EMA_NEAR=0 switches this off.
@@ -27735,7 +27747,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                     _asked = _asked_side(question, None)
                 _busy = await _pair_busy(matched_key, _sched)
                 if _busy:
-                    print(f"[SIGNAL] {pair_name}: previous signal still open - no double entry", flush=True)
+                    print(f"[SIGNAL] {pair_name}: {_BUSY_WHY.get(matched_key, 'busy')} - no double entry", flush=True)
                 if _swapped_from:
                     if _zg_tier == 1 and _g["ok"] and not _busy:
                         _zg = _g
@@ -27854,7 +27866,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             _sched = user_id is None
             _busy = await _pair_busy(matched_key, _sched)
             if _busy:
-                print(f"[SIGNAL] {pair_name}: previous signal still open - no double entry", flush=True)
+                print(f"[SIGNAL] {pair_name}: {_BUSY_WHY.get(matched_key, 'busy')} - no double entry", flush=True)
             if not _bank_best and not _busy and not _swapped_from and not _zg_ema:
                 # The bank has nothing for this pair right now (strategies not lined up / pullback not over): first look for
                 # another fast pair where the bank does line up. Only when none does, the 3 EMA and then the ML model decide.

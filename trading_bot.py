@@ -3882,6 +3882,34 @@ async def run_redopic(context):
         print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_sigcheck(context):
+    """One-off (env SIGCHECK="<signal id>:<tp1 leg position id>"): logs the 5-minute candles after the signal and how the TP1 leg really closed."""
+    try:
+        sid, leg = os.environ.get("SIGCHECK", "").split(":")
+        rows = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=*", headers=sb_headers(), timeout=15).json())
+        sig = rows[0]
+        key = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), None)
+        posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        tp1 = float(sig["tp1"])
+        candles = await asyncio.to_thread(get_cached_candles, key, PAIR_CONFIG[key], "5min", outputsize=300)
+        print(f"[SIGCHECK] signal {sid} {sig.get('pair_name')} {sig.get('direction')} entry {sig['entry_price']} tp1 {tp1} posted {posted}", flush=True)
+        hi = None
+        for c in candles or []:
+            t = _candle_dt(c)
+            if t is not None and t >= posted - timedelta(minutes=5):
+                hi = c["high"] if hi is None else max(hi, c["high"])
+                print(f"[SIGCHECK] candle {t} o={c['open']} h={c['high']} l={c['low']} c={c['close']}", flush=True)
+        print(f"[SIGCHECK] highest high since the signal: {hi} (tp1 {tp1})", flush=True)
+        print(f"[SIGCHECK] walker: {_walk_signal_candles(sig, candles) if candles else None}", flush=True)
+        conn = await get_shared_mt5_connection()
+        deals = await asyncio.wait_for(conn.get_deals_by_position(position_id=str(leg)), timeout=20)
+        for d in (deals.get("deals") if isinstance(deals, dict) else deals) or []:
+            print(f"[SIGCHECK] deal {d.get('type')} {d.get('entryType')} price={d.get('price')} time={d.get('time')} profit={d.get('profit')} reason={d.get('reason')} comment={d.get('comment')}", flush=True)
+    except Exception as e:
+        print(f"[SIGCHECK] failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+
 async def run_symprobe(context):
     """One-off (env SYMPROBE=1): can the MT5 account (MetaAPI) price and chart the index symbols? Logs price, 1-hour average range."""
     def go():
@@ -41051,6 +41079,8 @@ def main():
         job_queue.run_once(run_pxptest, when=80, name="pxptest")
     if os.environ.get("SYMPROBE") == "1":
         job_queue.run_once(run_symprobe, when=85, name="symprobe")
+    if os.environ.get("SIGCHECK"):
+        job_queue.run_once(run_sigcheck, when=90, name="sigcheck")
     if os.environ.get("REDOPIC"):
         job_queue.run_once(run_redopic, when=90, name="redopic")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")

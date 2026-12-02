@@ -39294,11 +39294,15 @@ def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
         cs = candles if mins == 5 else _resample_candles(candles, mins)
         cs = [c for c in cs if _candle_dt(c) is not None and _candle_dt(c) <= upto_t]
         after = [c for c in cs if _candle_dt(c) > posted]
-        before = [c for c in cs if _candle_dt(c) <= posted][-pre:]
-        if not before:
+        before_all = [c for c in cs if _candle_dt(c) <= posted][-pre:]
+        if not before_all:
             continue
+        # Same look as the "signal just came in" picture: the red/green box takes about a quarter of the width.
+        # Fewer candles before the signal when the box is short, so the box never looks small next to the entry picture.
+        _keep_before = max(12, min(pre, int(round(3 * (len(after) + 1.5)))))
+        before = before_all[-_keep_before:]
         best = before + after
-        if len(after) <= max_after and len(before) >= 20:
+        if len(after) <= max_after and len(before_all) >= 20:
             return best
     return best
 

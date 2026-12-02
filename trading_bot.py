@@ -3844,8 +3844,40 @@ async def run_redopic(context):
         if not res or res.get("tp1_t") is None:
             print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
             return
-        ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", admin_only=True)
-        print(f"[REDOPIC] signal {sig.get('id')} picture sent to admin only: {ok}", flush=True)
+        modes = os.environ.get("REDOPIC_MODE", "").split(",")
+        if "post" in modes:
+            # Replace the TP1 picture in every channel with the corrected one.
+            _old = await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"]))
+            for _cid, _mid in _old:
+                try:
+                    await _app_instance.bot.delete_message(chat_id=_cid, message_id=_mid)
+                except Exception as _e:
+                    print(f"[REDOPIC] old picture delete {_cid} failed: {type(_e).__name__}", flush=True)
+            if _old:
+                await asyncio.to_thread(lambda: requests.delete(
+                    f"{SUPABASE_URL}/rest/v1/channel_messages?signal_id=eq.{-int(sig['id'])}", headers=sb_headers(), timeout=10))
+            ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", skip_admin=True)
+            print(f"[REDOPIC] signal {sig.get('id')} TP1 picture replaced in {len(_old)} channel(s): {ok}", flush=True)
+        if "sim" in modes:
+            # Simulation only: real candles, then made-up candles that climb to TP2 over about 7 hours. Admin only.
+            import random as _rnd
+            _rnd.seed(7)
+            sim = list(candles)
+            last = sim[-1]
+            t0 = _candle_dt(last)
+            px = float(last["close"])
+            tp2 = float(sig["take_profit"])
+            bars = 84
+            for k in range(1, bars + 1):
+                target = px + (tp2 * 1.0008 - px) * (k / bars)
+                o = float(sim[-1]["close"])
+                c = target + _rnd.uniform(-1, 1) * 35
+                h = max(o, c) + _rnd.uniform(5, 40)
+                l = min(o, c) - _rnd.uniform(5, 40)
+                sim.append({"time": t0 + timedelta(minutes=5 * k), "open": o, "high": h, "low": l, "close": c})
+            ok = await _send_signal_result_picture(sig, sim, sim[-1]["time"] + timedelta(minutes=5), "TP2", admin_only=True,
+                                                   note="SIMULATION only: made-up candles, BTC has not hit TP2. Nothing was posted to channels.")
+            print(f"[REDOPIC] TP2 simulation sent to admin only: {ok}", flush=True)
     except Exception as e:
         print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
@@ -39336,7 +39368,7 @@ def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
     return best
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note=""):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -39366,8 +39398,11 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             return False
         caption = (f"\u2705 {label} hit \u2014 {sig.get('pair_name')} {sig.get('direction')}\n"
                    f"Entry {sig['entry_price']}  \u2022  {label} {sig['tp1'] if label == 'TP1' else sig['take_profit']}")
-        with open(path, "rb") as fh:
-            await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
+        if note:
+            caption += f"\n{note}"
+        if not skip_admin:
+            with open(path, "rb") as fh:
+                await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
         # Same picture, posted automatically as a reply under the signal in every channel it went to.
         try:
             for _cid, _mid in ([] if admin_only else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):

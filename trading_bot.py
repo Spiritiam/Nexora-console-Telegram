@@ -5105,26 +5105,31 @@ async def run_manip_replay(context):
 
 
 def _week_c5(sym, days):
-    """5-minute candles for `days` days from MetaTraderAPI.net in 3-day pieces (Exness market data is limited to 1000 candles), oldest first, or None."""
-    if not _mtapi_on():
+    """5-minute candles for `days` days from MetaAPI, paged backwards 1000 at a time with startTime (Exness market data is limited to 1000 candles), oldest first, or None."""
+    if not METAAPI_TOKEN or not METAAPI_ACCOUNT_ID or not sym:
         return None
     got = {}
-    now = datetime.utcnow()
-    for k in range(int(days // 3) + 1):
-        to = now - timedelta(days=3 * k) + (timedelta(minutes=5) if k == 0 else timedelta(0))
-        fr = now - timedelta(days=3 * (k + 1))
+    start = datetime.utcnow() + timedelta(minutes=5)
+    stop = datetime.utcnow() - timedelta(days=days)
+    for _ in range(8):
+        url = (f"https://mt-market-data-client-api-v1.new-york.agiliumtrade.ai/users/current/accounts/{METAAPI_ACCOUNT_ID}"
+               f"/historical-market-data/symbols/{sym}/timeframes/5m/candles?limit=1000&startTime={start.strftime('%Y-%m-%dT%H:%M:%S.000Z')}")
         try:
-            code, body = _mtapi_get("PriceHistory", symbol=sym, timeFrame="M5",
-                                    **{"from": fr.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")})
+            r = requests.get(url, headers={"auth-token": METAAPI_TOKEN, "Accept": "application/json"}, timeout=40)
+            raw = r.json() if r.status_code == 200 else None
         except Exception:
-            continue
-        if code == 200 and isinstance(body, list):
-            for c in body:
-                if isinstance(c, dict) and c.get("openPrice") is not None:
-                    got[str(c["time"])] = {"time": c["time"], "open": float(c["openPrice"]), "high": float(c["highPrice"]),
-                                           "low": float(c["lowPrice"]), "close": float(c["closePrice"])}
+            raw = None
+        if not raw:
+            break
+        for c in raw:
+            got[str(c["time"])] = {"time": c["time"], "open": float(c["open"]), "high": float(c["high"]),
+                                   "low": float(c["low"]), "close": float(c["close"])}
+        first = min(_mlema_ts(c["time"]) for c in raw)
+        if first is None or datetime.utcfromtimestamp(first) <= stop:
+            break
+        start = datetime.utcfromtimestamp(first) - timedelta(minutes=5)
         time.sleep(1)
-    return [got[t] for t in sorted(got)] or None
+    return [got[t] for t in sorted(got, key=lambda x: _mlema_ts(x) or 0)] or None
 
 
 async def run_week_replay(context):
@@ -5136,7 +5141,7 @@ async def run_week_replay(context):
         try:
             cfg = PAIR_CONFIG[k]
             c5 = await asyncio.to_thread(_week_c5, cfg.get("mt5_symbol"), 10)
-            src = "MetaTraderAPI"
+            src = "MetaAPI"
             if not c5 or len(c5) < 1500:
                 c5b = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=1000, force_fresh=True)
                 if c5b and (not c5 or len(c5b) > len(c5)):

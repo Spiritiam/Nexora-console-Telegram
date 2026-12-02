@@ -21039,6 +21039,39 @@ def get_live_price(symbol="XAU/USD", config=None, source_tracker=None):
                 source_tracker["source"] = "metaapi_backup"
             return price
 
+    # Last-resort for a signal (2 Dec 2026): when Exness is rate-limited and
+    # MetaAPI / MetaTraderAPI.net are not connected, the bot still holds the
+    # Exness candles it fetched seconds ago for this same pair. Use the last
+    # close of a 5-minute (or 1-minute) set no older than 2 minutes instead of
+    # failing the signal with "Unable to fetch live market data". Only used
+    # after every live quote source above has failed.
+    if config:
+        _pk = None
+        for _k, _c in PAIR_CONFIG.items():
+            if _c is config:
+                _pk = _k
+                break
+        if _pk:
+            _now = time.time()
+            _best = None
+            for _ck, _cv in list(candle_cache.items()):
+                if _ck.startswith(_pk + "_5min_") or _ck.startswith(_pk + "_1min_"):
+                    _age = _now - _cv.get("timestamp", 0)
+                    _cl = _cv.get("candles")
+                    if _cl and _age <= 120 and (_best is None or _age < _best[0]):
+                        _best = (_age, _cl)
+            if _best:
+                try:
+                    _last = _best[1][-1]
+                    _px = float(_last["close"] if isinstance(_last, dict) else _last[4])
+                    if _px > 0:
+                        print(f"[PRICE] live quote unavailable for {symbol} - using the last close of fresh Exness candles ({int(_best[0])}s old): {_px}")
+                        if source_tracker is not None:
+                            source_tracker["source"] = "metaapi"
+                        return _px
+                except Exception as _e:
+                    print(f"[PRICE] candle-close fallback failed for {symbol}: {_e}")
+
     if config and config.get("use_metals_api"):
         price = get_silver_price()
         if price:

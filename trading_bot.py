@@ -3897,6 +3897,58 @@ async def run_redopic(context):
         print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_editsig(context):
+    """One-off (env EDITSIG="<signal id>"): adds ' with 4-hour manipulation' to the 'Backed by' line of an already posted
+    signal, editing the caption in place in every channel (no delete, no repost; picture and button stay)."""
+    try:
+        sid = int(os.environ.get("EDITSIG", "").strip())
+        cms = await asyncio.to_thread(get_signal_channel_messages, sid)
+        bot = _app_instance.bot
+        cap, ents = None, None
+        for _cid, _mid in cms:
+            try:
+                fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=int(_mid))
+                cap, ents = fw.caption, list(fw.caption_entities or [])
+                try:
+                    await bot.delete_message(chat_id=ADMIN_USER_ID, message_id=fw.message_id)
+                except Exception:
+                    pass
+                if cap:
+                    break
+            except Exception as _e:
+                print(f"[EDITSIG] forward failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
+        if not cap:
+            print("[EDITSIG] could not read the caption", flush=True)
+            return
+        m = re.search(r"(Backed by: ML model at a 5-minute [A-Za-z ]+?)( \u2192 )", cap)
+        if not m or "4-hour manipulation" in cap:
+            print(f"[EDITSIG] nothing to change (match={bool(m)})", flush=True)
+            return
+        ins = " with 4-hour manipulation"
+        at = m.end(1)
+        new_cap = cap[:at] + ins + cap[at:]
+        new_ents = []
+        for e in ents:
+            d = e.to_dict()
+            if d["offset"] >= at:
+                d["offset"] += len(ins)
+            elif d["offset"] + d["length"] > at:
+                d["length"] += len(ins)
+            new_ents.append(MessageEntity.de_json(d, bot))
+        done = 0
+        for _cid, _mid in cms:
+            try:
+                markup = get_channel_button() if str(_cid) in (str(CHANNEL_1_ID), str(CHANNEL_3_ID)) else None
+                await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_cap,
+                                               caption_entities=new_ents, reply_markup=markup)
+                done += 1
+            except Exception as _e:
+                print(f"[EDITSIG] edit in {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+        print(f"[EDITSIG] signal {sid} text edited in {done} of {len(cms)} channel(s)", flush=True)
+    except Exception as e:
+        print(f"[EDITSIG] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_sigcheck(context):
     """One-off (env SIGCHECK="<signal id>:<tp1 leg position id>"): logs the 5-minute candles after the signal and how the TP1 leg really closed."""
     try:
@@ -16779,7 +16831,8 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             winning_votes = []
         direction = _zg["side"]
         reason = (f"Backed by: 4-hour manipulation \u2192 {direction}." if _zg.get("m4only") else
-                  f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if (_zg.get("ok") or _zg.get("ok2"))
+                  f"Backed by: ML model at a 5-minute {_zg['where']} with 4-hour manipulation \u2192 {direction}." if _zg.get("ok") else
+                  f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if _zg.get("ok2")
                   else f"Backed by: ML model \u2192 {direction}.")
         _tdir = None
     elif _dbk:
@@ -28164,7 +28217,9 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         agreeing_strategies = []
         if _zg.get("m4only"):
             reason = f"Backed by: 4-hour manipulation \u2192 {direction}."
-        elif _zg.get("ok") or _zg.get("ok2"):
+        elif _zg.get("ok"):
+            reason = f"Backed by: ML model at a 5-minute {_zg['where']} with 4-hour manipulation \u2192 {direction}."
+        elif _zg.get("ok2"):
             reason = f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}."
         else:
             reason = f"Backed by: ML model \u2192 {direction}."
@@ -36970,7 +37025,7 @@ async def testsignal_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
     pair_name = PAIR_CONFIG[pair_keyword].get("pair_name", pair_keyword.upper())
 
     await update.message.reply_text(
-        f"Testing {pair_keyword.upper()} with the live strategy (ML + 5-minute zone + 50 EMA). "
+        f"Testing {pair_keyword.upper()} with the live strategies in order, starting with ML + 5-minute zone + 50 EMA + 4-hour manipulation. "
         f"If it does not line up, the bot picks a pair that does."
     )
     out = await _post_signal_for_pair(context.bot, pair_keyword)
@@ -41205,6 +41260,8 @@ def main():
         job_queue.run_once(run_cdump, when=90, name="cdump")
     if os.environ.get("SIGCHECK"):
         job_queue.run_once(run_sigcheck, when=90, name="sigcheck")
+    if os.environ.get("EDITSIG"):
+        job_queue.run_once(run_editsig, when=90, name="editsig")
     if os.environ.get("REDOPIC"):
         job_queue.run_once(run_redopic, when=90, name="redopic")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")

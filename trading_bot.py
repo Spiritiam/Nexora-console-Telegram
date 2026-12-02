@@ -26625,7 +26625,13 @@ def _chart_finish(fig, ax, x, times, candles, entry, sl, tp, title, save_path, s
         # TP2 picture: the box stays exactly where it was in the TP1 picture (right after the TP1 candle) and the
         # candles carry on through it up to the TP2 candle.
         try:
-            _i0 = next((i for i, c in enumerate(candles) if (_candle_dt(c) is not None and _candle_dt(c) >= zone_from)), None)
+            # The box starts right after the candle the signal came in on (the last candle at or before that time),
+            # exactly as in the "signal just came in" picture.
+            _i0 = None
+            for i, c in enumerate(candles):
+                _cd = _candle_dt(c)
+                if _cd is not None and _cd <= zone_from:
+                    _i0 = i
         except Exception:
             _i0 = None
         if _i0 is not None and _i0 < n - 1:

@@ -4789,7 +4789,7 @@ async def run_mlzone_replay(context):
 
 
 
-def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
+def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False, week_from=None):
     """TEST of the live gate: 1-hour ML side with positive edge + price at a 5-minute demand/supply zone or key level (same rules as
     _zone_gate_calc), with and without the 5-minute 50 EMA on the right side (BUY: price above it, SELL: below it).
     Entry = first 5-minute bar inside the ML hour where the condition holds. Exits: atr (1.5 / 3 ATR) and live (signal's own stop/target).
@@ -4920,6 +4920,8 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
         tc = cc[i]["time"] + 300
         if int(tc) % 3600 > 150:
             continue
+        if week_from and tc < week_from:
+            continue
         r = ml_at(tc)
         a = ema_trend.atr(cc[i - 60:i + 1])
         if not r or not a:
@@ -4929,7 +4931,9 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
 
     out = {"n_decisions": sum(1 for x in dec if x["pos"])}
     _names = ("ml_zone", "ml_zone_ema50", "all4_6", "all4_12", "all4_30")
-    if variants:
+    if week_from:
+        _names = ("all4_500", "s3new_h1_8", "ml_zone_ema50", "s4new_m30_24")
+    elif variants:
         _names = ("ml_zone_ema50", "all4_12", "s3new_h1_4", "s3new_h1_8", "s3new_h1_12", "s4new_m30_6", "s4new_m30_12", "s4new_m30_24")
     for name in _names:
         for style in ("atr", "live"):
@@ -4965,6 +4969,44 @@ def _emazone_walk(kind, key, cfg, c5, h1, h4, d1, variants=False):
                     res.append((wv, rr))
                 nxt = jend + 1
             out[f"{name}|{style}"] = res
+    if week_from:
+        # Strategy 2 (4-hour manipulation alone), the 3 EMA and ML alone, tested the same way over the same week.
+        import bisect as _b2
+        dec_i = [x["i"] for x in dec]
+        cand = {"m4alone": [], "ml_alone": [], "ema3": []}
+        for x in dec:
+            sd = m4_at(cc[x["i"]]["time"] + 300, 500)
+            if sd:
+                cand["m4alone"].append((x["i"], sd, x["sl"], x["tp"], x["atr"]))
+            if x["pos"]:
+                cand["ml_alone"].append((x["i"], x["m"], x["sl"], x["tp"], x["atr"]))
+        j0 = next((j for j in range(320, n - 2) if cc[j]["time"] + 300 >= week_from), n)
+        for j in range(max(j0, 320), n - 2):
+            e = ema_trend.evaluate(cc[max(0, j - 299):j + 1])
+            sd = _ema_trend_dir(e)
+            if not sd:
+                continue
+            k = _b2.bisect_right(dec_i, j) - 1
+            a = ema_trend.atr(cc[j - 60:j + 1])
+            cand["ema3"].append((j, sd, dec[k]["sl"] if k >= 0 else None, dec[k]["tp"] if k >= 0 else None, a))
+        for name, cl in cand.items():
+            for style in ("atr", "live"):
+                nxt, res = 0, []
+                for (j, sd, sl_d, tp_d, a) in cl:
+                    if j < nxt or not a:
+                        continue
+                    if style == "atr":
+                        wv, jend = sim(j, sd, 1.5 * a, 3.0 * a)
+                        rr = 2.0
+                    else:
+                        if not sl_d or not tp_d:
+                            continue
+                        wv, jend = sim(j, sd, sl_d, tp_d)
+                        rr = tp_d / sl_d
+                    if wv is not None:
+                        res.append((wv, rr))
+                    nxt = jend + 1
+                out[f"{name}|{style}"] = res
     return out
 
 
@@ -5060,6 +5102,71 @@ async def run_manip_replay(context):
         print(f"[MANIP REPLAY] save failed: {e}", flush=True)
     print(f"[MANIP REPLAY] done ({len(notes)} instruments)", flush=True)
     print("[MANIP REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
+
+
+def _week_c5(sym, days):
+    """5-minute candles for `days` days from MetaTraderAPI.net in 3-day pieces (Exness market data is limited to 1000 candles), oldest first, or None."""
+    if not _mtapi_on():
+        return None
+    got = {}
+    now = datetime.utcnow()
+    for k in range(int(days // 3) + 1):
+        to = now - timedelta(days=3 * k) + (timedelta(minutes=5) if k == 0 else timedelta(0))
+        fr = now - timedelta(days=3 * (k + 1))
+        try:
+            code, body = _mtapi_get("PriceHistory", symbol=sym, timeFrame="M5",
+                                    **{"from": fr.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")})
+        except Exception:
+            continue
+        if code == 200 and isinstance(body, list):
+            for c in body:
+                if isinstance(c, dict) and c.get("openPrice") is not None:
+                    got[str(c["time"])] = {"time": c["time"], "open": float(c["openPrice"]), "high": float(c["highPrice"]),
+                                           "low": float(c["lowPrice"]), "close": float(c["closePrice"])}
+        time.sleep(1)
+    return [got[t] for t in sorted(got)] or None
+
+
+async def run_week_replay(context):
+    """One-off TEST (WEEK_REPLAY=1): every live strategy, each on its own, over the last 7 days. Saves to mlema_replay. Does not touch live trading."""
+    print("[WEEK REPLAY] starting", flush=True)
+    by_key, notes = {}, []
+    wk = time.time() - 7 * 86400
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            c5 = await asyncio.to_thread(_week_c5, cfg.get("mt5_symbol"), 10)
+            src = "MetaTraderAPI"
+            if not c5 or len(c5) < 1500:
+                c5b = await asyncio.to_thread(get_cached_candles, k, cfg, "5min", outputsize=1000, force_fresh=True)
+                if c5b and (not c5 or len(c5b) > len(c5)):
+                    c5, src = c5b, "Exness"
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=800, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=200, force_fresh=True)
+            d1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1day", outputsize=60, force_fresh=True)
+            if c5 and h1 and len(c5) > 400 and len(h1) > 150:
+                t0, t1 = _mlema_ts(c5[0].get("time")), _mlema_ts(c5[-1].get("time"))
+                r = await asyncio.to_thread(_emazone_walk, "exness", k, cfg, c5[:-1], h1, h4 or [], d1 or [], False, wk)
+                if r:
+                    by_key[f"exness:{k}"] = r
+                    notes.append(f"{k}: {len(c5)} 5m candles from {src}, {round((t1 - t0) / 86400, 1)} days of data, {r['n_decisions']} positive hourly decisions in the week")
+                    await asyncio.sleep(2)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    summ = _mlema2_summary(by_key)
+    summ["notes"] = notes
+    summ["test"] = ("each strategy on its own, last 7 days: all4_500 = 1 (ML+zone+50EMA+4H), m4alone = 2, s3new_h1_8 = 3 (+1H), ml_zone_ema50 = 4 (no manipulation), "
+                    "s4new_m30_24 = 5 (+30m), ema3 = 6 (3 EMA), ml_alone = last resort; atr exit = stop 1.5 / target 3 ATR, live exit = signal's own stop/target; 24h max; one trade at a time")
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "week replay all strategies", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[WEEK REPLAY] save failed: {e}", flush=True)
+    print("[WEEK REPLAY] notes " + json.dumps(notes), flush=True)
+    print("[WEEK REPLAY] summary " + json.dumps(summ.get("all", {})), flush=True)
 
 
 def _m4_walk(kind, key, h1, h4):
@@ -41568,6 +41675,8 @@ def main():
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":
         job_queue.run_once(run_manip_replay, when=150, name="manip_replay")
+    if os.getenv("WEEK_REPLAY", "0") == "1":
+        job_queue.run_once(run_week_replay, when=150, name="week_replay")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

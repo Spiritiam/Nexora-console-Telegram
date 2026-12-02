@@ -5373,7 +5373,7 @@ async def _pair_busy(pair_key, scheduled):
     if await asyncio.to_thread(has_open_signal_for_pair, name):
         _BUSY_WHY[pair_key] = "previous signal still open"
         return True
-    if await asyncio.to_thread(has_scheduled_signal_today, name):
+    if os.getenv("ONE_PER_DAY", "0") == "1" and await asyncio.to_thread(has_scheduled_signal_today, name):   # removed Dec 2 at Henry's request (default off)
         _BUSY_WHY[pair_key] = "already had its one scheduled signal today"
         return True   # one scheduled signal per pair per day (Lagos day); the slot goes to another pair
     sym = cfg.get("mt5_symbol")
@@ -5671,7 +5671,7 @@ ZONE_GATE_LIVE = os.getenv("ZONE_GATE_LIVE", "1") == "1"
 _ZG_CACHE = {}
 
 
-def _h4_dir(h4, now, sessions=True, lookback=12):
+def _h4_dir(h4, now, sessions=True, lookback=int(os.getenv("M4_LOOKBACK", "500"))):   # no time limit (Dec 2): latest one in all loaded 4-hour candles
     """4-hour manipulation (Dec 2): the direction of the most recent one among the last `lookback` completed 4-hour candles
     (it does not have to be fresh). A manipulation = a completed 4-hour candle swept the previous candle's high and closed back
     down (SELL), or swept its low and closed back up (BUY). Exness pairs: the candle must have opened in the London or New York
@@ -5773,7 +5773,7 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
     out["m4_ok"] = True if os.getenv("M4_MANIP", "1") != "1" else (m4 == out["side"])
     # Second strategy (Dec 2): the 4-hour manipulation on its own. Only a recent one counts (default 12 candles = the same window as the 4-hour rule in the first strategy; M4_ALONE_BARS narrows it).
     try:
-        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "12")))
+        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "500")))
     except Exception:
         out["m4_alone"] = None
     return out

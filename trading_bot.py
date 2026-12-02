@@ -3828,33 +3828,18 @@ def _pxt_call(key_id, secret_b64, method, path, body=None, timeout=20):
 
 
 async def run_symprobe(context):
-    """One-off (env SYMPROBE=1): which Exness symbols exist for ETH / US30 / NAS100, with price, spread and 1-hour average range."""
+    """One-off (env SYMPROBE=1): can the MT5 account (MetaAPI) price and chart the index symbols? Logs price, 1-hour average range."""
     def go():
-        try:
-            broker = _exness_md_broker()
-            names = [str(n) for n in broker.instruments()]
-            hit = [n for n in names if any(t in n.upper() for t in ("ETH", "US30", "DJ", "WS30", "USTEC", "NAS", "US100", "NDX", "EURJPY"))]
-            print(f"[SYMPROBE] {len(names)} instruments; matches: {hit[:40]}")
-            for sym in [n for n in hit if n in ("US30", "US30_x10", "USTEC", "USTEC_x100")]:
-                time.sleep(6)
-                try:
-                    inst = _exness_md_instrument(broker, sym)
-                    print(f"[SYMPROBE] {sym}: instrument={inst}")
-                    q = broker.quote(inst)
-                except Exception as e:
-                    q = f"quote error {str(e)[:100]}"
-                time.sleep(6)
-                try:
-                    cs = broker.candles(_exness_md_instrument(broker, sym), "H1", 60) or []
-                    cs = [{"high": float(r["high"]), "low": float(r["low"]), "close": float(r["close"])} for r in cs]
-                except Exception as e:
-                    print(f"[SYMPROBE] {sym}: candles error {str(e)[:140]}")
-                    cs = []
+        for sym in ("US30m", "USTECm", "US30", "USTEC", "NAS100m", "ETHUSDm"):
+            try:
+                px = get_price_metaapi(sym)
+                cs = get_candles_metaapi(sym, "1h", 60) or []
                 rng = [c["high"] - c["low"] for c in cs[-24:]]
                 avg = sum(rng) / len(rng) if rng else None
-                print(f"[SYMPROBE] {sym}: quote={q} h1_avg_range_24={avg} last_close={cs[-1]['close'] if cs else None} candles={len(cs)}")
-        except Exception as e:
-            print(f"[SYMPROBE] error {type(e).__name__}: {str(e)[:200]}")
+                print(f"[SYMPROBE] metaapi {sym}: price={px} h1_avg_range_24={avg} candles={len(cs)}")
+            except Exception as e:
+                print(f"[SYMPROBE] metaapi {sym}: error {type(e).__name__}: {str(e)[:120]}")
+            time.sleep(4)
     await asyncio.to_thread(go)
 
 

@@ -5204,6 +5204,8 @@ async def run_trend_alerts(context):
 
 # Strategy bank (15-minute candles): scheduled and manual signals ask it first. BANK_LIVE=0 switches it off.
 BANK_LIVE = os.getenv("BANK_LIVE", "1") == "1"
+MANUAL_PAIR_FIRST = os.getenv("MANUAL_PAIR_FIRST", "1") == "1"   # manual request: each pair runs strategies 1-4 before the next pair; ML alone only at the very end
+MANUAL_SWAP_ORDER = ["xagusd", "usoil", "btcusd", "ethusd"]
 NO_ML_MANUAL = os.getenv("NO_ML_MANUAL", "1") == "1"   # manual request with no good entry anywhere: say so instead of an ML guess
 # "pa" = price-action bank checked on 1h / 15m / 5m (default). "exness" = the earlier bank built from the Exness cards.
 BANK_MODE = os.getenv("BANK_MODE", "pa")
@@ -27515,13 +27517,66 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                 else:
                     print(f"[SIGNAL] {pair_name}: {'busy' if _busy else ('ML edge not positive' if not _g['pos'] else ('not at a 5-minute key level' if not _g['at'] else ('50 EMA on the wrong side' if not _g['ema_ok'] else '4-hour manipulation does not match')))} -> looking for another pair", flush=True)
                     _g_saved = _g
-                    for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True)):
+                    _manual_handled = False
+                    if user_id is not None and MANUAL_PAIR_FIRST:
+                        # MANUAL REQUEST: pair by pair. The asked pair runs strategies 2-4 (1 just failed), then every other
+                        # pair runs 1-4 in turn. The person is told about a swap only when another pair really has an entry.
+                        # Only when no pair has any of the four does the ML model decide, on the pair that was asked for.
+                        _manual_handled = True
+                        if not _busy:
+                            if _m4_alone_gate(_g):
+                                _zg = _m4_alone_gate(_g)
+                                print(f"[SIGNAL] {pair_name}: strategy 2 on the asked pair (4-hour manipulation alone)", flush=True)
+                            elif _g.get("ok2"):
+                                _zg = _g
+                                print(f"[SIGNAL] {pair_name}: strategy 3 on the asked pair (ML + zone + 50 EMA)", flush=True)
+                            else:
+                                try:
+                                    _e_asked = await _ema5_exness(matched_key, config)
+                                except Exception:
+                                    _e_asked = None
+                                if _ema_trend_dir(_e_asked):
+                                    _zg_ema = True
+                                    print(f"[SIGNAL] {pair_name}: strategy 4 on the asked pair (3 EMA)", flush=True)
+                        if _zg is None and not _zg_ema:
+                            _closed = is_forex_market_closed()
+                            _order = [k for k in MANUAL_SWAP_ORDER if k in FX_SCAN_KEYS] + [k for k in FX_SCAN_KEYS if k not in MANUAL_SWAP_ORDER]
+                            for _alt in _order:
+                                if _alt == matched_key or (_alt not in ("btcusd", "ethusd") and _closed):
+                                    continue
+                                try:
+                                    if await _pair_busy(_alt, False):
+                                        continue
+                                except Exception:
+                                    continue
+                                for _t in (1, 5, 4, 3):
+                                    _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                       _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=_t)
+                                    if _res and _res[3] is not None:
+                                        print(f"[SIGNAL] {pair_name} -> {_alt.upper()} has an entry on strategy {_t if _t != 5 else 2}", flush=True)
+                                        return _res
+                            print(f"[SIGNAL] {pair_name}: no pair has an entry on strategies 1-4 -> ML alone on the asked pair", flush=True)
+                            if _g.get("pos") and not _busy:
+                                _zg = _g
+                            else:
+                                for _alt in (await _zone_pick_pairs(matched_key, False, need_zone=False)):
+                                    print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML alone)", flush=True)
+                                    _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                       _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=2)
+                                    if _res and _res[3] is not None:
+                                        return _res
+                            if _zg is None and NO_ML_MANUAL:
+                                _NO_ENTRY_INFO[user_id] = (display, _asked or "")
+                                await asyncio.to_thread(_trend_alert_register, user_id, matched_key)
+                                print(f"[SIGNAL] {pair_name}: no good entry anywhere -> told the user, alert saved", flush=True)
+                                return None, None, "NO_CLEAN_ENTRY", None
+                    for _alt in ([] if _manual_handled else (await _zone_pick_pairs(matched_key, _sched, need_zone=True))):
                         print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA + 4H)", flush=True)
                         _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
                                                            _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=1)
                         if _res and _res[3] is not None:
                             return _res
-                    if _zg is None and not _busy:
+                    if _zg is None and not _busy and not _manual_handled:
                         # Second strategy: the 4-hour manipulation on its own (asked pair first, then the rest).
                         if _m4_alone_gate(_g):
                             _zg = _m4_alone_gate(_g)
@@ -27533,7 +27588,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                                    _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=5)
                                 if _res and _res[3] is not None:
                                     return _res
-                    if _zg is None and not _busy:
+                    if _zg is None and not _busy and not _manual_handled:
                         # Third strategy: ML + 5-minute key level + 50 EMA, without the 4-hour manipulation (asked pair first, then the rest).
                         if _g.get("ok2"):
                             _zg = _g
@@ -27545,7 +27600,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                                    _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=4)
                                 if _res and _res[3] is not None:
                                     return _res
-                    if _zg is None:
+                    if _zg is None and not _zg_ema and not _manual_handled:
                         _zg_ema = True
                         print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA (with or without 4H), nor a 4H manipulation -> fourth strategy, the 3 EMA", flush=True)
         except Exception as _e:

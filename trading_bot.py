@@ -16682,6 +16682,62 @@ async def analyze_synthetic_structure(index_key, config):
 _DERIV_LAST_SIG = {}
 
 
+async def _deriv_manual_flow(index_key, min_agree, g):
+    """Manual request on a Deriv index, same as Exness: the asked index runs strategies 2-4 (1 just failed), then every other
+    index runs 1-4 in turn, and only when none has an entry does the ML model decide (asked index first)."""
+    B = _build_synthetic_signal_response_inner
+    if _m4_alone_gate(g):
+        print(f"[SIGNAL] {index_key}: strategy 2 on the asked index (4-hour manipulation alone)", flush=True)
+        return await B(index_key, min_agree, True, _zg=_m4_alone_gate(g))
+    if g.get("ok2"):
+        print(f"[SIGNAL] {index_key}: strategy 3 on the asked index (ML + zone + 50 EMA)", flush=True)
+        return await B(index_key, min_agree, True, _zg=g)
+    try:
+        _ea = await _ema5_deriv(index_key, SYNTHETIC_CONFIG[index_key])
+    except Exception:
+        _ea = None
+    if _ema_trend_dir(_ea):
+        print(f"[SIGNAL] {index_key}: strategy 4 on the asked index (3 EMA)", flush=True)
+        _r = await B(index_key, min_agree, True, _t3=True)
+        if _r:
+            return _r
+    for _alt in [k for k in SYNTHETIC_CONFIG if k != index_key]:
+        _ga = await _zone_gate_deriv(_alt)
+        if not _ga:
+            continue
+        for _t in (1, 5, 4, 3):
+            _zz = None
+            if _t == 1 and _ga.get("ok"):
+                _zz = _ga
+            elif _t == 5:
+                _zz = _m4_alone_gate(_ga)
+            elif _t == 4 and _ga.get("ok2"):
+                _zz = _ga
+            if _t != 3 and not _zz:
+                continue
+            if _t == 3:
+                try:
+                    if not _ema_trend_dir(await _ema5_deriv(_alt, SYNTHETIC_CONFIG[_alt])):
+                        continue
+                except Exception:
+                    continue
+                _r = await B(_alt, min_agree, True, _swapped_from=index_key, _t3=True)
+            else:
+                _r = await B(_alt, min_agree, True, _swapped_from=index_key, _zg=_zz)
+            if _r:
+                print(f"[SIGNAL] {index_key} -> {_alt} has an entry on strategy {_t if _t != 5 else 2}", flush=True)
+                return _r
+    print(f"[SIGNAL] {index_key}: no index has an entry on strategies 1-4 -> ML alone", flush=True)
+    if g.get("pos"):
+        return await B(index_key, min_agree, True, _zg=g)
+    for _alt in (await _zone_pick_deriv(index_key, need_zone=False)):
+        _ga = await _zone_gate_deriv(_alt)
+        _r = await B(_alt, min_agree, True, _swapped_from=index_key, _zg=_ga)
+        if _r:
+            return _r
+    return None
+
+
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
     _tok = _DERIV_PRIORITY_CTX.set(True)
     try:
@@ -16696,6 +16752,8 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
                     if _g["ok"]:
                         return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_g)
                     _gd_saved = _g
+                    if manual and MANUAL_PAIR_FIRST:
+                        return await _deriv_manual_flow(index_key, min_agree, _g)
                     for _alt in (await _zone_pick_deriv(index_key, need_zone=True)):
                         _ga = await _zone_gate_deriv(_alt)
                         print(f"[SIGNAL] {index_key} -> trying {_alt} (ML + zone + 50 EMA + 4H)", flush=True)

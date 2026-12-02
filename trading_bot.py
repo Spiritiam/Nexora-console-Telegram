@@ -3849,6 +3849,30 @@ async def run_pxptest(context):
                 print(f"[PXP TEST] v2 {name} http={r.status_code}{extra} body={r.text[:120] if r.status_code != 200 else ''}")
             except Exception as e:
                 print(f"[PXP TEST] v2 {name} error {type(e).__name__}: {e}")
+        # 2 Dec 2026: shape probe for the referral check (keys and booleans only, never emails or names).
+        try:
+            def _shape(o, d=0):
+                if isinstance(o, dict):
+                    return {k: (_shape(v, d + 1) if d < 3 else "...") for k, v in o.items()}
+                if isinstance(o, list):
+                    return [_shape(o[0], d + 1)] if o else []
+                return o if isinstance(o, (bool, int, float)) or o is None else "str"
+            r0 = requests.post("https://api.primexbt.com/v2/partner/check-client", json={"email": "nobody.zz.probe@example.com"}, headers=hv2, timeout=15)
+            print(f"[PXP SHAPE] check-client unknown email http={r0.status_code} body={r0.text[:200]}")
+            rc = requests.post("https://api.primexbt.com/v2/partner/clients", json={"limit": 1}, headers=hv2, timeout=15)
+            j = rc.json()
+            print(f"[PXP SHAPE] clients shape={json.dumps(_shape(j))[:600]}")
+            first = None
+            for k in ("clients", "data", "items", "results"):
+                if isinstance(j.get(k), list) and j[k]:
+                    first = j[k][0]
+                    break
+            em = (first or {}).get("email") if isinstance(first, dict) else None
+            if em:
+                r1 = requests.post("https://api.primexbt.com/v2/partner/check-client", json={"email": em}, headers=hv2, timeout=15)
+                print(f"[PXP SHAPE] check-client known email http={r1.status_code} shape={json.dumps(_shape(r1.json()) if r1.text.strip() else r1.text)[:300]}")
+        except Exception as e:
+            print(f"[PXP SHAPE] error {type(e).__name__}: {str(e)[:150]}")
         try:
             r = requests.get("https://link.primexbt.partners/api/", headers={"affiliateid": "56960", "x-api-key": key}, timeout=20,
                              params={"command": "registrations", "fromdate": (datetime.utcnow() - timedelta(days=7)).strftime("%Y-%m-%d"),

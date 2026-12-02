@@ -3851,17 +3851,9 @@ async def run_redopic(context):
         modes = os.environ.get("REDOPIC_MODE", "").split(",")
         if "post" in modes:
             # Replace the TP1 picture in every channel with the corrected one.
-            _old = await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"]))
-            for _cid, _mid in _old:
-                try:
-                    await _app_instance.bot.delete_message(chat_id=_cid, message_id=_mid)
-                except Exception as _e:
-                    print(f"[REDOPIC] old picture delete {_cid} failed: {type(_e).__name__}", flush=True)
-            if _old:
-                await asyncio.to_thread(lambda: requests.delete(
-                    f"{SUPABASE_URL}/rest/v1/channel_messages?signal_id=eq.{-int(sig['id'])}", headers=sb_headers(), timeout=10))
-            ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", skip_admin=True)
-            print(f"[REDOPIC] signal {sig.get('id')} TP1 picture replaced in {len(_old)} channel(s): {ok}", flush=True)
+            # Edited in place: the posted message keeps its reactions and no new post is made.
+            ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", skip_admin=True, edit_existing=True)
+            print(f"[REDOPIC] signal {sig.get('id')} TP1 picture edited in place: {ok}", flush=True)
         if "sim" in modes:
             # Simulation only: real candles, then made-up candles that climb to TP2 over about 7 hours. Admin only.
             import random as _rnd
@@ -39400,7 +39392,7 @@ def _result_picture_candles(candles, posted, upto_t, pre=34, max_after=12):
     return best
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note=""):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -39461,6 +39453,28 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         if not skip_admin:
             with open(path, "rb") as fh:
                 await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
+        if edit_existing:
+            # CORRECTION: swap the picture inside the message that is already posted (no new post, reactions stay).
+            try:
+                _done = 0
+                for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"])):
+                    try:
+                        with open(path, "rb") as fh3:
+                            await _app_instance.bot.edit_message_media(
+                                chat_id=_cid, message_id=_mid,
+                                media=InputMediaPhoto(fh3, caption=f"<b>{label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
+                        _done += 1
+                        print(f"[RESULT PIC] {sig['id']} {label} picture edited in place in {_cid}", flush=True)
+                    except Exception as _e:
+                        print(f"[RESULT PIC] {sig['id']} {label} edit in {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+                try:
+                    os.remove(path)
+                except Exception:
+                    pass
+                return _done > 0
+            except Exception as _e:
+                print(f"[RESULT PIC] edit failed: {type(_e).__name__}", flush=True)
+                return False
         # Same picture, posted automatically as a reply under the signal in every channel it went to.
         try:
             for _cid, _mid in ([] if admin_only else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):

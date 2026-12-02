@@ -3835,9 +3835,21 @@ async def run_symprobe(context):
             names = [str(n) for n in broker.instruments()]
             hit = [n for n in names if any(t in n.upper() for t in ("ETH", "US30", "DJ", "WS30", "USTEC", "NAS", "US100", "NDX", "EURJPY"))]
             print(f"[SYMPROBE] {len(names)} instruments; matches: {hit[:40]}")
-            for sym in [n for n in hit if n.upper().rstrip("M") in ("ETHUSD", "US30", "USTEC", "NAS100", "US100", "EURJPY", "DJ30", "WS30")][:10]:
-                q = get_quote_exness(sym)
-                cs = get_candles_exness(sym, "1h", 60) or []
+            for sym in [n for n in hit if n in ("US30", "US30_x10", "USTEC", "USTEC_x100")]:
+                time.sleep(6)
+                try:
+                    inst = _exness_md_instrument(broker, sym)
+                    print(f"[SYMPROBE] {sym}: instrument={inst}")
+                    q = broker.quote(inst)
+                except Exception as e:
+                    q = f"quote error {str(e)[:100]}"
+                time.sleep(6)
+                try:
+                    cs = broker.candles(_exness_md_instrument(broker, sym), "H1", 60) or []
+                    cs = [{"high": float(r["high"]), "low": float(r["low"]), "close": float(r["close"])} for r in cs]
+                except Exception as e:
+                    print(f"[SYMPROBE] {sym}: candles error {str(e)[:140]}")
+                    cs = []
                 rng = [c["high"] - c["low"] for c in cs[-24:]]
                 avg = sum(rng) / len(rng) if rng else None
                 print(f"[SYMPROBE] {sym}: quote={q} h1_avg_range_24={avg} last_close={cs[-1]['close'] if cs else None} candles={len(cs)}")

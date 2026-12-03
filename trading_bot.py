@@ -6622,12 +6622,12 @@ def _cooloff_wait_sync(pair_name, direction):
     now = time.time()
     key = (pair_name, direction)
     hit = _COOLOFF_CACHE.get(key)
-    if hit and now - hit[0] < 60:
+    if hit and now - hit[0] < 10:
         rows = hit[1]
     else:
         try:
             r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pair_name}&direction=eq.{direction}"
-                             f"&status=in.(SL_HIT,TP_HIT)&closed_at=not.is.null&select=id,status,closed_at&order=closed_at.desc&limit=30",
+                             f"&status=in.(SL_HIT,TP_HIT)&closed_at=not.is.null&select=id,status,closed_at&order=id.desc&limit=30",
                              headers=sb_headers(), timeout=10)
             rows = r.json() if r.status_code == 200 else None
         except Exception:
@@ -6635,23 +6635,25 @@ def _cooloff_wait_sync(pair_name, direction):
         if not isinstance(rows, list):
             return 0
         _COOLOFF_CACHE[key] = (now, rows)
-    events = 0
-    latest = None
-    prev_t = None
+    # Newest signal first (by id). A result that the tracker detected late must not clear a cool-off, so the order is by signal, not by detection time.
+    times = []
     for row in rows:
+        if row.get("status") != "SL_HIT":
+            break  # a winner (TP1 / TP2) on a newer signal than the stop losses clears the cool-off
         try:
-            t = _utc_ts(row["closed_at"])
+            times.append(_utc_ts(row["closed_at"]))
         except Exception:
             continue
-        if row.get("status") != "SL_HIT":
-            break  # a winner (TP1 / TP2) after the stop losses clears the cool-off
-        if latest is None:
-            latest = t
+    if not times:
+        return 0
+    times.sort(reverse=True)
+    latest = times[0]
+    events = 0
+    prev_t = None
+    for t in times:
         if prev_t is None or prev_t - t > 600:
             events += 1
         prev_t = t
-    if not events or latest is None:
-        return 0
     pause = (COOLOFF_FIRST_H if events == 1 else COOLOFF_NEXT_H) * 3600
     end = latest + pause
     left = end - now

@@ -3968,10 +3968,12 @@ async def run_fixtp2(context):
         t2 = datetime.fromisoformat(os.environ.get("FIXTP2_AT", "2026-12-03T02:49:47+00:00"))
         for _cid, _smid in cms:
             found = None
-            for i in range(int(_smid) + 1, int(_smid) + int(os.environ.get("FIXTP2_RANGE", "400"))):
+            for i in range(int(_smid) + 1, int(_smid) + int(os.environ.get("FIXTP2_RANGE", "40"))):
                 try:
                     fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=i, disable_notification=True)
                 except Exception as _e:
+                    if i < int(_smid) + 4:
+                        print(f"[FIXTP2] {_cid}: forward of {i} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
                     if "RetryAfter" in type(_e).__name__:
                         await asyncio.sleep(float(getattr(_e, "retry_after", 5)) + 1)
                     await asyncio.sleep(0.4)

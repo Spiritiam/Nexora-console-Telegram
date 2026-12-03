@@ -10111,6 +10111,7 @@ async def nexora_app_exness_status_handler(request):
 
 
 _EXNESS_KIND_CACHE = {}
+_NAPP_EX_BAL_CACHE = {}  # account ref -> (last good balance, time seen)
 
 
 def _exness_is_demo_sync(account_ref):
@@ -10153,12 +10154,25 @@ async def _napp_exness_status_build(synth):
 
     balance, reachable = None, None
     if connected and active_sub:
-        try:
-            balance = await _napp_run_on_main(get_client_mt5_balance(row["metaapi_account_id"]), 25)
-            reachable = balance is not None
-        except Exception as e:
-            print(f"[NEXORA EXNESS] balance error: {type(e).__name__}")
-            reachable = False
+        _ref = row["metaapi_account_id"]
+        _hit = _NAPP_EX_BAL_CACHE.get(_ref)
+        if _hit and (time.time() - _hit[1]) < 30:
+            # Asked again within 30s: reuse it, so app refreshes don't eat Exness's request limit.
+            balance, reachable = _hit[0], True
+        else:
+            try:
+                balance = await _napp_run_on_main(get_client_mt5_balance(_ref), 25)
+            except Exception as e:
+                print(f"[NEXORA EXNESS] balance error: {type(e).__name__}")
+                balance = None
+            if balance is not None:
+                _NAPP_EX_BAL_CACHE[_ref] = (balance, time.time())
+                reachable = True
+            elif _hit and (time.time() - _hit[1]) < 6 * 3600:
+                # Exness said "slow down" (rate limit) or didn't answer: show the last balance we saw.
+                balance, reachable = _hit[0], True
+            else:
+                reachable = False
 
     flip_open = None
     if row and row.get("bot_choice") == "account_flip" and connected:

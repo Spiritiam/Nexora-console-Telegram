@@ -36372,9 +36372,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # a user requested directly. Same log_signal call as the
         # scheduled path, just added here too for complete data.
         if signal_data is not None:
-            # Signals the admin fires himself are test signals (the only manual ones the app may show)
-            _is_test = bool(ADMIN_USER_ID and str(user_id) == str(ADMIN_USER_ID))
-            _test_sid = log_signal(signal_data, source=("test" if _is_test else "manual"))
+            log_signal(signal_data, source="manual")
 
         try:
             try:
@@ -36401,34 +36399,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode=ParseMode.HTML
             )
             schedule_auto_delete(sent_signal.chat_id, sent_signal.message_id)
-            try:
-                if signal_data is not None and _is_test and _test_sid and sent_signal.photo:
-                    # Test signal: the app shows this same picture, then TP1 / TP2 / SL pictures replace it like on scheduled signals
-                    await asyncio.to_thread(_patch_signal_sync, _test_sid, {"chart_file_id": sent_signal.photo[-1].file_id})
-            except Exception:
-                pass
-            if signal_data is not None and _is_test and _test_sid:
-                # A test signal works exactly like a scheduled one: it is posted to the 3 channels the same way
-                _tb = _app_instance.bot
-                _ic_mid = None
-                _fid_done = False
-                for _ch in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
-                    try:
-                        _mk = get_channel_button() if _ch in (CHANNEL_1_ID, CHANNEL_3_ID) else None
-                        _sm = await _tb.send_photo(chat_id=_ch, photo=image_file_id, caption=signal, parse_mode=ParseMode.HTML, reply_markup=_mk)
-                        if str(_ch) == str(CHANNEL_2_ID):
-                            _ic_mid = _sm.message_id
-                        log_channel_message(_test_sid, _sm.chat_id, _sm.message_id)
-                        if _sm.photo and not _fid_done:
-                            _fid_done = True
-                            await asyncio.to_thread(_patch_signal_sync, _test_sid, {"chart_file_id": _sm.photo[-1].file_id})
-                        print(f"[TEST SIGNAL] posted to {_ch}", flush=True)
-                    except Exception as _e:
-                        print(f"[TEST SIGNAL] channel {_ch} failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
-                try:
-                    await send_inner_circle_rationale(_tb, signal_data.get("rationale"), _ic_mid)
-                except Exception:
-                    pass
 
             if not (await is_verified_async(user_id)):
                 remaining = trial_remaining(user_id)

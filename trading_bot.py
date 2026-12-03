@@ -8465,7 +8465,7 @@ async def nexora_app_chat_handler(request):
                 "symbols, no price predictions, no trade advice. Keep the whole answer under 150 words.\n"
                 f"Events:\n{lines}"
             ) or "I could not explain those right now. Please try again in a moment."
-        suggestions = ["Get a signal", "News Breakdown"]
+        suggestions = ["News Breakdown", "Get a signal"]
 
     elif intent == "news":
         events = await asyncio.to_thread(_napp_news_sync, pair_key)
@@ -8481,7 +8481,8 @@ async def nexora_app_chat_handler(request):
             )
             reply = summary or "These are the upcoming events that could move the market. Spreads often widen around them."
             cards.append({"type": "news", "events": events})
-        suggestions = ["Get a signal", "Explain these events"]
+        # No events: "Explain these events" would have nothing to explain, so offer the breakdown instead.
+        suggestions = ["Explain these events", "News Breakdown", "Get a signal"] if events else ["News Breakdown", "Get a signal"]
 
     else:  # ask
         convo = []

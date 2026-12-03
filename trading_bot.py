@@ -9370,8 +9370,8 @@ def _napp_lookup_signal(pair_key, entry, sl, tp):
                   ("stop_loss", f"gte.{sl - tol}"), ("stop_loss", f"lte.{sl + tol}"),
                   ("take_profit", f"gte.{tp - tol}"), ("take_profit", f"lte.{tp + tol}"),
                   ("select", "id,posted_at,tp1,direction,agreeing_strategies,entry_price,stop_loss,take_profit,chart_file_id"),
-                  # Only scheduled signals (and test signals, which carry a posted picture) are shown in the app
-                  ("or", "(source.eq.scheduled,and(chart_file_id.not.is.null,chart_file_id.neq.-))"),
+                  # The app only ever shows scheduled signals and the admin's test signals, never users' manual requests
+                  ("source", "in.(scheduled,test)"),
                   ("order", "id.desc"), ("limit", "20")]
         rows = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log", params=params, headers=sb_headers(), timeout=8).json()
         if isinstance(rows, list) and rows:
@@ -36372,7 +36372,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # a user requested directly. Same log_signal call as the
         # scheduled path, just added here too for complete data.
         if signal_data is not None:
-            log_signal(signal_data, source="manual")
+            # Signals the admin fires himself are test signals (the only manual ones the app may show)
+            log_signal(signal_data, source=("test" if (ADMIN_USER_ID and str(user_id) == str(ADMIN_USER_ID)) else "manual"))
 
         try:
             try:

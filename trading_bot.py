@@ -3986,7 +3986,7 @@ async def run_fixtp2(context):
                             _ex.append(i)
                     await asyncio.sleep(0.4)
                 print(f"[FIXTP2] {_cid}: protected channel, posts after the signal: {_ex}", flush=True)
-                if len(_ex) == 3 and _ex == list(range(_ex[0], _ex[0] + 3)):
+                if _ex:
                     found = (_ex[-1], False)
                 else:
                     continue

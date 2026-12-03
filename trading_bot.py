@@ -8329,6 +8329,21 @@ async def nexora_app_chat_handler(request):
         })
 
     intent, pair_key = _napp_classify(message)
+    _ql = message.lower().strip().rstrip("?!. ")
+    _last_ai = ""
+    try:
+        for _t in reversed(history if isinstance(history, list) else []):
+            if isinstance(_t, dict) and _t.get("role") == "assistant":
+                _last_ai = str(_t.get("text", "")).lower()
+                break
+    except Exception:
+        _last_ai = ""
+    if _ql in ("news", "market news"):
+        intent = "news_menu"
+    elif _ql == "news breakdown":
+        intent = "breakdown_start"
+    elif "news breakdown mode" in _last_ai and intent not in ("signal", "signal_need_pair") and _ql != "news calendar":
+        intent = "breakdown"
     reply, cards, suggestions = "", [], []
     counted_signal = False
 
@@ -8407,6 +8422,36 @@ async def nexora_app_chat_handler(request):
                 back = await asyncio.to_thread(_napp_usage_bump_sync, user_key, -1, 0)
                 if back:
                     sig_used = back[0]
+
+    elif intent == "news_menu":
+        reply = "News\n\nWhat would you like?"
+        suggestions = ["News Calendar", "News Breakdown"]
+
+    elif intent == "breakdown_start":
+        reply = ("News Breakdown Mode\n\nNow type your market question below.\n\n"
+                 "Examples:\n"
+                 "- Analyze gold market today\n"
+                 "- BTCUSD outlook\n"
+                 "- GBPJPY market analysis\n"
+                 "- What is happening with oil today?")
+        suggestions = ["Analyze gold market today", "BTCUSD outlook", "GBPJPY market analysis", "What is happening with oil today?"]
+
+    elif intent == "breakdown":
+        try:
+            raw = await generate_breakdown(message)
+        except Exception as e:
+            print(f"[NEXORA APP] breakdown error: {type(e).__name__}: {e}")
+            raw = None
+        raw = (raw or "").strip()
+        try:
+            failed = (not raw) or raw in KNOWN_AI_FAILURE_STRINGS
+        except Exception:
+            failed = not raw
+        if failed:
+            reply = "I could not prepare that breakdown right now. Please try again in a moment."
+        else:
+            reply = _napp_strip_html(clean_text(raw))[:1800]
+        suggestions = ["News Breakdown", "News Calendar"]
 
     elif intent == "explain_events":
         events = await asyncio.to_thread(_napp_news_sync, pair_key)

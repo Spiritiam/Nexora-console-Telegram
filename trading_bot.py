@@ -9184,26 +9184,45 @@ _NAPP_STRIP_LAST = {}
 
 
 def _napp_strip_build_sync():
-    """Always returns the same pairs in the same order. If one price fails (rate limit), its last good value is kept so it never disappears."""
+    """Always returns the same pairs in the same order. Price: Exness first, then the MT5 data we pay for, then Twelve Data.
+    If every source fails for a pair, its last good value is kept (up to 3 hours) so it never disappears."""
     out = []
     now = time.time()
     for label, sym in _NAPP_STRIP_SYMS:
         item = None
         try:
+            px = None
             q = get_quote_exness(sym)
             if q:
                 px = (float(q[0]) + float(q[1])) / 2.0
+            if px is None:
+                try:
+                    px = get_price_metaapi(sym)  # Exness -> MT5 data API -> MetaAPI
+                except Exception:
+                    px = None
+            if px is None:
+                td = {"XAUUSD": "XAU/USD", "EURUSD": "EUR/USD", "BTCUSD": "BTC/USD"}.get(label)
+                px = get_price_twelvedata(td) if td else None
+            if px:
+                px = float(px)
                 prev = _NAPP_STRIP_LAST.get(label)
                 pct = prev[1].get("pct") if prev else None
                 rows = get_candles_exness(sym, "1day", 2)
+                if not rows:
+                    try:
+                        rows = get_candles_metaapi(sym, "1day", 2)
+                    except Exception:
+                        rows = None
                 if rows:
                     o = float(rows[-1].get("open") or 0)
                     if o > 0:
                         pct = round((px - o) / o * 100.0, 2)
                 item = {"label": label, "price": px, "pct": pct}
                 _NAPP_STRIP_LAST[label] = (now, item)
+            else:
+                print(f"[NEXORA STRIP] {label}: no price from any source")
         except Exception as e:
-            print(f"[NEXORA STRIP] {label}: {type(e).__name__}")
+            print(f"[NEXORA STRIP] {label}: {type(e).__name__}: {str(e)[:100]}")
         if item is None:
             prev = _NAPP_STRIP_LAST.get(label)
             if prev and now - prev[0] < 3 * 3600:

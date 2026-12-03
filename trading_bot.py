@@ -8468,7 +8468,7 @@ async def nexora_app_chat_handler(request):
                 "symbols, no price predictions, no trade advice. Keep the whole answer under 150 words.\n"
                 f"Events:\n{lines}"
             ) or "I could not explain those right now. Please try again in a moment."
-        suggestions = ["Get a signal", "What news could move the market this week?"]
+        suggestions = ["Get a signal", "News Breakdown"]
 
     elif intent == "news":
         events = await asyncio.to_thread(_napp_news_sync, pair_key)
@@ -9183,23 +9183,36 @@ _NAPP_STRIP = {"t": 0.0, "data": []}
 _NAPP_STRIP_SYMS = [("XAUUSD", "XAUUSDm"), ("EURUSD", "EURUSDm"), ("BTCUSD", "BTCUSDm")]
 
 
+_NAPP_STRIP_LAST = {}
+
+
 def _napp_strip_build_sync():
+    """Always returns the same pairs in the same order. If one price fails (rate limit), its last good value is kept so it never disappears."""
     out = []
+    now = time.time()
     for label, sym in _NAPP_STRIP_SYMS:
+        item = None
         try:
             q = get_quote_exness(sym)
-            if not q:
-                continue
-            px = (float(q[0]) + float(q[1])) / 2.0
-            pct = None
-            rows = get_candles_exness(sym, "1day", 2)
-            if rows:
-                o = float(rows[-1].get("open") or 0)
-                if o > 0:
-                    pct = round((px - o) / o * 100.0, 2)
-            out.append({"label": label, "price": px, "pct": pct})
+            if q:
+                px = (float(q[0]) + float(q[1])) / 2.0
+                prev = _NAPP_STRIP_LAST.get(label)
+                pct = prev[1].get("pct") if prev else None
+                rows = get_candles_exness(sym, "1day", 2)
+                if rows:
+                    o = float(rows[-1].get("open") or 0)
+                    if o > 0:
+                        pct = round((px - o) / o * 100.0, 2)
+                item = {"label": label, "price": px, "pct": pct}
+                _NAPP_STRIP_LAST[label] = (now, item)
         except Exception as e:
             print(f"[NEXORA STRIP] {label}: {type(e).__name__}")
+        if item is None:
+            prev = _NAPP_STRIP_LAST.get(label)
+            if prev and now - prev[0] < 3 * 3600:
+                item = prev[1]
+        if item is not None:
+            out.append(item)
     return out
 
 

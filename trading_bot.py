@@ -40157,8 +40157,8 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         if _ff and not admin_only:
             await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _ff})
             print(f"[RESULT PIC] {sig['id']} {label} picture saved for the app", flush=True)
-        if label == "TP2" and not admin_only:
-            # TP2 is posted: delete the earlier TP1 picture(s) of this signal so the channels are not spammed
+        if label == "TP2" and not admin_only and os.getenv("DELETE_TP1_ON_TP2", "0") == "1":
+            # (OFF by default) TP1 pictures stay in the channels so people can follow; only the app switches from TP1 to TP2
             try:
                 _old = await asyncio.to_thread(get_signal_channel_messages, -int(sig["id"]))
                 for _cid, _mid in _old:

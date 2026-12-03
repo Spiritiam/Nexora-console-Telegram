@@ -3953,6 +3953,57 @@ async def run_editsig(context):
         print(f"[EDITSIG] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_fixtp2(context):
+    """One-off (env FIXTP2="<signal id>"): finds the already posted TP2 picture of that signal in every channel (by caption and post time),
+    posts the same picture again as a reply under the signal, then deletes the old post."""
+    try:
+        sid = int(os.environ.get("FIXTP2", "").strip())
+        bot = _app_instance.bot
+        sig = (await asyncio.to_thread(lambda: requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=*", headers=sb_headers(), timeout=15).json()))[0]
+        fid = sig.get("chart_file_id")
+        if not fid:
+            print("[FIXTP2] no TP2 picture saved for this signal", flush=True)
+            return
+        cms = await asyncio.to_thread(get_signal_channel_messages, sid)
+        t2 = datetime.fromisoformat(os.environ.get("FIXTP2_AT", "2026-12-03T02:49:47+00:00"))
+        for _cid, _smid in cms:
+            found = None
+            for i in range(int(_smid) + 1, int(_smid) + 140):
+                try:
+                    fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=i, disable_notification=True)
+                except Exception as _e:
+                    if "RetryAfter" in type(_e).__name__:
+                        await asyncio.sleep(float(getattr(_e, "retry_after", 5)) + 1)
+                    await asyncio.sleep(0.4)
+                    continue
+                try:
+                    await bot.delete_message(chat_id=ADMIN_USER_ID, message_id=fw.message_id)
+                except Exception:
+                    pass
+                cap = (fw.caption or "")
+                od = getattr(getattr(fw, "forward_origin", None), "date", None)
+                if "TP2 HIT" in cap and od is not None and abs((od - t2).total_seconds()) < 90:
+                    found = (i, getattr(fw, "reply_to_message", None) is not None)
+                    break
+                await asyncio.sleep(0.4)
+            if not found:
+                print(f"[FIXTP2] {_cid}: old TP2 post not found", flush=True)
+                continue
+            print(f"[FIXTP2] {_cid}: old TP2 post is message {found[0]} (was a reply: {found[1]})", flush=True)
+            try:
+                from telegram import ReplyParameters
+                sent = await bot.send_photo(chat_id=int(_cid), photo=fid, caption="<b>TP2 HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                            reply_parameters=ReplyParameters(message_id=int(_smid), allow_sending_without_reply=False))
+                print(f"[FIXTP2] {_cid}: new TP2 post {sent.message_id} sent as a reply to {_smid}", flush=True)
+                await bot.delete_message(chat_id=int(_cid), message_id=found[0])
+                print(f"[FIXTP2] {_cid}: old post deleted", flush=True)
+            except Exception as _e:
+                print(f"[FIXTP2] {_cid}: failed: {type(_e).__name__}: {str(_e)[:120]}", flush=True)
+        print("[FIXTP2] done", flush=True)
+    except Exception as e:
+        print(f"[FIXTP2] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_sigcheck(context):
     """One-off (env SIGCHECK="<signal id>:<tp1 leg position id>"): logs the 5-minute candles after the signal and how the TP1 leg really closed."""
     try:
@@ -41678,6 +41729,8 @@ def main():
         job_queue.run_once(run_sigcheck, when=90, name="sigcheck")
     if os.environ.get("EDITSIG"):
         job_queue.run_once(run_editsig, when=90, name="editsig")
+    if os.environ.get("FIXTP2"):
+        job_queue.run_once(run_fixtp2, when=90, name="fixtp2")
     if os.environ.get("REDOPIC"):
         job_queue.run_once(run_redopic, when=90, name="redopic")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")

@@ -294,6 +294,15 @@ SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd,xauusd247").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
 SC_LEGACY_PAIRS = ["xagusd"]
+# Dec 3: the Aggressive Scalper and Account Flip no longer pick their own entries. They trade the signals the bot posts (the same ones
+# Full Signal Coverage trades): the scalper on oil / Bitcoin / GBPJPY with its own stop and trailing stop, Account Flip on gold / Bitcoin / oil with
+# the signal's stop and TP2, its trailing stop and adding to winners, at most FLIP_MAX_PER_DAY signals per account per UTC day.
+# SC_FROM_SIGNALS=0 switches back to the old own-strategy entries.
+SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
+SC_SIG_PAIRS = {"aggressive_scalper": ["btcusd", "usoil", "gbpjpy"], "flip_sr": ["xauusd", "btcusd", "usoil"]}
+SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
+FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "3"))
+SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
 AUTO_LABEL = "\U0001F500 Auto (all pairs)"
 
 
@@ -6205,7 +6214,7 @@ async def _ema5_pick_deriv(origin_key):
 # gold 100 ($10), oil 50 ($0.50), BTC 50 (~$496). Silver is no longer traded by these bots.
 # Aggressive Scalper / Account Flip stops (halved from 100 gold / 50 others).
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
-SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25}
+SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 30}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
 FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
@@ -6249,6 +6258,7 @@ SC_PAIR_CFG = {
     "xagusd": {"pip": 0.01,  "max_spread_pips": 6},
     "btcusd": {"pip": 9.918, "max_spread_pips": 8},
     "usoil":  {"pip": 0.01,  "max_spread_pips": 6},
+    "gbpjpy": {"pip": 0.01,  "max_spread_pips": 8},
 }
 _SC = {"subs": [], "subs_at": 0.0, "st": {}, "q": {}, "tick_n": 0}
 
@@ -6582,6 +6592,63 @@ async def _flip_ml_sim_direction(pair_key, pair_config, sl_dist):
         return res
 
 
+_SC_SIGCACHE = {}
+_SC_SIGSEEN = set()
+_FLIPDAY = {}
+
+
+async def _sc_signal_for(account, pair_key, peek=False):
+    """Newest posted signal for this pair (any source, like Full Signal Coverage) that this account has not handled yet and that is
+    still fresh, or None. peek=True does not mark it as handled."""
+    try:
+        name = PAIR_CONFIG[pair_key].get("pair_name")
+        hit = _SC_SIGCACHE.get(pair_key)
+        if not hit or time.time() - hit[0] > 4:
+            def _get():
+                cutoff = (datetime.utcnow() - timedelta(seconds=SC_SIG_MAX_AGE_S)).isoformat()
+                r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?posted_at=gt.{cutoff}&pair_name=eq.{name}"
+                                 f"&select=id,direction,entry_price,stop_loss,take_profit,tp1,source&order=posted_at.desc&limit=4",
+                                 headers=sb_headers(), timeout=10)
+                return r.json() if r.status_code == 200 else None
+            rows = await asyncio.to_thread(_get)
+            if rows is None:
+                return None
+            _SC_SIGCACHE[pair_key] = hit = (time.time(), rows)
+        uid = str(account["user_id"])
+        for row in hit[1]:
+            if (uid, row.get("id")) in _SC_SIGSEEN:
+                continue
+            if row.get("direction") not in ("BUY", "SELL") or not (row.get("entry_price") and row.get("stop_loss") and row.get("take_profit")):
+                continue
+            return row
+    except Exception as e:
+        print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    return None
+
+
+def _flip_day_count_sync(uid):
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    c = _FLIPDAY.get(uid)
+    if not c or c[0] != today:
+        n = 0
+        v = _napp_state_get(f"flipday_{uid}")
+        try:
+            d, k = str(v).split(":")
+            if d == today:
+                n = int(k)
+        except Exception:
+            pass
+        c = _FLIPDAY[uid] = [today, n]
+    return c[1]
+
+
+def _flip_day_inc_sync(uid):
+    n = _flip_day_count_sync(uid) + 1
+    _FLIPDAY[uid][1] = n
+    _napp_state_set(f"flipday_{uid}", f"{_FLIPDAY[uid][0]}:{n}")
+    return n
+
+
 async def _sc_tick_one(context, account):
     user_id = str(account["user_id"])
     acct_id = account["metaapi_account_id"]
@@ -6664,8 +6731,11 @@ async def _sc_tick_one(context, account):
                             best = cur - sl_pips * pip * 0.5 if direction == "BUY" else cur + sl_pips * pip * 0.5
                         vol = float(mine[0].get("volume") or account.get("lot_size") or 0.01)
                         st["last_add"] = now
+                        _ltp = st.get("tp2")
+                        if _ltp and not ((direction == "BUY" and _ltp > cur + 5 * pip) or (direction == "SELL" and _ltp < cur - 5 * pip)):
+                            _ltp = None
                         oid = await place_client_mt5_trade(
-                            acct_id, resolved, direction, vol, round(best, decimals), None,
+                            acct_id, resolved, direction, vol, round(best, decimals), _ltp,
                             trade_comment=f"NexoraSC-{int(now)}")
                         if oid:
                             st["pids"].append(str(oid))
@@ -6717,7 +6787,20 @@ async def _sc_tick_one(context, account):
 
         sig = None
         ml_used = False
-        _pk = _pick_strategy(account, cfg, pair_key)
+        _srow = None
+        if SC_FROM_SIGNALS and account["bot_choice"] in SC_SIG_PAIRS:
+            # Dec 3: entries come from the posted signals (the ones Full Signal Coverage trades), not from the bot's own strategies
+            if pair_key not in SC_SIG_PAIRS[account["bot_choice"]]:
+                st["phase"] = "arm"
+                return
+            if account["bot_choice"] == "flip_sr" and await asyncio.to_thread(_flip_day_count_sync, user_id) >= FLIP_MAX_PER_DAY:
+                st["phase"] = "arm"
+                return
+            _srow = await _sc_signal_for(account, pair_key)
+            if not _srow:
+                st["phase"] = "armed"
+                return
+        _pk = None if _srow else _pick_strategy(account, cfg, pair_key)
         _p = None
         if _pk:
             # Picked strategy (best win % in the 60-day ranking); stops, trailing and layers below are unchanged
@@ -6727,7 +6810,11 @@ async def _sc_tick_one(context, account):
                 return
             if _pk[0] == "flip" and (not _p or not _p.get("direction") or st.get("pick_bar") == _p["bar_t"]):
                 _p = None   # none of the Account Flip strategies fires: the old entry below runs so trades keep happening
-        if _p:
+        if _srow:
+            st["phase"] = "armed"
+            direction = _srow["direction"]
+            ml_used = True
+        elif _p:
             st["phase"] = "armed"
             direction = _p["direction"]
             st["pick_bar"] = _p["bar_t"]
@@ -6817,20 +6904,41 @@ async def _sc_tick_one(context, account):
         if positions is None:
             return
         if positions:
+            if _srow:
+                _SC_SIGSEEN.add((user_id, _srow["id"]))
             st["phase"] = None  # something is open: next tick adopts/manages it
             return
         sl = round(fill - sl_dist if direction == "BUY" else fill + sl_dist, decimals)
+        _tp_order = None
+        if _srow:
+            _SC_SIGSEEN.add((user_id, _srow["id"]))   # handled once, whatever happens below
+            _e, _s = float(_srow["entry_price"]), float(_srow["stop_loss"])
+            if abs(fill - _e) > 0.5 * abs(_e - _s) and ((direction == "BUY" and fill > _e) or (direction == "SELL" and fill < _e)):
+                print(f"[SC] signal {_srow['id']} {pair_key} skipped for {user_id}: price already ran {abs(fill - _e):.5f} past the signal entry", flush=True)
+                st["phase"] = "arm"
+                return
+            if account["bot_choice"] == "flip_sr":
+                _s2, _t2 = apply_sltp_override(account, pair_key, direction, _e, _s, float(_srow["take_profit"]))
+                sl, _tp_order = round(float(_s2), decimals), round(float(_t2), decimals)
+                if (direction == "BUY" and not (sl < fill < _tp_order)) or (direction == "SELL" and not (_tp_order < fill < sl)):
+                    print(f"[SC] signal {_srow['id']} {pair_key} skipped for {user_id}: price is no longer between its stop and TP2", flush=True)
+                    st["phase"] = "arm"
+                    return
         if account.get("risk_mode") == "percent":
             account["_live_balance"] = await get_client_mt5_balance(acct_id)
         volume = compute_lot_size(account, fill, sl, pair_key)
         order_id = await place_client_mt5_trade(
-            acct_id, resolved, direction, volume, sl, None, trade_comment=f"NexoraSC-{int(now)}")
+            acct_id, resolved, direction, volume, sl, _tp_order, trade_comment=f"NexoraSC-{int(now)}")
         if not order_id:
             st["backoff_until"] = now + cfg["fail_backoff_s"]
             st["phase"] = "arm"
             return
         st.update({"phase": "open", "pids": [str(order_id)], "dir": direction, "trailed": False,
-                   "strat": (_p or {}).get("name") or ("ema5" if ml_used else "other"), "opened_ts": now})
+                   "strat": (_p or {}).get("name") or ("signal" if _srow else ("ema5" if ml_used else "other")), "opened_ts": now,
+                   "tp2": _tp_order})
+        if _srow and account["bot_choice"] == "flip_sr":
+            _n = await asyncio.to_thread(_flip_day_inc_sync, user_id)
+            print(f"[SC] Account Flip signal {_srow['id']} {pair_key} {direction} user={user_id}: signal {_n}/{FLIP_MAX_PER_DAY} today", flush=True)
         if sig:
             st.update({"sr_bar": sig["bar_t"], "sr_level": sig["level"], "sr_level_at": now})
         st["trades"] += 1
@@ -6867,14 +6975,24 @@ async def _sc_auto_targets(a):
     """Auto accounts: stay on the pair with a live trade; otherwise fire the first of the four pairs
     that shows an EMA bounce on the last closed 5-minute bar. One trade at a time."""
     uid, mode = str(a["user_id"]), a["bot_choice"]
-    for p in SC_AUTO_PAIRS + SC_LEGACY_PAIRS:
+    for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS:
         st = _SC["st"].get((uid, p))
         if st and st.get("mode") == mode and st.get("phase") in ("open", "cool"):
             return [p]
     if uid not in _SC_AUTO_ADOPTED:      # after a restart: let the normal code adopt any live position
         _SC_AUTO_ADOPTED.add(uid)
-        return list(SC_AUTO_PAIRS) + list(SC_LEGACY_PAIRS)
+        return list(SC_AUTO_PAIRS) + list(SC_EXTRA_PAIRS) + list(SC_LEGACY_PAIRS)
     closed = _xc_market_closed()
+    if SC_FROM_SIGNALS and mode in SC_SIG_PAIRS:
+        # signal mode: look at a pair only when a fresh signal for it is waiting for this account
+        if mode == "flip_sr" and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY:
+            return []
+        for p in SC_SIG_PAIRS[mode]:
+            if closed and p not in WEEKEND_PAIRS:
+                continue
+            if await _sc_signal_for(a, p, peek=True):
+                return [p]
+        return []
     for p in SC_AUTO_PAIRS:
         if mode == "aggressive_scalper" and p in SC_SCALPER_SKIP:
             continue

@@ -3852,6 +3852,14 @@ async def run_redopic(context):
             print(f"[REDOPIC] no signal found for {ep}", flush=True)
             return
         sig = rows[0]
+        if "slpost" in os.environ.get("REDOPIC_MODE", "").split(","):
+            _f = sig.get("chart_file_id")
+            if _f and await asyncio.to_thread(_sl_post_take_sync, sig["id"]):
+                _n = await _post_sl_to_channels(sig, _f)
+                print(f"[REDOPIC] signal {sig.get('id')} SL picture posted to {_n} channel(s)", flush=True)
+            else:
+                print(f"[REDOPIC] signal {sig.get('id')} SL not posted (no picture or already counted / limit)", flush=True)
+            return
         _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "btcusd")
         candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
         res = _walk_signal_candles(sig, candles) if candles else None
@@ -40145,6 +40153,55 @@ def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14, htf=N
     return best
 
 
+SL_POST_MAX_PER_DAY = int(os.getenv("SL_POST_MAX_PER_DAY", "2"))
+
+
+def _sl_post_take_sync(sig_id):
+    """Channels only: at most SL_POST_MAX_PER_DAY stop-loss pictures are posted per UTC day (any signal, scheduled / manual / test).
+    Returns True and counts it when this one may be posted. The app is not affected."""
+    key = "slpost_" + datetime.utcnow().strftime("%Y-%m-%d")
+    v = _napp_state_get(key) or ""
+    ids = [x for x in str(v).split(",") if x]
+    if str(sig_id) in ids:
+        return False
+    if len(ids) >= SL_POST_MAX_PER_DAY:
+        return False
+    ids.append(str(sig_id))
+    _napp_state_set(key, ",".join(ids))
+    return True
+
+
+async def _post_sl_to_channels(sig, photo):
+    """Posts the SL picture (a file path or a Telegram file id) as a reply under the signal in every channel it went to."""
+    from telegram import ReplyParameters as _RP
+    _n = 0
+    for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, sig["id"]):
+        cap = f"<b>{sig.get('pair_name')} SL HIT</b> \u274c"
+        try:
+            try:
+                if isinstance(photo, str) and os.path.exists(photo):
+                    with open(photo, "rb") as fh:
+                        await _app_instance.bot.send_photo(chat_id=_cid, photo=fh, caption=cap, parse_mode=ParseMode.HTML,
+                                                           reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
+                else:
+                    await _app_instance.bot.send_photo(chat_id=_cid, photo=photo, caption=cap, parse_mode=ParseMode.HTML,
+                                                       reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
+            except Exception as _e0:
+                print(f"[RESULT PIC] {sig['id']} SL strict reply in {_cid} failed ({type(_e0).__name__}) - trying the plain reply", flush=True)
+                if isinstance(photo, str) and os.path.exists(photo):
+                    with open(photo, "rb") as fh:
+                        await _app_instance.bot.send_photo(chat_id=_cid, photo=fh, caption=cap, parse_mode=ParseMode.HTML,
+                                                           reply_to_message_id=_mid, allow_sending_without_reply=True)
+                else:
+                    await _app_instance.bot.send_photo(chat_id=_cid, photo=photo, caption=cap, parse_mode=ParseMode.HTML,
+                                                       reply_to_message_id=_mid, allow_sending_without_reply=True)
+            _n += 1
+            print(f"[RESULT PIC] {sig['id']} SL posted to {_cid}", flush=True)
+        except Exception as _e:
+            print(f"[RESULT PIC] {sig['id']} SL channel {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+    return _n
+
+
 async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
@@ -40232,6 +40289,15 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             if _fid_admin and not admin_only:
                 await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid_admin})
                 print(f"[RESULT PIC] {sig['id']} SL picture saved for the app", flush=True)
+            if not admin_only:
+                # Channels: show the stop losses too, but never more than 2 a day so the channel is not clogged.
+                try:
+                    if await asyncio.to_thread(_sl_post_take_sync, sig["id"]):
+                        await _post_sl_to_channels(sig, path)
+                    else:
+                        print(f"[RESULT PIC] {sig['id']} SL not posted to channels (daily limit of {SL_POST_MAX_PER_DAY} reached)", flush=True)
+                except Exception as _e:
+                    print(f"[RESULT PIC] SL channel post failed: {type(_e).__name__}", flush=True)
             try:
                 os.remove(path)
             except Exception:

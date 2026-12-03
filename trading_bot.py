@@ -36184,6 +36184,19 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # so the perceived wait matches what's actually been
             # showing on screen the whole time.
             request_started_at = time.time()
+            try:   # Dec 3: count manual Deriv signal requests per day (Henry's question); counting only, changes nothing else
+                def _dm_count(_k=synthetic_key):
+                    _day = datetime.utcnow().strftime("%Y-%m-%d")
+                    _v = _napp_state_get(f"dmanual_{_day}")
+                    try:
+                        _n = int(str(_v).split(",")[0]) + 1
+                    except Exception:
+                        _n = 1
+                    _napp_state_set(f"dmanual_{_day}", f"{_n},{(str(_v).split(',', 1)[1] if _v and ',' in str(_v) else '')}{_k};")
+                    print(f"[DERIV MANUAL REQUEST] {_k} (request {_n} today)", flush=True)
+                asyncio.create_task(asyncio.to_thread(_dm_count))
+            except Exception:
+                pass
 
             animation_task = asyncio.create_task(animate_analyzing_message(wait_message))
             try:

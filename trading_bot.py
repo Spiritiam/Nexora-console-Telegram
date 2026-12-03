@@ -6605,6 +6605,66 @@ _SC_SIGSEEN = set()
 _FLIPDAY = {}
 
 
+COOLOFF_ENABLE = os.getenv("COOLOFF_ENABLE", "1") == "1"
+COOLOFF_FIRST_H = float(os.getenv("COOLOFF_FIRST_H", "1"))
+COOLOFF_NEXT_H = float(os.getenv("COOLOFF_NEXT_H", "3"))
+_COOLOFF_CACHE = {}
+_COOLOFF_LOGGED = {}
+
+
+def _cooloff_wait_sync(pair_name, direction):
+    """Cool-off for Full Signal Coverage and Aggressive Scalper, per pair and direction (same for every account).
+    After a stop loss on that pair and direction, new signals for it are skipped for COOLOFF_FIRST_H hours; a second stop loss in a row
+    makes it COOLOFF_NEXT_H hours. A winner (TP1 / TP2) clears it. Stop losses that closed within 10 minutes of each other count as one.
+    Returns the seconds still to wait (0 = trade normally)."""
+    if not COOLOFF_ENABLE or not pair_name or direction not in ("BUY", "SELL"):
+        return 0
+    now = time.time()
+    key = (pair_name, direction)
+    hit = _COOLOFF_CACHE.get(key)
+    if hit and now - hit[0] < 60:
+        rows = hit[1]
+    else:
+        try:
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pair_name}&direction=eq.{direction}"
+                             f"&status=in.(SL_HIT,TP_HIT)&closed_at=not.is.null&select=id,status,closed_at&order=closed_at.desc&limit=30",
+                             headers=sb_headers(), timeout=10)
+            rows = r.json() if r.status_code == 200 else None
+        except Exception:
+            rows = None
+        if not isinstance(rows, list):
+            return 0
+        _COOLOFF_CACHE[key] = (now, rows)
+    events = 0
+    latest = None
+    prev_t = None
+    for row in rows:
+        try:
+            t = _utc_ts(row["closed_at"])
+        except Exception:
+            continue
+        if row.get("status") != "SL_HIT":
+            break  # a winner (TP1 / TP2) after the stop losses clears the cool-off
+        if latest is None:
+            latest = t
+        if prev_t is None or prev_t - t > 600:
+            events += 1
+        prev_t = t
+    if not events or latest is None:
+        return 0
+    pause = (COOLOFF_FIRST_H if events == 1 else COOLOFF_NEXT_H) * 3600
+    end = latest + pause
+    left = end - now
+    if left > 0 and _COOLOFF_LOGGED.get(key) != end:
+        _COOLOFF_LOGGED[key] = end
+        print(f"[COOLOFF] {pair_name} {direction}: {events} stop loss(es) in a row - new signals skipped for {int(left // 60)} more min", flush=True)
+    return max(0, int(left))
+
+
+def _utc_ts(iso):
+    return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).replace(tzinfo=None).replace(tzinfo=timezone.utc).timestamp()
+
+
 async def _sc_signal_for(account, pair_key, peek=False):
     """Newest posted signal for this pair (any source, like Full Signal Coverage) that this account has not handled yet and that is
     still fresh, or None. peek=True does not mark it as handled."""
@@ -6628,6 +6688,8 @@ async def _sc_signal_for(account, pair_key, peek=False):
                 continue
             if row.get("direction") not in ("BUY", "SELL") or not (row.get("entry_price") and row.get("stop_loss") and row.get("take_profit")):
                 continue
+            if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_cooloff_wait_sync, name, row.get("direction")):
+                continue  # cool-off after stop losses on this pair and direction
             return row
     except Exception as e:
         print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
@@ -7128,6 +7190,10 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
 
             if account.get("trading_paused"):
                 continue  # user turned the bot off - stop opening new trades, don't touch anything already open
+
+            if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_cooloff_wait_sync, pair_name, signal.get("direction")):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # Full Signal Coverage cool-off after stop losses on this pair and direction
 
             symbol_map = await get_client_symbol_map(account)
             resolved_symbol = resolve_trade_symbol(symbol_map, pair_config)

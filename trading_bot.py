@@ -7114,7 +7114,7 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             continue
         pair_config = PAIR_CONFIG[pair_key]
         signal_id = signal.get("id")
-        is_genuine_channel_post = signal.get("source") in ("scheduled", None)
+        is_genuine_channel_post = signal.get("source") in ("scheduled", "test", None)
 
         for account in followers:
             user_id = account["user_id"]
@@ -13663,7 +13663,7 @@ def log_signal(signal_data, source="scheduled"):
                 f"[SIGNAL LOG] ✅ Logged {signal_data['pair_name']} "
                 f"{signal_data['direction']} (id={signal_id})"
             )
-            if signal_id and source == "scheduled":
+            if signal_id and source in ("scheduled", "test"):
                 try:
                     _napp_push_new_signal(signal_id, payload["pair_name"])
                 except Exception as _pe:
@@ -14213,7 +14213,7 @@ def get_signals_since(start_dt):
             url = (
                 f"{SUPABASE_URL}/rest/v1/signal_log"
                 f"?posted_at=gte.{start_str}&select=*"
-                f"&or=(source.eq.scheduled,source.is.null)"
+                f"&or=(source.eq.scheduled,source.eq.test,source.is.null)"
                 f"&order=posted_at.asc&limit={page}&offset={offset}"
             )
             response = requests.get(url, headers=sb_headers(), timeout=15)
@@ -36407,6 +36407,28 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     await asyncio.to_thread(_patch_signal_sync, _test_sid, {"chart_file_id": sent_signal.photo[-1].file_id})
             except Exception:
                 pass
+            if signal_data is not None and _is_test and _test_sid:
+                # A test signal works exactly like a scheduled one: it is posted to the 3 channels the same way
+                _tb = _app_instance.bot
+                _ic_mid = None
+                _fid_done = False
+                for _ch in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
+                    try:
+                        _mk = get_channel_button() if _ch in (CHANNEL_1_ID, CHANNEL_3_ID) else None
+                        _sm = await _tb.send_photo(chat_id=_ch, photo=image_file_id, caption=signal, parse_mode=ParseMode.HTML, reply_markup=_mk)
+                        if str(_ch) == str(CHANNEL_2_ID):
+                            _ic_mid = _sm.message_id
+                        log_channel_message(_test_sid, _sm.chat_id, _sm.message_id)
+                        if _sm.photo and not _fid_done:
+                            _fid_done = True
+                            await asyncio.to_thread(_patch_signal_sync, _test_sid, {"chart_file_id": _sm.photo[-1].file_id})
+                        print(f"[TEST SIGNAL] posted to {_ch}", flush=True)
+                    except Exception as _e:
+                        print(f"[TEST SIGNAL] channel {_ch} failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
+                try:
+                    await send_inner_circle_rationale(_tb, signal_data.get("rationale"), _ic_mid)
+                except Exception:
+                    pass
 
             if not (await is_verified_async(user_id)):
                 remaining = trial_remaining(user_id)
@@ -41260,7 +41282,7 @@ async def post_weekly_report(context: ContextTypes.DEFAULT_TYPE):
         # have swamped a report that only actually had 1 real
         # scheduled signal. source IS NULL is treated as scheduled
         # too, for any row logged before this column existed.
-        and s.get("source") in ("scheduled", None)
+        and s.get("source") in ("scheduled", "test", None)
     ]
 
     total = len(signals)
@@ -41426,7 +41448,7 @@ async def post_daily_report(context: ContextTypes.DEFAULT_TYPE):
         # have swamped a report that only actually had 1 real
         # scheduled signal. source IS NULL is treated as scheduled
         # too, for any row logged before this column existed.
-        and s.get("source") in ("scheduled", None)
+        and s.get("source") in ("scheduled", "test", None)
     ]
 
     if not signals:

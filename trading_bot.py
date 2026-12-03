@@ -40094,10 +40094,19 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         try:
             for _cid, _mid in ([] if admin_only else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
                 try:
-                    with open(path, "rb") as fh2:
-                        _sent = await _app_instance.bot.send_photo(
-                            chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705",
-                            parse_mode=ParseMode.HTML, reply_to_message_id=_mid, allow_sending_without_reply=True)
+                    # Posted as a reply under the signal (the highlighted signal on top). Strict reply first; if Telegram refuses it, the old way.
+                    from telegram import ReplyParameters as _RP
+                    try:
+                        with open(path, "rb") as fh2:
+                            _sent = await _app_instance.bot.send_photo(
+                                chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
+                    except Exception as _e0:
+                        print(f"[RESULT PIC] {sig['id']} {label} strict reply in {_cid} failed ({type(_e0).__name__}: {str(_e0)[:80]}) - trying the plain reply", flush=True)
+                        with open(path, "rb") as fh2:
+                            _sent = await _app_instance.bot.send_photo(
+                                chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705",
+                                parse_mode=ParseMode.HTML, reply_to_message_id=_mid, allow_sending_without_reply=True)
                     print(f"[RESULT PIC] {sig['id']} {label} posted to {_cid}")
                     try:
                         _fid_chan = _fid_chan or _sent.photo[-1].file_id

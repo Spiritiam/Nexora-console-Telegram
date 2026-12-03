@@ -9370,10 +9370,19 @@ def _napp_lookup_signal(pair_key, entry, sl, tp):
                   ("stop_loss", f"gte.{sl - tol}"), ("stop_loss", f"lte.{sl + tol}"),
                   ("take_profit", f"gte.{tp - tol}"), ("take_profit", f"lte.{tp + tol}"),
                   ("select", "id,posted_at,tp1,direction,agreeing_strategies,entry_price,stop_loss,take_profit,chart_file_id"),
-                  ("order", "id.desc"), ("limit", "1")]
+                  ("order", "id.desc"), ("limit", "20")]
         rows = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log", params=params, headers=sb_headers(), timeout=8).json()
         if isinstance(rows, list) and rows:
-            return rows[0]
+            # Several signals can sit within the tolerance (e.g. manual requests a few pips apart). Take the closest match,
+            # and among equally close ones the one that has a picture; never just the newest.
+            def _rank(r):
+                try:
+                    d = abs(float(r["entry_price"]) - entry) + abs(float(r["stop_loss"]) - sl) + abs(float(r["take_profit"]) - tp)
+                except Exception:
+                    d = 1e9
+                has = 0 if (r.get("chart_file_id") and r.get("chart_file_id") != "-") else 1
+                return (round(d, 6), has, -int(r.get("id") or 0))
+            return sorted(rows, key=_rank)[0]
     except Exception as e:
         print(f"[NEXORA APP] signal lookup: {type(e).__name__}")
     return None

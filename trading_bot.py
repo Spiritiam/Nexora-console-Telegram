@@ -3968,7 +3968,29 @@ async def run_fixtp2(context):
         t2 = datetime.fromisoformat(os.environ.get("FIXTP2_AT", "2026-12-03T02:49:47+00:00"))
         for _cid, _smid in cms:
             found = None
-            for i in range(int(_smid) + 1, int(_smid) + int(os.environ.get("FIXTP2_RANGE", "40"))):
+            try:
+                await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=int(_smid), disable_notification=True)
+                _prot = False
+            except Exception as _e:
+                _prot = "protected content" in str(_e)
+            if _prot:
+                # A channel that does not allow forwarding: the posts after the signal are probed for existence only; the latest one
+                # is the TP2 post when exactly the three result posts (TP1, another TP1, TP2) follow the signal, like in the other channels.
+                _ex = []
+                for i in range(int(_smid) + 1, int(_smid) + 12):
+                    try:
+                        await bot.edit_message_reply_markup(chat_id=int(_cid), message_id=i, reply_markup=None)
+                        _ex.append(i)
+                    except Exception as _e:
+                        if "not modified" in str(_e).lower():
+                            _ex.append(i)
+                    await asyncio.sleep(0.4)
+                print(f"[FIXTP2] {_cid}: protected channel, posts after the signal: {_ex}", flush=True)
+                if len(_ex) == 3 and _ex == list(range(_ex[0], _ex[0] + 3)):
+                    found = (_ex[-1], False)
+                else:
+                    continue
+            for i in ([] if found else range(int(_smid) + 1, int(_smid) + int(os.environ.get("FIXTP2_RANGE", "40")))):
                 try:
                     fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=i, disable_notification=True)
                 except Exception as _e:

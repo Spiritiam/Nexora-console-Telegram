@@ -6214,7 +6214,7 @@ async def _ema5_pick_deriv(origin_key):
 # gold 100 ($10), oil 50 ($0.50), BTC 50 (~$496). Silver is no longer traded by these bots.
 # Aggressive Scalper / Account Flip stops (halved from 100 gold / 50 others).
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
-SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 30}
+SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
 FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.

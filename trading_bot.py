@@ -3982,6 +3982,8 @@ async def run_fixtp2(context):
                     pass
                 cap = (fw.caption or "")
                 od = getattr(getattr(fw, "forward_origin", None), "date", None)
+                if "HIT" in cap:
+                    print(f"[FIXTP2] {_cid}: message {i} caption {cap[:20]!r} origin date {od} ({None if od is None else int((od - t2).total_seconds())}s from the TP2 time)", flush=True)
                 if "TP2 HIT" in cap and od is not None and abs((od - t2).total_seconds()) < 90:
                     found = (i, getattr(fw, "reply_to_message", None) is not None)
                     break

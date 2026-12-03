@@ -9110,6 +9110,48 @@ _APP_CONFIG_DEFAULT = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Live price strip for the app's AI page (price + today's change for a few pairs).
+# Public prices only. One shared copy is reused for 45s, so app opens never add up to
+# more than a handful of Exness requests, and the data layer already backs off on rate limits.
+# ---------------------------------------------------------------------------
+_NAPP_STRIP = {"t": 0.0, "data": []}
+_NAPP_STRIP_SYMS = [("XAUUSD", "XAUUSDm"), ("EURUSD", "EURUSDm"), ("BTCUSD", "BTCUSDm")]
+
+
+def _napp_strip_build_sync():
+    out = []
+    for label, sym in _NAPP_STRIP_SYMS:
+        try:
+            q = get_quote_exness(sym)
+            if not q:
+                continue
+            px = (float(q[0]) + float(q[1])) / 2.0
+            pct = None
+            rows = get_candles_exness(sym, "1day", 2)
+            if rows:
+                o = float(rows[-1].get("open") or 0)
+                if o > 0:
+                    pct = round((px - o) / o * 100.0, 2)
+            out.append({"label": label, "price": px, "pct": pct})
+        except Exception as e:
+            print(f"[NEXORA STRIP] {label}: {type(e).__name__}")
+    return out
+
+
+async def nexora_app_market_strip_handler(request):
+    now = time.time()
+    if now - _NAPP_STRIP["t"] >= 45:
+        _NAPP_STRIP["t"] = now  # claim it first so parallel opens don't all refresh together
+        data = await asyncio.to_thread(_napp_strip_build_sync)
+        if data:
+            _NAPP_STRIP["data"] = data
+            _NAPP_STRIP["ok"] = now
+        elif now - _NAPP_STRIP.get("ok", 0) > 600:
+            _NAPP_STRIP["data"] = []
+    return _napp_json({"items": _NAPP_STRIP["data"]})
+
+
 async def nexora_app_config_handler(request):
     """One config for the whole SpiritFX Academy app. Override any top-level part by writing JSON to the app_push_state row 'app_config'."""
     cfg = json.loads(json.dumps(_APP_CONFIG_DEFAULT))
@@ -12292,6 +12334,7 @@ def run_korapay_webhook_server():
     webhook_app.router.add_get("/api/nexora/news", nexora_app_news_handler)
     webhook_app.router.add_get("/api/nexora/home-banners", nexora_app_home_banners_handler)
     webhook_app.router.add_get("/api/nexora/app-config", nexora_app_config_handler)
+    webhook_app.router.add_get("/api/nexora/market-strip", nexora_app_market_strip_handler)
     webhook_app.router.add_get("/api/nexora/banner-img/{name}", nexora_app_banner_img_handler)
     try:
         import sfx_certificates

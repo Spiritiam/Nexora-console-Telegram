@@ -4030,6 +4030,39 @@ async def run_fixtp2(context):
         print(f"[FIXTP2] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_editcaps(context):
+    """One-off (env EDITCAPS=1): puts the pair name in front of 'TP1 HIT' / 'TP2 HIT' on the result pictures already posted (caption edited in place, nothing deleted or reposted)."""
+    try:
+        bot = _app_instance.bot
+        todo = []   # (chat, message, text)
+        rows = await asyncio.to_thread(lambda: requests.get(f"{SUPABASE_URL}/rest/v1/channel_messages?signal_id=lt.0&select=signal_id,chat_id,message_id", headers=sb_headers(), timeout=15).json())
+        for r in rows if isinstance(rows, list) else []:
+            sid = -int(r["signal_id"])
+            sg = await asyncio.to_thread(lambda: requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=pair_name,tp_detail", headers=sb_headers(), timeout=15).json())
+            if sg:
+                todo.append((int(r["chat_id"]), int(r["message_id"]), f"{sg[0]['pair_name']} TP1 HIT"))
+        for c, m, t in extra_caps_list():
+            todo.append((c, m, t))
+        done = 0
+        for c, m, t in todo:
+            try:
+                await bot.edit_message_caption(chat_id=c, message_id=m, caption=f"<b>{t}</b> \u2705", parse_mode=ParseMode.HTML)
+                done += 1
+                print(f"[EDITCAPS] {c}/{m}: {t}", flush=True)
+            except Exception as _e:
+                print(f"[EDITCAPS] {c}/{m} failed: {type(_e).__name__}: {str(_e)[:90]}", flush=True)
+            await asyncio.sleep(0.5)
+        print(f"[EDITCAPS] done: {done} of {len(todo)} captions edited", flush=True)
+    except Exception as e:
+        print(f"[EDITCAPS] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
+def extra_caps_list():
+    """Result posts that are not logged in channel_messages: the XAGUSD #21573 pictures (TP1 leftovers and the TP2 re-posts)."""
+    return [(-1002468228698, 835, "XAGUSD TP1 HIT"), (-1003928419513, 946, "XAGUSD TP1 HIT"),
+            (-1002468228698, 838, "XAGUSD TP2 HIT"), (-1003928419513, 949, "XAGUSD TP2 HIT"), (-1001722756645, 6906, "XAGUSD TP2 HIT")]
+
+
 async def run_sigcheck(context):
     """One-off (env SIGCHECK="<signal id>:<tp1 leg position id>"): logs the 5-minute candles after the signal and how the TP1 leg really closed."""
     try:
@@ -40069,7 +40102,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                         with open(path, "rb") as fh3:
                             _em = await _app_instance.bot.edit_message_media(
                                 chat_id=_cid, message_id=_mid,
-                                media=InputMediaPhoto(fh3, caption=f"<b>{label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
+                                media=InputMediaPhoto(fh3, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
                         try:
                             _fid_chan = _fid_chan or _em.photo[-1].file_id
                         except Exception:
@@ -40099,13 +40132,13 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                     try:
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML,
                                 reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
                     except Exception as _e0:
                         print(f"[RESULT PIC] {sig['id']} {label} strict reply in {_cid} failed ({type(_e0).__name__}: {str(_e0)[:80]}) - trying the plain reply", flush=True)
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{label} HIT</b> \u2705",
+                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705",
                                 parse_mode=ParseMode.HTML, reply_to_message_id=_mid, allow_sending_without_reply=True)
                     print(f"[RESULT PIC] {sig['id']} {label} posted to {_cid}")
                     try:
@@ -41766,6 +41799,8 @@ def main():
         job_queue.run_once(run_editsig, when=90, name="editsig")
     if os.environ.get("FIXTP2"):
         job_queue.run_once(run_fixtp2, when=90, name="fixtp2")
+    if os.environ.get("EDITCAPS"):
+        job_queue.run_once(run_editcaps, when=90, name="editcaps")
     if os.environ.get("REDOPIC"):
         job_queue.run_once(run_redopic, when=90, name="redopic")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")

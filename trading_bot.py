@@ -8203,6 +8203,8 @@ def _napp_classify(message):
     pair_key = match_pair_key(message)
     wants_news = any(w in q for w in NAPP_NEWS_WORDS)
     wants_signal = any(w in q for w in NAPP_SIGNAL_WORDS_SAFE(q))
+    if re.search(r"\bexplain\b", q) and re.search(r"\b(events?|news|releases?|reports?)\b", q) and not wants_signal:
+        return "explain_events", pair_key
     if wants_news and not wants_signal:
         return "news", pair_key
     if pair_key and (wants_signal or len(q.split()) <= 3):
@@ -8405,6 +8407,21 @@ async def nexora_app_chat_handler(request):
                 back = await asyncio.to_thread(_napp_usage_bump_sync, user_key, -1, 0)
                 if back:
                     sig_used = back[0]
+
+    elif intent == "explain_events":
+        events = await asyncio.to_thread(_napp_news_sync, pair_key)
+        if not events:
+            reply = "I do not see any upcoming high or medium impact events to explain right now."
+        else:
+            lines = "\n".join(f"- {e['currency']} {e['title']} ({e['impact']})" for e in events[:5])
+            reply = await _napp_ai_text(
+                "You are Nexora, a trading assistant. Explain each of these upcoming economic events "
+                "to a beginner. For each event write one short line: what it measures and why traders "
+                "watch it. Start each line with the event name. Plain text, no markdown, no bullet "
+                "symbols, no price predictions, no trade advice. Keep the whole answer under 150 words.\n"
+                f"Events:\n{lines}"
+            ) or "I could not explain those right now. Please try again in a moment."
+        suggestions = ["Get a signal", "What news could move the market this week?"]
 
     elif intent == "news":
         events = await asyncio.to_thread(_napp_news_sync, pair_key)

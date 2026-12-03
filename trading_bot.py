@@ -40121,12 +40121,15 @@ def _resample_candles(candles, minutes):
     return out
 
 
-def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14):
+def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14, htf=None):
     """Pick the smallest timeframe (M5, M15, M30, H1, H4) where the part after the signal is about
     10 candles or fewer, so the red/green box stays narrow and the chart reads at a glance."""
     best = None
     for mins in (5, 15, 30, 60, 240):
         cs = candles if mins == 5 else _resample_candles(candles, mins)
+        if htf and htf.get(mins):
+            # Real H1 / H4 candles with enough history (the 5-minute feed only reaches back about 5 days)
+            cs = htf[mins]
         cs = [c for c in cs if _candle_dt(c) is not None and _candle_dt(c) <= upto_t]
         after = [c for c in cs if _candle_dt(c) > posted]
         before_all = [c for c in cs if _candle_dt(c) <= posted][-pre:]
@@ -40188,6 +40191,16 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 pass
             return False
         keep = _result_picture_candles(candles, posted, upto_t)
+        if keep and len([c for c in keep if _candle_dt(c) <= posted]) < 40:
+            # Slow trade: not enough candles before entry on the slow timeframes, so load real H1 / H4 history.
+            try:
+                _h1 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "1h", outputsize=600, force_fresh=True)
+                _h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "4h", outputsize=300, force_fresh=True)
+                _k2 = _result_picture_candles(candles, posted, upto_t, htf={60: _h1 or None, 240: _h4 or None})
+                if _k2 and len([c for c in _k2 if _candle_dt(c) <= posted]) > len([c for c in keep if _candle_dt(c) <= posted]):
+                    keep = _k2
+            except Exception as _e:
+                print(f"[RESULT PIC] {sig['id']} slow-timeframe history failed: {type(_e).__name__}", flush=True)
         if not keep or len(keep) < 8:
             return False
         path = os.path.join(CHART_OUTPUT_DIR, f"result_{sig['id']}_{label}_{int(time.time())}.png")

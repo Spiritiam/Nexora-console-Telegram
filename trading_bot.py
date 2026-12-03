@@ -32028,7 +32028,7 @@ async def _send_result_picture_by_id(sid, label):
         if not isinstance(rows, list) or not rows:
             return
         sig = rows[0]
-        if sig.get("source") != "scheduled":
+        if sig.get("source") not in ("scheduled", "test"):
             return
         pair_key = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), None)
         if not pair_key:
@@ -36373,7 +36373,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # scheduled path, just added here too for complete data.
         if signal_data is not None:
             # Signals the admin fires himself are test signals (the only manual ones the app may show)
-            log_signal(signal_data, source=("test" if (ADMIN_USER_ID and str(user_id) == str(ADMIN_USER_ID)) else "manual"))
+            _is_test = bool(ADMIN_USER_ID and str(user_id) == str(ADMIN_USER_ID))
+            _test_sid = log_signal(signal_data, source=("test" if _is_test else "manual"))
 
         try:
             try:
@@ -36400,6 +36401,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode=ParseMode.HTML
             )
             schedule_auto_delete(sent_signal.chat_id, sent_signal.message_id)
+            try:
+                if signal_data is not None and _is_test and _test_sid and sent_signal.photo:
+                    # Test signal: the app shows this same picture, then TP1 / TP2 / SL pictures replace it like on scheduled signals
+                    await asyncio.to_thread(_patch_signal_sync, _test_sid, {"chart_file_id": sent_signal.photo[-1].file_id})
+            except Exception:
+                pass
 
             if not (await is_verified_async(user_id)):
                 remaining = trial_remaining(user_id)
@@ -40425,7 +40432,7 @@ async def _check_signal_by_candles(sig):
     if not res:
         return False
     sid = sig["id"]
-    scheduled = sig.get("source") == "scheduled"
+    scheduled = sig.get("source") in ("scheduled", "test")
     if res["tp1_t"] is not None and not sig.get("be_done"):
         if scheduled:
             await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1")

@@ -6616,7 +6616,7 @@ def _cooloff_wait_sync(pair_name, direction):
     """Cool-off for Full Signal Coverage and Aggressive Scalper, per PAIR only (both directions together, same for every account, other pairs keep trading).
     One stop loss does nothing. After 2 stop losses in a row on the pair, the pair is paused for COOLOFF_FIRST_H hours (1 hour) from the last stop loss.
     When the hour is over the pair trades again; another stop loss pauses it for another hour, and so on. A winner (TP1 / TP2) resets the count.
-    Stop losses that closed within 10 minutes of each other count as one. Returns the seconds still to wait (0 = trade normally)."""
+    Every stop loss counts as its own loss, even if several come within seconds. Returns the seconds still to wait (0 = trade normally)."""
     if not COOLOFF_ENABLE or not pair_name or direction not in ("BUY", "SELL"):
         return 0
     now = time.time()
@@ -6648,12 +6648,7 @@ def _cooloff_wait_sync(pair_name, direction):
         return 0
     times.sort(reverse=True)
     latest = times[0]
-    events = 0
-    prev_t = None
-    for t in times:
-        if prev_t is None or prev_t - t > 600:
-            events += 1
-        prev_t = t
+    events = len(times)  # every stop loss counts as its own loss, however close together they came
     if events < COOLOFF_MIN_LOSSES:
         return 0  # a single stop loss does not pause the pair
     pause = COOLOFF_FIRST_H * 3600

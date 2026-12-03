@@ -10260,6 +10260,18 @@ async def _napp_exness_status_build(synth):
     if connected and active_sub:
         _ref = row["metaapi_account_id"]
         _hit = _NAPP_EX_BAL_CACHE.get(_ref)
+        _dbkey = "exbal_" + re.sub(r"[^A-Za-z0-9]", "_", str(_ref))
+        if not _hit:
+            # After a restart the memory is empty: load the last balance we saved, so a restart
+            # while Exness is rate-limiting does not show "Unavailable".
+            try:
+                _saved = await asyncio.to_thread(_napp_state_get, _dbkey)
+                if _saved:
+                    _sv, _st = str(_saved).split("|", 1)
+                    _hit = (float(_sv), float(_st))
+                    _NAPP_EX_BAL_CACHE[_ref] = _hit
+            except Exception:
+                _hit = None
         if _hit and (time.time() - _hit[1]) < 30:
             # Asked again within 30s: reuse it, so app refreshes don't eat Exness's request limit.
             balance, reachable = _hit[0], True
@@ -10272,7 +10284,12 @@ async def _napp_exness_status_build(synth):
             if balance is not None:
                 _NAPP_EX_BAL_CACHE[_ref] = (balance, time.time())
                 reachable = True
-            elif _hit and (time.time() - _hit[1]) < 6 * 3600:
+                try:
+                    if (not _hit) or abs(float(_hit[0]) - float(balance)) > 1e-9 or (time.time() - _hit[1]) > 600:
+                        await asyncio.to_thread(_napp_state_set, _dbkey, f"{float(balance)}|{time.time()}")
+                except Exception:
+                    pass
+            elif _hit and (time.time() - _hit[1]) < 7 * 86400:
                 # Exness said "slow down" (rate limit) or didn't answer: show the last balance we saw.
                 balance, reachable = _hit[0], True
             else:

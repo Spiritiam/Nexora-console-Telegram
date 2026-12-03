@@ -6606,27 +6606,27 @@ _FLIPDAY = {}
 
 
 COOLOFF_ENABLE = os.getenv("COOLOFF_ENABLE", "1") == "1"
-COOLOFF_FIRST_H = float(os.getenv("COOLOFF_FIRST_H", "1"))
-COOLOFF_NEXT_H = float(os.getenv("COOLOFF_NEXT_H", "3"))
+COOLOFF_FIRST_H = float(os.getenv("COOLOFF_FIRST_H", "1"))  # pause length (hours) every time the pair is at 2+ losses in a row
+COOLOFF_MIN_LOSSES = int(os.getenv("COOLOFF_MIN_LOSSES", "2"))
 _COOLOFF_CACHE = {}
 _COOLOFF_LOGGED = {}
 
 
 def _cooloff_wait_sync(pair_name, direction):
-    """Cool-off for Full Signal Coverage and Aggressive Scalper, per pair and direction (same for every account).
-    After a stop loss on that pair and direction, new signals for it are skipped for COOLOFF_FIRST_H hours; a second stop loss in a row
-    makes it COOLOFF_NEXT_H hours. A winner (TP1 / TP2) clears it. Stop losses that closed within 10 minutes of each other count as one.
-    Returns the seconds still to wait (0 = trade normally)."""
+    """Cool-off for Full Signal Coverage and Aggressive Scalper, per PAIR only (both directions together, same for every account, other pairs keep trading).
+    One stop loss does nothing. After 2 stop losses in a row on the pair, the pair is paused for COOLOFF_FIRST_H hours (1 hour) from the last stop loss.
+    When the hour is over the pair trades again; another stop loss pauses it for another hour, and so on. A winner (TP1 / TP2) resets the count.
+    Stop losses that closed within 10 minutes of each other count as one. Returns the seconds still to wait (0 = trade normally)."""
     if not COOLOFF_ENABLE or not pair_name or direction not in ("BUY", "SELL"):
         return 0
     now = time.time()
-    key = (pair_name, direction)
+    key = pair_name
     hit = _COOLOFF_CACHE.get(key)
     if hit and now - hit[0] < 10:
         rows = hit[1]
     else:
         try:
-            r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pair_name}&direction=eq.{direction}"
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.{pair_name}"
                              f"&status=in.(SL_HIT,TP_HIT)&closed_at=not.is.null&select=id,status,closed_at&order=id.desc&limit=30",
                              headers=sb_headers(), timeout=10)
             rows = r.json() if r.status_code == 200 else None
@@ -6654,12 +6654,14 @@ def _cooloff_wait_sync(pair_name, direction):
         if prev_t is None or prev_t - t > 600:
             events += 1
         prev_t = t
-    pause = (COOLOFF_FIRST_H if events == 1 else COOLOFF_NEXT_H) * 3600
+    if events < COOLOFF_MIN_LOSSES:
+        return 0  # a single stop loss does not pause the pair
+    pause = COOLOFF_FIRST_H * 3600
     end = latest + pause
     left = end - now
     if left > 0 and _COOLOFF_LOGGED.get(key) != end:
         _COOLOFF_LOGGED[key] = end
-        print(f"[COOLOFF] {pair_name} {direction}: {events} stop loss(es) in a row - new signals skipped for {int(left // 60)} more min", flush=True)
+        print(f"[COOLOFF] {pair_name}: {events} stop losses in a row - pair paused for {int(left // 60)} more min", flush=True)
     return max(0, int(left))
 
 

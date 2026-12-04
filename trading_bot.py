@@ -33368,6 +33368,24 @@ _PIC_INFLIGHT = set()
 CHANNEL_RESULT_POSTS = os.getenv("CHANNEL_RESULT_POSTS", "0") == "1"
 
 
+async def run_oil_tp1_channels_once(context):
+    """One-off (Dec 4, Henry): post the TP1 picture of scheduled US Oil signal 22044 to the 3 channels as a reply under the signal."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "oil_tp1_chan_22044"):
+            return
+        await asyncio.to_thread(_napp_state_set, "oil_tp1_chan_22044", "1")
+        sid = 22044
+        rows = await asyncio.to_thread(
+            lambda: requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=*", headers=sb_headers(), timeout=10).json())
+        sig = rows[0]
+        candles = await asyncio.to_thread(get_cached_candles, "usoil", PAIR_CONFIG["usoil"], "5min", outputsize=300, force_fresh=True)
+        ok = await _send_signal_result_picture(sig, candles, datetime.utcnow() + timedelta(minutes=5), "TP1", skip_admin=True, force_channels=True)
+        print(f"[RESULT PIC] one-off oil TP1 to channels: {ok}", flush=True)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=("\u2705 US Oil TP1 picture posted to the 3 channels." if ok else "\u26a0\ufe0f US Oil TP1 picture could not be posted to the channels, check the logs."))
+    except Exception as e:
+        print(f"[RESULT PIC] one-off oil TP1 failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -41587,7 +41605,7 @@ async def _post_sl_to_channels(sig, photo):
     return _n
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False, force_channels=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -41720,7 +41738,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 return False
         # Same picture, posted automatically as a reply under the signal in every channel it went to.
         try:
-            for _cid, _mid in ([] if (admin_only or not CHANNEL_RESULT_POSTS) else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
+            for _cid, _mid in ([] if (admin_only or not (CHANNEL_RESULT_POSTS or force_channels)) else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
                 try:
                     # Posted as a reply under the signal (the highlighted signal on top). Strict reply first; if Telegram refuses it, the old way.
                     from telegram import ReplyParameters as _RP
@@ -43410,6 +43428,7 @@ def main():
     job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
+    job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only

@@ -5854,6 +5854,63 @@ async def run_manip_tf_test(context):
         print(f"[MANIPT] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_manip_deriv_test(context):
+    """One-off TEST (no live change): same manipulation test on the 5 Deriv Volatility indices (the markets the bot offers), 4h / 1h / 30m,
+    last 90 days of Deriv candles. 1 stop = the average candle size of that timeframe on that index (so every index is judged by its own movement).
+    Same two exit styles as the Exness test (TP1/TP2 and scalper trailing), one trade at a time per index. Result: admin DM + log lines."""
+    if await asyncio.to_thread(_napp_state_get, "manipD_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipD_done_1", "1")
+    gran = {"4h": 14400, "1h": 3600, "30m": 1800}
+    cnt_90 = {"4h": 540, "1h": 2160, "30m": 4320}
+    now = int(time.time())
+    out = {tf: [] for tf in gran}
+    for k, cfgk in SYNTHETIC_CONFIG.items():
+        for tf, secs in gran.items():
+            try:
+                rows = await deriv_get_historical_candles(cfgk["symbol"], secs, cnt_90[tf], now)
+                cs = [(int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or [])]
+                cs.sort()
+                if len(cs) < 50:
+                    out[tf].append(f"{tf} {cfgk['display']}: no data")
+                    continue
+                u = sum(c[2] - c[3] for c in cs) / len(cs)
+                span = (cs[-1][0] - cs[0][0]) / 86400.0
+                for session in (False, True):
+                    mk = _mt_manips(cs, secs, session)
+                    buys = sum(1 for _, d in mk if d == 1)
+                    head = (f"{tf} {cfgk['display']} ({'only ' + ('08/12/16 UTC candles' if tf == '4h' else '08-20 UTC') if session else 'every manipulation'}): "
+                            f"data {span:.0f} days; {len(mk)} manipulations ({buys} buy, {len(mk) - buys} sell) = {len(mk) / max(span, 1):.1f} per day")
+                    parts = [head]
+                    for model, label in (("tp", "TP1/TP2"), ("trail", "scalper trailing")):
+                        busy, c2, tot = 0, {}, 0.0
+                        for i, d in mk:
+                            if cs[i][0] + secs < busy:
+                                continue
+                            res, un, j = _mt_sim(cs, i, d, u, model, secs)
+                            busy = (cs[j][0] + secs) if j is not None else 1 << 60
+                            c2[res] = c2.get(res, 0) + 1
+                            tot += un
+                        n = sum(c2.values())
+                        lost = c2.get("SL", 0)
+                        won = c2.get("TP2", 0) + c2.get("TP1", 0) + c2.get("WIN", 0)
+                        run = c2.get("open", 0)
+                        fin = max(n - run, 1)
+                        parts.append(f"   {label}: {n} trades, lost {lost}, won {won}, back to entry {c2.get('BE', 0)}, running {run}; won {100.0 * won / fin:.0f}% of finished; money {tot:+.1f} stops")
+                    out[tf].append("\n".join(parts))
+            except Exception as e:
+                out[tf].append(f"{tf} {cfgk['display']}: {type(e).__name__} {str(e)[:80]}")
+            await asyncio.sleep(0.5)
+    try:
+        for tf in gran:
+            for ln in out[tf]:
+                print("[MANIPD] " + ln.replace("\n", " || "), flush=True)
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"Deriv manipulation test, {tf}, last 90 days (1 stop = average candle size)\n\n" + "\n\n".join(out[tf]))[:4000])
+        print("[MANIPD] done", flush=True)
+    except Exception as e:
+        print(f"[MANIPD] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_m4age_replay(context):
     """One-off TEST, runs once (remembered in app_push_state): 4-hour manipulation alone, no age limit vs the last 3 / 6 / 12 candles. Saves to mlema_replay. Does not touch live trading."""
     if await asyncio.to_thread(_napp_state_get, "m4age_replay_done"):
@@ -43247,6 +43304,7 @@ def main():
     job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")
     job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
+    job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":

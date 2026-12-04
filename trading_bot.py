@@ -307,7 +307,7 @@ SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
 # manipulation). Entry at the close of the manipulation candle, stop 1 unit (oil 50 pips, gold 100, Bitcoin 50), then its own break-even and trailing stop.
 # SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
 SC_M4_SESSION_ONLY = {"usoil"}
-SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50, "ethusd": 30, "eurjpy": 45, "usdjpy": 20}
+SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50, "ethusd": 25, "eurjpy": 10, "usdjpy": 10}
 # Dec 4 (Henry): more markets for the scalper / Account Flip: ETH 1h (every candle), EURJPY 4h (every candle), USDJPY 1h (08-20 UTC only).
 # value = (candle seconds, source timeframe, session 08-20 UTC only)
 SC_M4_EXTRA_TF = {"ethusd": (3600, "1h", False), "eurjpy": (14400, "4h", False), "usdjpy": (3600, "1h", True)}
@@ -6864,7 +6864,7 @@ async def _ema5_pick_deriv(origin_key):
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
 SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
-FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30, ethusd=15, eurjpy=25, usdjpy=12)
+FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30, ethusd=30, eurjpy=25, usdjpy=20)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
 SC_MIN_CUSTOM_SL_PIPS = 20
 SC_CFG = {

@@ -5916,6 +5916,72 @@ async def run_manip_more_test(context):
         print(f"[MANIPM] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_manip_count(context):
+    """One-off COUNT (no live change): how many entries per day the live manipulation rules give on the 6 Forex markets (Exness candles, last 30 days),
+    with one trade at a time per account across all markets. Scalper stops and Flip stops, trailing exit style. Result: admin DM + log lines."""
+    if await asyncio.to_thread(_napp_state_get, "manipC_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipC_done_1", "1")
+    # key: (source timeframe, candle seconds, only 08-20 UTC / bot hours, make 30m from 15m)
+    cfgs = {"xauusd": ("M15", 1800, "h20", True), "usoil": ("H4", 14400, "h4", False), "btcusd": ("H4", 14400, "h4", False),
+            "ethusd": ("H1", 3600, None, False), "eurjpy": ("H4", 14400, None, False), "usdjpy": ("H1", 3600, "h20", False)}
+    ents = []   # (entry time, market, direction, candles, index, secs)
+    data = {}
+    lines = []
+    for k, (src, secs, sess, to30) in cfgs.items():
+        try:
+            rows = await asyncio.to_thread(_mt_hist_sync, k, src, 30)
+            cs = _mt_to_30m(rows) if to30 else rows
+            if len(cs) < 20:
+                lines.append(f"{k.upper()}: no data")
+                continue
+            data[k] = cs
+            allm = _mt_manips(cs, secs, False)
+            ok = []
+            for i, d in allm:
+                hr = datetime.utcfromtimestamp(cs[i][0]).hour
+                if sess == "h4" and hr not in (8, 12, 16):
+                    continue
+                if sess == "h20" and not (8 <= hr < 20):
+                    continue
+                ok.append((i, d))
+            span = max((cs[-1][0] - cs[0][0]) / 86400.0, 1)
+            wk = sum(1 for i, _ in ok if datetime.utcfromtimestamp(cs[i][0]).weekday() < 5)
+            lines.append(f"{k.upper()}: {len(ok)} manipulations in {span:.0f} days = {len(ok) / span:.1f} per day (weekday entries {wk}, weekend {len(ok) - wk})")
+            for i, d in ok:
+                ents.append((cs[i][0] + secs, k, d, i, secs))
+        except Exception as e:
+            lines.append(f"{k.upper()}: {type(e).__name__} {str(e)[:80]}")
+    ents.sort()
+    res_lines = []
+    for label, stops in (("Aggressive Scalper", SC_M4_SL_PIPS), ("Account Flip", FLIP_SIGNAL_SL_PIPS)):
+        busy, taken, per_mk, days_set, wkd = 0, 0, {}, {}, {}
+        for et, k, d, i, secs in ents:
+            if et < busy:
+                continue
+            cs = data[k]
+            u = stops[k] * SC_PAIR_CFG[k]["pip"]
+            res, un, j = _mt_sim(cs, i, d, u, "trail", secs)
+            busy = (cs[j][0] + secs) if j is not None else 1 << 60
+            taken += 1
+            per_mk[k] = per_mk.get(k, 0) + 1
+            day = datetime.utcfromtimestamp(et).strftime("%Y-%m-%d")
+            days_set[day] = days_set.get(day, 0) + 1
+        nd = max(len({datetime.utcfromtimestamp(c[0]).strftime("%Y-%m-%d") for k in data for c in data[k]}), 1)
+        wk_days = [v for dd, v in days_set.items() if datetime.strptime(dd, "%Y-%m-%d").weekday() < 5]
+        we_days = [v for dd, v in days_set.items() if datetime.strptime(dd, "%Y-%m-%d").weekday() >= 5]
+        res_lines.append(f"{label}: {taken} trades in 30 days = {taken / nd:.1f} per day on average; busiest day {max(days_set.values()) if days_set else 0}; "
+                         f"weekday average {sum(wk_days) / max(len(wk_days), 1):.1f}, weekend average {sum(we_days) / max(len(we_days), 1):.1f}; by market: "
+                         + ", ".join(f"{k.upper()} {v}" for k, v in per_mk.items()))
+    txt = "Entry count, last 30 days (Exness candles)\n\nAll manipulations that fit the rules:\n" + "\n".join(lines) + "\n\nTrades actually taken (one at a time per account, all markets together):\n" + "\n".join(res_lines)
+    for ln in txt.split("\n"):
+        print("[MANIPC] " + ln, flush=True)
+    try:
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt[:4000])
+    except Exception as e:
+        print(f"[MANIPC] send failed: {type(e).__name__}", flush=True)
+
+
 async def run_manip_deriv_test(context):
     """One-off TEST (no live change): same manipulation test on the 5 Deriv Volatility indices (the markets the bot offers), 4h / 1h / 30m,
     last 90 days of Deriv candles. 1 stop = the average candle size of that timeframe on that index (so every index is judged by its own movement).
@@ -43429,6 +43495,7 @@ def main():
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
+    job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only

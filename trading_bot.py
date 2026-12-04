@@ -40611,7 +40611,10 @@ async def _handle_broadcastchannels_request(update: Update, context: ContextType
     # instead of being silently dropped.
     first_photo = photo_file_ids[0] if photo_file_ids else None
     extra_photos = photo_file_ids[1:] if photo_file_ids and len(photo_file_ids) > 1 else []
-    use_unified_album = photo_file_ids and len(photo_file_ids) > 1 and not markup
+    # Henry (Dec 4): an album + BUTTON must still post as ONE album (all
+    # photos together, caption on the first); the button can't ride on an
+    # album, so it goes in a tiny follow-up message under it.
+    use_unified_album = bool(photo_file_ids and len(photo_file_ids) > 1)
 
     sent, failed = [], []
     for channel_id in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
@@ -40620,6 +40623,10 @@ async def _handle_broadcastchannels_request(update: Update, context: ContextType
                 media = [InputMediaPhoto(photo_file_ids[0], caption=message_text, parse_mode=ParseMode.HTML)]
                 media += [InputMediaPhoto(fid) for fid in photo_file_ids[1:]]
                 await context.bot.send_media_group(chat_id=channel_id, media=media)
+                if markup:
+                    await context.bot.send_message(
+                        chat_id=channel_id, text="👇 Tap below", reply_markup=markup
+                    )
             elif first_photo:
                 await context.bot.send_photo(
                     chat_id=channel_id, photo=first_photo, caption=message_text,

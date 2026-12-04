@@ -9155,6 +9155,9 @@ _APP_CONFIG_DEFAULT = {
     #  sections = {"exness.account": {"hidden": true}}  - hide / restyle (bg, radius, padding) any part of a page. Ids: exness./prop./primexbt./deriv. + account, connect, connecting, autotrade, sltp, verify, subscribe, intro, trades, how, risk;
     #             sheet: autosheet.opt.follow_channel / opt.copy_channel / opt.bot / bots / pairs / save
     #  flags    = {"autosheet.hide_pairs_until_bot": true}  - behaviour switches (true / false)
+    #  section ids: home.banner|blocks|autotrade|stats|signals|academy|news, home.stat_active|stat_winrate|stat_rr|stat_academy, home.lesson1-3,
+    #               learn.progress|certification|status_live|ai_tutor|courses, ai.header|tile1-4|prices|chip1|chip2|input,
+    #               more.header|appearance; titles via texts: learn.title.<name>, more.title.tools|community|account
     #  rules    = {"prop.bot_min_sl_pips": 20, "prop.lot_min": 0}  - numbers used by the app's Save checks
     #  flags["save.client_checks"] = false  - app skips its own Save pre-checks; the server's answer decides
     #  New blocks: slider/stepper {key,title,min,max,step,default,unit}, dropdown {key,title,options:[{value,label}]}

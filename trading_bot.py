@@ -291,7 +291,7 @@ MT5_BOT_PAIRS = {
 # "auto": no pair chosen - the bot watches these four and fires on the first EMA bounce (one trade at a time).
 SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
-SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd,xauusd247").split(",") if x.strip()]
+SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247" if not SC_M4_ENTRY else "").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
 SC_LEGACY_PAIRS = ["xagusd"]
 # Pairs our own auto-trading (Full Signal Coverage and Aggressive Scalper) never opens trades on. Users can still ask for a signal on them by hand. Env NO_AUTO_TRADE_PAIRS, comma separated.
@@ -301,7 +301,14 @@ NO_AUTO_TRADE_PAIRS = {x.strip().upper() for x in os.getenv("NO_AUTO_TRADE_PAIRS
 # the signal's stop and TP2, its trailing stop and adding to winners, at most FLIP_MAX_PER_DAY signals per account per UTC day.
 # SC_FROM_SIGNALS=0 switches back to the old own-strategy entries.
 SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
-SC_SIG_PAIRS = {"aggressive_scalper": ["btcusd", "usoil", "gbpjpy"], "flip_sr": ["xauusd", "btcusd", "usoil"]}
+# Dec 4: the Aggressive Scalper trades the 4-hour manipulation instead of the posted signals (US Oil: only the 08/12/16 UTC candles; gold and Bitcoin: every
+# manipulation). Entry at the close of the manipulation candle, stop 1 unit (oil 50 pips, gold 100, Bitcoin 50), then its own break-even and trailing stop.
+# SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
+SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "1") == "1"
+SC_M4_SESSION_ONLY = {"usoil"}
+SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50}
+SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),
+                "flip_sr": ["xauusd", "btcusd", "usoil"]}
 SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "3"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
@@ -6588,7 +6595,8 @@ SC_CFG = {
 }
 SC_MODES = {
     # Nov 26: break-even + trailing start at 100% of the stop again (Henry's call), same as Account Flip; trail distance unchanged.
-    "aggressive_scalper": dict(SC_CFG, trail_from_stop=float(os.getenv("SC_TRAIL_START", "1.0"))),
+    "aggressive_scalper": dict(SC_CFG, trail_from_stop=float(os.getenv("SC_TRAIL_START", "1.0")),
+                               **({"sl_pips_by_pair": dict(SC_SIGNAL_SL_PIPS, **SC_M4_SL_PIPS)} if SC_M4_ENTRY else {})),
     "flip_fast": dict(SC_CFG, trail_from_stop=None, pending_pips=25, sl_pips=15, sl_pips_by_pair={}, trail_activate_pips=15, trail_pips=8,
                       max_layers=5, add_pips=15, label="⚡ Account Flip (Fast)"),
     # Account Flip: support/resistance on the 1-hour chart, entry from the 30-minute chart.
@@ -7109,6 +7117,42 @@ async def check_acct_open_trades(context):
                     pass
 
 
+_SC_M4CACHE = {}
+
+
+async def _sc_m4_rows(pair_key):
+    """Aggressive Scalper entry (Dec 4): a 4-hour manipulation candle that just closed (within SC_SIG_MAX_AGE_S) becomes a virtual signal row:
+    direction, entry = that candle's close, stop = 1 unit away. Oil counts only candles opening 08/12/16 UTC; gold and Bitcoin count every one."""
+    hit = _SC_M4CACHE.get(pair_key)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    rows = []
+    try:
+        h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "4h", outputsize=12, max_age=20)
+        now = time.time()
+        cs = []
+        for x in h4 or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None and t + 14400 <= now + 1:
+                cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+        cs.sort()
+        if len(cs) >= 2:
+            (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[-2], cs[-1]
+            fresh = now - (t + 14400) <= SC_SIG_MAX_AGE_S and t - pt <= 14400 + 60
+            sess_ok = pair_key not in SC_M4_SESSION_ONLY or datetime.utcfromtimestamp(t).hour in (8, 12, 16)
+            if fresh and sess_ok:
+                d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+                if d:
+                    dist = SC_M4_SL_PIPS[pair_key] * SC_PAIR_CFG[pair_key]["pip"]
+                    sgn = 1 if d == "BUY" else -1
+                    rows.append({"id": f"m4-{pair_key}-{int(t)}", "direction": d, "entry_price": c,
+                                 "stop_loss": c - sgn * dist, "take_profit": c + sgn * 2 * dist, "tp1": c + sgn * dist, "source": "m4"})
+    except Exception as e:
+        print(f"[SC M4] {pair_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    _SC_M4CACHE[pair_key] = (time.time(), rows)
+    return rows
+
+
 async def _sc_signal_for(account, pair_key, peek=False):
     """Newest posted signal for this pair (any source, like Full Signal Coverage) that this account has not handled yet and that is
     still fresh, or None. peek=True does not mark it as handled."""
@@ -7116,7 +7160,10 @@ async def _sc_signal_for(account, pair_key, peek=False):
         name = PAIR_CONFIG[pair_key].get("pair_name")
         if str(name).upper() in NO_AUTO_TRADE_PAIRS:
             return None  # Aggressive Scalper / Account Flip never open trades on this pair
-        hit = _SC_SIGCACHE.get(pair_key)
+        if SC_M4_ENTRY and account.get("bot_choice") == "aggressive_scalper":
+            hit = (time.time(), await _sc_m4_rows(pair_key))
+        else:
+            hit = _SC_SIGCACHE.get(pair_key)
         if not hit or time.time() - hit[0] > 4:
             def _get():
                 cutoff = (datetime.utcnow() - timedelta(seconds=SC_SIG_MAX_AGE_S)).isoformat()

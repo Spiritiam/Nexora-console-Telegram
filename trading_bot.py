@@ -307,7 +307,7 @@ SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
 # manipulation). Entry at the close of the manipulation candle, stop 1 unit (oil 50 pips, gold 100, Bitcoin 50), then its own break-even and trailing stop.
 # SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
 SC_M4_SESSION_ONLY = {"usoil"}
-SC_M4_SL_PIPS = {"xauusd": 25, "usoil": 25, "btcusd": 25, "ethusd": 25, "eurjpy": 10, "usdjpy": 10}
+SC_M4_SL_PIPS = {"xauusd": 25, "usoil": 25, "btcusd": 25, "ethusd": 25, "eurjpy": 25, "usdjpy": 20}
 # Dec 4 (Henry): more markets for the scalper / Account Flip: ETH 1h (every candle), EURJPY 4h (every candle), USDJPY 1h (08-20 UTC only).
 # value = (candle seconds, source timeframe, session 08-20 UTC only)
 SC_M4_EXTRA_TF = {"ethusd": (3600, "1h", False), "eurjpy": (14400, "4h", False), "usdjpy": (3600, "1h", True)}

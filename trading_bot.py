@@ -291,7 +291,7 @@ MT5_BOT_PAIRS = {
 # "auto": no pair chosen - the bot watches these four and fires on the first EMA bounce (one trade at a time).
 SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
-SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247").split(",") if x.strip()]
+SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd,xauusd247").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
 SC_LEGACY_PAIRS = ["xagusd"]
 # Pairs our own auto-trading (Full Signal Coverage and Aggressive Scalper) never opens trades on. Users can still ask for a signal on them by hand. Env NO_AUTO_TRADE_PAIRS, comma separated.
@@ -301,7 +301,7 @@ NO_AUTO_TRADE_PAIRS = {x.strip().upper() for x in os.getenv("NO_AUTO_TRADE_PAIRS
 # the signal's stop and TP2, its trailing stop and adding to winners, at most FLIP_MAX_PER_DAY signals per account per UTC day.
 # SC_FROM_SIGNALS=0 switches back to the old own-strategy entries.
 SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
-SC_SIG_PAIRS = {"aggressive_scalper": ["btcusd", "usoil", "gbpjpy", "xauusd"], "flip_sr": ["xauusd", "btcusd", "usoil"]}
+SC_SIG_PAIRS = {"aggressive_scalper": ["btcusd", "usoil", "gbpjpy"], "flip_sr": ["xauusd", "btcusd", "usoil"]}
 SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "3"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long

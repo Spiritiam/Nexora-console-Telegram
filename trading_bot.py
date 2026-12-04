@@ -308,6 +308,8 @@ SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
 # SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
 SC_M4_SESSION_ONLY = {"usoil"}
 SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50}
+# Dec 4 (Henry): Gold trades the 30-minute manipulation, only candles opening 08:00-19:30 UTC (= 08:00-20:00 UTC window).
+SC_M4_30M_SESSION = {"xauusd"}
 SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),
                 "flip_sr": ["xauusd", "btcusd", "usoil"]}
 SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
@@ -7302,18 +7304,26 @@ async def _sc_m4_rows(pair_key):
         return hit[1]
     rows = []
     try:
-        h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "4h", outputsize=12, max_age=20)
+        is30 = pair_key in SC_M4_30M_SESSION
+        secs = 1800 if is30 else 14400
+        h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "15min" if is30 else "4h", outputsize=16 if is30 else 12, max_age=20)
         now = time.time()
         cs = []
+        base = 900 if is30 else 14400
         for x in h4 or []:
             t = _mlema_ts(x.get("time"))
-            if t is not None and t + 14400 <= now + 1:
+            if t is not None and t + base <= now + 1:
                 cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
         cs.sort()
+        if is30:
+            cs = _mt_to_30m(cs)
         if len(cs) >= 2:
             (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[-2], cs[-1]
-            fresh = now - (t + 14400) <= SC_SIG_MAX_AGE_S and t - pt <= 14400 + 60
-            sess_ok = pair_key not in SC_M4_SESSION_ONLY or datetime.utcfromtimestamp(t).hour in (8, 12, 16)
+            fresh = now - (t + secs) <= SC_SIG_MAX_AGE_S and t - pt <= secs + 60
+            if is30:
+                sess_ok = 8 <= datetime.utcfromtimestamp(t).hour < 20
+            else:
+                sess_ok = pair_key not in SC_M4_SESSION_ONLY or datetime.utcfromtimestamp(t).hour in (8, 12, 16)
             if fresh and sess_ok:
                 d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
                 if d:

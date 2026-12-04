@@ -290,6 +290,8 @@ MT5_BOT_PAIRS = {
 }
 # "auto": no pair chosen - the bot watches these four and fires on the first EMA bounce (one trade at a time).
 SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
+# Dec 4: Aggressive Scalper trades the 4-hour manipulation (details below at SC_SIG_PAIRS). SC_M4_ENTRY=0 = back to posted signals.
+SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "1") == "1"
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
 SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247" if not SC_M4_ENTRY else "").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
@@ -304,7 +306,6 @@ SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
 # Dec 4: the Aggressive Scalper trades the 4-hour manipulation instead of the posted signals (US Oil: only the 08/12/16 UTC candles; gold and Bitcoin: every
 # manipulation). Entry at the close of the manipulation candle, stop 1 unit (oil 50 pips, gold 100, Bitcoin 50), then its own break-even and trailing stop.
 # SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
-SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "1") == "1"
 SC_M4_SESSION_ONLY = {"usoil"}
 SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50}
 SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),

@@ -5426,6 +5426,72 @@ def _m4age_walk(h1, h4, ages):
     return out
 
 
+async def run_manip_map(context):
+    """One-off: draws US oil 4-hour candles with every 4-hour manipulation marked, sends it to the admin. Runs once (flag in app_push_state)."""
+    if await asyncio.to_thread(_napp_state_get, "manipmap_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipmap_done_1", "1")
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as _plt
+        cfg = PAIR_CONFIG["usoil"]
+        h4 = await asyncio.to_thread(get_cached_candles, "usoil", cfg, "4h", outputsize=300, force_fresh=True)
+        cs = []
+        for x in h4 or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None:
+                cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+        cs.sort()
+        cs = cs[-130:]
+        marks = []  # (index, "SELL"/"BUY", in_session)
+        for i in range(1, len(cs)):
+            t, o, h, l, c = cs[i]
+            if t - cs[i - 1][0] > 14400 + 60:
+                continue
+            ph, pl = cs[i - 1][2], cs[i - 1][3]
+            sess = datetime.utcfromtimestamp(t).hour in (8, 12, 16)
+            if h > ph and c < ph and c < o:
+                marks.append((i, "SELL", sess))
+            elif l < pl and c > pl and c > o:
+                marks.append((i, "BUY", sess))
+        fig, ax = _plt.subplots(figsize=(15, 8))
+        rng = max(x[2] for x in cs) - min(x[3] for x in cs)
+        for i, (t, o, h, l, c) in enumerate(cs):
+            col = "#1f4fb5" if c >= o else "#111111"
+            ax.plot([i, i], [l, h], color=col, lw=1)
+            ax.add_patch(_plt.Rectangle((i - 0.3, min(o, c)), 0.6, max(abs(c - o), rng * 0.0015), color=col))
+        for i, d, sess in marks:
+            t, o, h, l, c = cs[i]
+            if d == "SELL":
+                ax.annotate("SELL" if sess else "", (i, h + rng * 0.01), xytext=(i, h + rng * 0.05), ha="center", fontsize=8,
+                            color="#d00000" if sess else "#999999", arrowprops=dict(arrowstyle="-|>", color="#d00000" if sess else "#aaaaaa", lw=1.6 if sess else 1))
+            else:
+                ax.annotate("BUY" if sess else "", (i, l - rng * 0.01), xytext=(i, l - rng * 0.05), ha="center", fontsize=8,
+                            color="#008a00" if sess else "#999999", arrowprops=dict(arrowstyle="-|>", color="#008a00" if sess else "#aaaaaa", lw=1.6 if sess else 1))
+        step = max(len(cs) // 12, 1)
+        ax.set_xticks(range(0, len(cs), step))
+        ax.set_xticklabels([datetime.utcfromtimestamp(cs[i][0]).strftime("%d %b %H:%M") for i in range(0, len(cs), step)], rotation=30, fontsize=8)
+        ax.set_title("US Oil 4-hour: every 4-hour manipulation (strong arrows = the ones the bot uses, grey = outside 08/12/16 UTC)", fontsize=11)
+        ax.grid(alpha=0.2)
+        path = os.path.join(CHART_OUTPUT_DIR, f"manipmap_{int(time.time())}.png")
+        fig.savefig(path, dpi=110, bbox_inches="tight")
+        _plt.close(fig)
+        bot_marks = [m for m in marks if m[2]]
+        days = (cs[-1][0] - cs[0][0]) / 86400.0
+        last = bot_marks[-1] if bot_marks else None
+        cap = (f"US Oil, last {len(cs)} four-hour candles (about {days:.0f} days): {len(bot_marks)} manipulations the bot counts "
+               f"({sum(1 for m in bot_marks if m[1]=='SELL')} sell, {sum(1 for m in bot_marks if m[1]=='BUY')} buy), "
+               f"about 1 every {days / max(len(bot_marks), 1):.1f} days. {len(marks) - len(bot_marks)} more outside the 08/12/16 UTC candles (grey).")
+        if last:
+            cap += f" Latest: {last[1]} at {datetime.utcfromtimestamp(cs[last[0]][0]).strftime('%d %b %H:%M')} UTC."
+        with open(path, "rb") as fh:
+            await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=cap[:1000])
+        print("[MANIP MAP] sent", flush=True)
+    except Exception as e:
+        print(f"[MANIP MAP] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_m4age_replay(context):
     """One-off TEST, runs once (remembered in app_push_state): 4-hour manipulation alone, no age limit vs the last 3 / 6 / 12 candles. Saves to mlema_replay. Does not touch live trading."""
     if await asyncio.to_thread(_napp_state_get, "m4age_replay_done"):
@@ -42596,7 +42662,8 @@ def main():
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
     job_queue.run_repeating(run_tp1_picture_recovery, interval=300, first=150, name="tp1_picture_recovery")
-    job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")  # runs once ever (remembered in app_push_state); test only
+    job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")
+    job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

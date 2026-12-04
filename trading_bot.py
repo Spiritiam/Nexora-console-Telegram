@@ -5982,6 +5982,104 @@ async def run_manip_count(context):
         print(f"[MANIPC] send failed: {type(e).__name__}", flush=True)
 
 
+async def run_manip_age_test(context):
+    """One-off TEST (no live change): how recent must a 4-hour manipulation be? Exness candles, last 90 days, the 6 Forex markets.
+    At every 1-hour bar the latest manipulation (4-hour candles opening 08/12/16 UTC) among the last N completed 4-hour candles gives the side
+    (N = 1, 2, 3, 6, no limit). Entry = open of that 1-hour bar, stop 1.5 ATR, target 3 ATR, 24 hours max, one trade at a time per market and limit."""
+    if await asyncio.to_thread(_napp_state_get, "manipA_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipA_done_1", "1")
+    import bisect
+    ages = [1, 2, 3, 6, None]
+    mk_list = ["xauusd", "usoil", "btcusd", "ethusd", "eurjpy", "usdjpy"]
+    tot = {str(a): {"n": 0, "w": 0, "l": 0, "r": 0.0} for a in ages}
+    per = {}
+    for k in mk_list:
+        try:
+            H1 = await asyncio.to_thread(_mt_hist_sync, k, "H1", 90)
+            H4 = await asyncio.to_thread(_mt_hist_sync, k, "H4", 90)
+            if len(H1) < 100 or len(H4) < 20:
+                per[k] = "no data"
+                continue
+            man = {}   # index of 4h candle -> side
+            for i in range(1, len(H4)):
+                t, o, h, l, c = H4[i]
+                if t - H4[i - 1][0] > 14400 + 60 or datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+                    continue
+                ph, pl = H4[i - 1][2], H4[i - 1][3]
+                if h > ph and c < ph and c < o:
+                    man[i] = "SELL"
+                elif l < pl and c > pl and c > o:
+                    man[i] = "BUY"
+            t4 = [x[0] for x in H4]
+            res = {str(a): {"n": 0, "w": 0, "l": 0, "r": 0.0} for a in ages}
+            busy = {a: 0 for a in ages}
+            for j in range(15, len(H1) - 1):
+                now = H1[j][0]
+                nup = bisect.bisect_right(t4, now - 14400 + 1)   # completed 4h candles = indexes < nup
+                a_atr = sum(max(H1[q][2] - H1[q][3], abs(H1[q][2] - H1[q - 1][4]), abs(H1[q][3] - H1[q - 1][4])) for q in range(j - 14, j)) / 14.0
+                if a_atr <= 0:
+                    continue
+                for age in ages:
+                    if now < busy[age]:
+                        continue
+                    lo = max(nup - (age if age else 10000), 1)
+                    side = next((man[q] for q in range(nup - 1, lo - 1, -1) if q in man), None)
+                    if not side:
+                        continue
+                    entry = H1[j][1]
+                    sl = entry - 1.5 * a_atr if side == "BUY" else entry + 1.5 * a_atr
+                    tp = entry + 3 * a_atr if side == "BUY" else entry - 3 * a_atr
+                    out_r, end = None, min(j + 24, len(H1)) - 1
+                    for q in range(j, end + 1):
+                        hh, ll = H1[q][2], H1[q][3]
+                        hit_sl = (ll <= sl) if side == "BUY" else (hh >= sl)
+                        hit_tp = (hh >= tp) if side == "BUY" else (ll <= tp)
+                        if hit_sl:
+                            out_r = -1.0
+                        elif hit_tp:
+                            out_r = 2.0
+                        if out_r is not None:
+                            end = q
+                            break
+                    if out_r is None:
+                        mv = (H1[end][4] - entry) if side == "BUY" else (entry - H1[end][4])
+                        out_r = mv / (1.5 * a_atr)
+                    busy[age] = H1[end][0] + 3600
+                    r = res[str(age)]
+                    r["n"] += 1
+                    r["r"] += out_r
+                    if out_r > 0:
+                        r["w"] += 1
+                    else:
+                        r["l"] += 1
+            per[k] = res
+            for a in ages:
+                for f in ("n", "w", "l", "r"):
+                    tot[str(a)][f] += res[str(a)][f]
+        except Exception as e:
+            per[k] = f"{type(e).__name__} {str(e)[:60]}"
+    names = {None: "no limit", 1: "last 1 candle (4h)", 2: "last 2 candles (8h)", 3: "last 3 candles (12h)", 6: "last 6 candles (24h)"}
+    lines = ["How recent must the 4-hour manipulation be? Last 90 days, 6 Forex markets (Exness), one trade at a time per market", ""]
+    for a in [None, 6, 3, 2, 1]:
+        t = tot[str(a)]
+        lines.append(f"{names[a]}: {t['n']} trades, won {t['w']}, lost {t['l']} = {100.0 * t['w'] / max(t['n'], 1):.0f}% won; money {t['r']:+.1f} stops")
+    lines.append("")
+    lines.append("Win % by market (no limit / 6 / 3 / 2 / 1 candles):")
+    for k, v in per.items():
+        if isinstance(v, str):
+            lines.append(f"{k.upper()}: {v}")
+        else:
+            lines.append(f"{k.upper()}: " + " / ".join(f"{100.0 * v[str(a)]['w'] / max(v[str(a)]['n'], 1):.0f}% ({v[str(a)]['n']})" for a in [None, 6, 3, 2, 1]))
+    txt = "\n".join(lines)
+    for ln in lines:
+        print("[MANIPA] " + ln, flush=True)
+    try:
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt[:4000])
+    except Exception as e:
+        print(f"[MANIPA] send failed: {type(e).__name__}", flush=True)
+
+
 async def run_manip_deriv_test(context):
     """One-off TEST (no live change): same manipulation test on the 5 Deriv Volatility indices (the markets the bot offers), 4h / 1h / 30m,
     last 90 days of Deriv candles. 1 stop = the average candle size of that timeframe on that index (so every index is judged by its own movement).
@@ -43496,6 +43594,7 @@ def main():
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
+    job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only

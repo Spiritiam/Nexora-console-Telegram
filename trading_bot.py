@@ -307,12 +307,19 @@ SC_FROM_SIGNALS = os.getenv("SC_FROM_SIGNALS", "1") == "1"
 # manipulation). Entry at the close of the manipulation candle, stop 1 unit (oil 50 pips, gold 100, Bitcoin 50), then its own break-even and trailing stop.
 # SC_M4_ENTRY=0 goes back to trading the posted signals (oil / Bitcoin / GBPJPY).
 SC_M4_SESSION_ONLY = {"usoil"}
-SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50}
+SC_M4_SL_PIPS = {"xauusd": 100, "usoil": 50, "btcusd": 50, "ethusd": 30, "eurjpy": 45, "usdjpy": 20}
+# Dec 4 (Henry): more markets for the scalper / Account Flip: ETH 1h (every candle), EURJPY 4h (every candle), USDJPY 1h (08-20 UTC only).
+# value = (candle seconds, source timeframe, session 08-20 UTC only)
+SC_M4_EXTRA_TF = {"ethusd": (3600, "1h", False), "eurjpy": (14400, "4h", False), "usdjpy": (3600, "1h", True)}
 # Dec 4 (Henry): Gold trades the 30-minute manipulation, only candles opening 08:00-19:30 UTC (= 08:00-20:00 UTC window).
 SC_M4_30M_SESSION = {"xauusd"}
 SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),
                 "flip_sr": ["xauusd", "btcusd", "usoil"]}
-SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
+if SC_M4_ENTRY:
+    for _k in ("ethusd", "eurjpy", "usdjpy"):
+        SC_SIG_PAIRS["aggressive_scalper"].append(_k)
+        SC_SIG_PAIRS["flip_sr"].append(_k)
+SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
@@ -338,7 +345,7 @@ def mt5_bot_pair_ok(bot_key, pair_key):
 # exact settings and the ML model sees it as gold. Only the instrument differs.
 # It is also the one metal that trades on weekends.
 PAIR_ALIAS = {"xauusd247": "xauusd"}
-WEEKEND_PAIRS = ("btcusd", "xauusd247")
+WEEKEND_PAIRS = ("btcusd", "xauusd247", "ethusd")
 
 
 def base_pair(pair_key):
@@ -6857,7 +6864,7 @@ async def _ema5_pick_deriv(origin_key):
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
 SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
-FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30)
+FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30, ethusd=15, eurjpy=25, usdjpy=12)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
 SC_MIN_CUSTOM_SL_PIPS = 20
 SC_CFG = {
@@ -6901,6 +6908,9 @@ SC_PAIR_CFG = {
     "btcusd": {"pip": 9.918, "max_spread_pips": 8},
     "usoil":  {"pip": 0.01,  "max_spread_pips": 6},
     "gbpjpy": {"pip": 0.01,  "max_spread_pips": 8},
+    "ethusd": {"pip": 1.0,   "max_spread_pips": 10},
+    "eurjpy": {"pip": 0.01,  "max_spread_pips": 10},
+    "usdjpy": {"pip": 0.01,  "max_spread_pips": 8},
 }
 _SC = {"subs": [], "subs_at": 0.0, "st": {}, "q": {}, "tick_n": 0}
 
@@ -7417,11 +7427,12 @@ async def _sc_m4_rows(pair_key, flip=False):
     rows = []
     try:
         is30 = pair_key in SC_M4_30M_SESSION
-        secs = 1800 if is30 else 14400
-        h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "15min" if is30 else "4h", outputsize=16 if is30 else 12, max_age=20)
+        _x = SC_M4_EXTRA_TF.get(pair_key)
+        secs = _x[0] if _x else (1800 if is30 else 14400)
+        h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], _x[1] if _x else ("15min" if is30 else "4h"), outputsize=12 if _x or not is30 else 16, max_age=20)
         now = time.time()
         cs = []
-        base = 900 if is30 else 14400
+        base = secs if _x else (900 if is30 else 14400)
         for x in h4 or []:
             t = _mlema_ts(x.get("time"))
             if t is not None and t + base <= now + 1:
@@ -7432,7 +7443,9 @@ async def _sc_m4_rows(pair_key, flip=False):
         if len(cs) >= 2:
             (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[-2], cs[-1]
             fresh = now - (t + secs) <= SC_SIG_MAX_AGE_S and t - pt <= secs + 60
-            if is30:
+            if _x:
+                sess_ok = (not _x[2]) or 8 <= datetime.utcfromtimestamp(t).hour < 20
+            elif is30:
                 sess_ok = 8 <= datetime.utcfromtimestamp(t).hour < 20
             else:
                 sess_ok = pair_key not in SC_M4_SESSION_ONLY or datetime.utcfromtimestamp(t).hour in (8, 12, 16)

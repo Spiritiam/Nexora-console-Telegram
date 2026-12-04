@@ -7296,10 +7296,10 @@ async def check_acct_open_trades(context):
 _SC_M4CACHE = {}
 
 
-async def _sc_m4_rows(pair_key):
+async def _sc_m4_rows(pair_key, flip=False):
     """Aggressive Scalper entry (Dec 4): a 4-hour manipulation candle that just closed (within SC_SIG_MAX_AGE_S) becomes a virtual signal row:
     direction, entry = that candle's close, stop = 1 unit away. Oil counts only candles opening 08/12/16 UTC; gold and Bitcoin count every one."""
-    hit = _SC_M4CACHE.get(pair_key)
+    hit = _SC_M4CACHE.get((pair_key, flip))
     if hit and time.time() - hit[0] < 20:
         return hit[1]
     rows = []
@@ -7327,13 +7327,14 @@ async def _sc_m4_rows(pair_key):
             if fresh and sess_ok:
                 d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
                 if d:
-                    dist = SC_M4_SL_PIPS[pair_key] * SC_PAIR_CFG[pair_key]["pip"]
+                    # Dec 4: Account Flip takes the same entries but keeps its own stop distance (gold 50, oil 30, BTC 30 pips); TP2 = twice the stop.
+                    dist = (FLIP_SIGNAL_SL_PIPS[pair_key] if flip else SC_M4_SL_PIPS[pair_key]) * SC_PAIR_CFG[pair_key]["pip"]
                     sgn = 1 if d == "BUY" else -1
                     rows.append({"id": f"m4-{pair_key}-{int(t)}", "direction": d, "entry_price": c,
                                  "stop_loss": c - sgn * dist, "take_profit": c + sgn * 2 * dist, "tp1": c + sgn * dist, "source": "m4"})
     except Exception as e:
         print(f"[SC M4] {pair_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
-    _SC_M4CACHE[pair_key] = (time.time(), rows)
+    _SC_M4CACHE[(pair_key, flip)] = (time.time(), rows)
     return rows
 
 
@@ -7344,8 +7345,8 @@ async def _sc_signal_for(account, pair_key, peek=False):
         name = PAIR_CONFIG[pair_key].get("pair_name")
         if str(name).upper() in NO_AUTO_TRADE_PAIRS:
             return None  # Aggressive Scalper / Account Flip never open trades on this pair
-        if SC_M4_ENTRY and account.get("bot_choice") == "aggressive_scalper":
-            hit = (time.time(), await _sc_m4_rows(pair_key))
+        if SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr"):
+            hit = (time.time(), await _sc_m4_rows(pair_key, account.get("bot_choice") == "flip_sr"))
         else:
             hit = _SC_SIGCACHE.get(pair_key)
         if not hit or time.time() - hit[0] > 4:

@@ -72,3 +72,25 @@ Section ids (hide or restyle through app_config sections.<id>):
 - signals.stats_grid
 
 Pause a whole page: features.<key>.enabled=false for keys:
+- calculator
+- calendar
+- certificates
+- copytrading_signals
+- courses
+- create_forex_account
+- creator_studio
+- deriv_autotrade
+- earn_tokens
+- edit_profile
+- exness_autotrade
+- forex_class
+- journal
+- leaderboard
+- levels
+- nexora_ai
+- notifications
+- performance
+- prop_firm
+- signals
+- status
+- tasks

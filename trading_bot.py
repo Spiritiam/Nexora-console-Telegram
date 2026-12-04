@@ -6615,6 +6615,7 @@ COOLOFF_FIRST_H = float(os.getenv("COOLOFF_FIRST_H", "1"))  # pause length (hour
 COOLOFF_MIN_LOSSES = int(os.getenv("COOLOFF_MIN_LOSSES", "2"))
 _COOLOFF_CACHE = {}
 _COOLOFF_LOGGED = {}
+_SC_STREAK_CACHE = {}
 
 
 def _cooloff_wait_sync(pair_name, direction):
@@ -6669,6 +6670,44 @@ def _utc_ts(iso):
     return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).replace(tzinfo=None).replace(tzinfo=timezone.utc).timestamp()
 
 
+def _sc_loss_record_sync(user_id, pair_key, losses, ts):
+    """Remember this account's losing streak on the pair (survives a restart)."""
+    try:
+        _napp_state_set(f"sc_streak_{user_id}_{pair_key}", json.dumps({"losses": int(losses), "ts": float(ts)}))
+    except Exception:
+        pass
+
+
+def _sc_account_cooloff_left_sync(user_id, pair_key):
+    """Seconds still to wait because THIS account's own closed trades on this pair hit 2+ stop losses in a row
+    (a win resets it). Same pause length as the signal cool-off. 0 = trade normally."""
+    if not COOLOFF_ENABLE:
+        return 0
+    key = (str(user_id), pair_key)
+    hit = _SC_STREAK_CACHE.get(key)
+    now = time.time()
+    if hit and now - hit[0] < 30:
+        losses, ts = hit[1], hit[2]
+    else:
+        losses, ts = 0, 0.0
+        try:
+            raw = _napp_state_get(f"sc_streak_{user_id}_{pair_key}")
+            if raw:
+                d = json.loads(raw)
+                losses, ts = int(d.get("losses", 0)), float(d.get("ts", 0))
+        except Exception:
+            pass
+        _SC_STREAK_CACHE[key] = (now, losses, ts)
+    if losses < COOLOFF_MIN_LOSSES or not ts:
+        return 0
+    left = ts + COOLOFF_FIRST_H * 3600 - now
+    lk = ("acct", key)
+    if left > 0 and _COOLOFF_LOGGED.get(lk) != ts:
+        _COOLOFF_LOGGED[lk] = ts
+        print(f"[COOLOFF] {pair_key} user={user_id}: {losses} own stop losses in a row - this account paused on the pair for {int(left // 60)} more min", flush=True)
+    return max(0, int(left))
+
+
 async def _sc_signal_for(account, pair_key, peek=False):
     """Newest posted signal for this pair (any source, like Full Signal Coverage) that this account has not handled yet and that is
     still fresh, or None. peek=True does not mark it as handled."""
@@ -6696,6 +6735,8 @@ async def _sc_signal_for(account, pair_key, peek=False):
                 continue
             if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_cooloff_wait_sync, name, row.get("direction")):
                 continue  # cool-off after stop losses on this pair and direction
+            if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
+                continue  # this account's own trades hit 2+ stop losses in a row on this pair
             return row
     except Exception as e:
         print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
@@ -6823,6 +6864,9 @@ async def _sc_tick_one(context, account):
                 won = bool(st.get("trailed"))
                 st["losses"] = 0 if won else st["losses"] + 1
                 print(f"[SC] closed {pair_key} user={user_id} {'win' if won else 'loss'} consecutive_losses={st['losses']} strategy={st.get('strat')} mins={round((now - (st.get('opened_ts') or now)) / 60, 1)}")
+                st["last_loss_ts"] = now if not won else st.get("last_loss_ts", 0)
+                _SC_STREAK_CACHE[key] = (now, st["losses"], now)
+                await asyncio.to_thread(_sc_loss_record_sync, user_id, pair_key, st["losses"], now)
                 st.update({"phase": "cool", "cool_until": now + cfg["reentry_delay_s"], "pids": [], "trailed": False})
             else:
                 st["phase"] = "arm"

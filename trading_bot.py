@@ -32551,9 +32551,55 @@ async def _send_result_picture_by_id(sid, label):
             return
         candles = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=300, force_fresh=True)
         if candles:
-            await _send_signal_result_picture(sig, candles, datetime.utcnow() + timedelta(minutes=5), label)
+            _PIC_INFLIGHT.add((str(sid), label))
+            try:
+                await _send_signal_result_picture(sig, candles, datetime.utcnow() + timedelta(minutes=5), label)
+            finally:
+                _PIC_INFLIGHT.discard((str(sid), label))
     except Exception as e:
         print(f"[RESULT PIC] {sid} {label}: {type(e).__name__}: {str(e)[:120]}")
+
+
+_PIC_INFLIGHT = set()
+
+
+async def run_tp1_picture_recovery(context):
+    """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
+    is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
+    posted. At most 3 tries per signal."""
+    try:
+        since = (datetime.utcnow() - timedelta(hours=30)).isoformat()
+        rows = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/signal_log?source=in.(scheduled,test)&be_done=eq.true&posted_at=gte.{since}"
+            f"&or=(tp_detail.is.null,tp_detail.in.(TP1,TP2))&select=*&order=id.asc&limit=40",
+            headers=sb_headers(), timeout=15).json())
+        if not isinstance(rows, list):
+            return
+        for sig in rows:
+            sid = sig["id"]
+            if (str(sid), "TP1") in _PIC_INFLIGHT or (str(sid), "TP2") in _PIC_INFLIGHT:
+                continue
+            done = await asyncio.to_thread(get_signal_channel_messages, -int(sid))
+            if done:
+                continue
+            key = f"tp1rec_{sid}"
+            tries = int(await asyncio.to_thread(_napp_state_get, key) or 0)
+            if tries >= 3:
+                continue
+            pair_key = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), None)
+            if not pair_key:
+                continue
+            candles = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500, force_fresh=True)
+            if not candles:
+                continue
+            res = _walk_signal_candles(sig, candles)
+            if not res or res.get("tp1_t") is None:
+                continue
+            await asyncio.to_thread(_napp_state_set, key, tries + 1)
+            print(f"[RESULT PIC] {sid} TP1: no TP1 picture was posted - making it again (try {tries + 1})", flush=True)
+            await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1")
+    except Exception as e:
+        print(f"[RESULT PIC] recovery: {type(e).__name__}: {str(e)[:120]}")
 
 
 async def _be_classify_and_store(sid, info):
@@ -42545,6 +42591,7 @@ def main():
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
+    job_queue.run_repeating(run_tp1_picture_recovery, interval=300, first=150, name="tp1_picture_recovery")
     job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")

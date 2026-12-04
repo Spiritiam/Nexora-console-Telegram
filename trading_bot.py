@@ -313,7 +313,8 @@ SC_M4_30M_SESSION = {"xauusd"}
 SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),
                 "flip_sr": ["xauusd", "btcusd", "usoil"]}
 SC_EXTRA_PAIRS = ["gbpjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
-FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "3"))
+# Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
+FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
 AUTO_LABEL = "\U0001F500 Auto (all pairs)"
 
@@ -5854,6 +5855,60 @@ async def run_manip_tf_test(context):
         print(f"[MANIPT] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_manip_more_test(context):
+    """One-off TEST (no live change): the same manipulation test on more Forex markets (Exness candles, last 90 days), 4h / 1h / 30m.
+    1 stop = the average candle size of that timeframe on that market. Same two exit styles, one trade at a time per market. Result: admin DM + log lines."""
+    if await asyncio.to_thread(_napp_state_get, "manipM_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipM_done_1", "1")
+    mk_list = ["ethusd", "us30", "nas100", "eurjpy", "usdjpy", "gbpusd", "gbpjpy"]
+    gran = {"4h": (14400, "H4"), "1h": (3600, "H1"), "30m": (1800, "M15")}
+    out = {tf: [] for tf in gran}
+    for k in mk_list:
+        for tf, (secs, src) in gran.items():
+            try:
+                rows = await asyncio.to_thread(_mt_hist_sync, k, src, 90)
+                cs = _mt_to_30m(rows) if tf == "30m" else rows
+                if len(cs) < 50:
+                    out[tf].append(f"{tf} {k.upper()}: no data")
+                    continue
+                u = sum(c[2] - c[3] for c in cs) / len(cs)
+                days = len({datetime.utcfromtimestamp(c[0]).strftime("%Y-%m-%d") for c in cs})
+                span = (cs[-1][0] - cs[0][0]) / 86400.0
+                for session in (False, True):
+                    mk = _mt_manips(cs, secs, session)
+                    buys = sum(1 for _, d in mk if d == 1)
+                    head = (f"{tf} {k.upper()} ({'only ' + ('08/12/16 UTC candles' if tf == '4h' else '08-20 UTC') if session else 'every manipulation'}): "
+                            f"data {span:.0f} days; {len(mk)} manipulations ({buys} buy, {len(mk) - buys} sell) = {len(mk) / max(days, 1):.1f} per trading day")
+                    parts = [head]
+                    for model, label in (("tp", "TP1/TP2"), ("trail", "scalper trailing")):
+                        busy, c2, tot = 0, {}, 0.0
+                        for i, d in mk:
+                            if cs[i][0] + secs < busy:
+                                continue
+                            res, un, j = _mt_sim(cs, i, d, u, model, secs)
+                            busy = (cs[j][0] + secs) if j is not None else 1 << 60
+                            c2[res] = c2.get(res, 0) + 1
+                            tot += un
+                        n = sum(c2.values())
+                        lost = c2.get("SL", 0)
+                        won = c2.get("TP2", 0) + c2.get("TP1", 0) + c2.get("WIN", 0)
+                        run = c2.get("open", 0)
+                        fin = max(n - run, 1)
+                        parts.append(f"   {label}: {n} trades, lost {lost}, won {won}, back to entry {c2.get('BE', 0)}, running {run}; won {100.0 * won / fin:.0f}% of finished; money {tot:+.1f} stops")
+                    out[tf].append("\n".join(parts))
+            except Exception as e:
+                out[tf].append(f"{tf} {k.upper()}: {type(e).__name__} {str(e)[:80]}")
+    try:
+        for tf in gran:
+            for ln in out[tf]:
+                print("[MANIPM] " + ln.replace("\n", " || "), flush=True)
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"More markets manipulation test, {tf}, last 90 days (1 stop = average candle size)\n\n" + "\n\n".join(out[tf]))[:4000])
+        print("[MANIPM] done", flush=True)
+    except Exception as e:
+        print(f"[MANIPM] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_manip_deriv_test(context):
     """One-off TEST (no live change): same manipulation test on the 5 Deriv Volatility indices (the markets the bot offers), 4h / 1h / 30m,
     last 90 days of Deriv candles. 1 stop = the average candle size of that timeframe on that index (so every index is judged by its own movement).
@@ -7600,7 +7655,7 @@ async def _sc_tick_one(context, account):
             if pair_key not in SC_SIG_PAIRS[account["bot_choice"]]:
                 st["phase"] = "arm"
                 return
-            if account["bot_choice"] == "flip_sr" and await asyncio.to_thread(_flip_day_count_sync, user_id) >= FLIP_MAX_PER_DAY:
+            if account["bot_choice"] == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, user_id) >= FLIP_MAX_PER_DAY:
                 st["phase"] = "arm"
                 return
             _srow = await _sc_signal_for(account, pair_key)
@@ -7795,7 +7850,7 @@ async def _sc_auto_targets(a):
     closed = _xc_market_closed()
     if SC_FROM_SIGNALS and mode in SC_SIG_PAIRS:
         # signal mode: look at a pair only when a fresh signal for it is waiting for this account
-        if mode == "flip_sr" and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY:
+        if mode == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY:
             return []
         for p in SC_SIG_PAIRS[mode]:
             if closed and p not in WEEKEND_PAIRS:
@@ -43342,6 +43397,7 @@ def main():
     job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
+    job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":

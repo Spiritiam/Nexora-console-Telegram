@@ -5492,6 +5492,79 @@ async def run_manip_map(context):
         print(f"[MANIP MAP] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+async def run_manip3_test(context):
+    """One-off TEST (no live change): follow every 4-hour manipulation on US oil, BTC and gold over the last 90 days.
+    Stop 1 unit, TP1 1 unit (half closes, stop to entry), TP2 2 units. Unit: oil 50 pips ($0.50), gold 100 pips ($10), BTC 50 pips ($500).
+    Entry at the close of the manipulation candle; candle high/low walk, stop first if one candle touches both. Result goes to the admin."""
+    if await asyncio.to_thread(_napp_state_get, "manip3_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manip3_done_1", "1")
+    units = {"usoil": 0.50, "xauusd": 10.0, "btcusd": 500.0}
+    names = {"usoil": "US Oil", "xauusd": "Gold", "btcusd": "BTC"}
+    lines = []
+    try:
+        for k in ("usoil", "xauusd", "btcusd"):
+            try:
+                h4 = await asyncio.to_thread(get_cached_candles, k, PAIR_CONFIG[k], "4h", outputsize=1000, force_fresh=True)
+                cs = []
+                for x in h4 or []:
+                    t = _mlema_ts(x.get("time"))
+                    if t is not None:
+                        cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+                cs.sort()
+                cut = cs[-1][0] - 90 * 86400
+                start = next((i for i, c in enumerate(cs) if c[0] >= cut), 1)
+                u = units[k]
+                res = {True: {"SL": 0, "TP1": 0, "TP2": 0, "open": 0}, False: {"SL": 0, "TP1": 0, "TP2": 0, "open": 0}}
+                units_sum = {True: 0.0, False: 0.0}
+                for i in range(max(start, 1), len(cs)):
+                    t, o, h, l, c = cs[i]
+                    if t - cs[i - 1][0] > 14400 + 60:
+                        continue
+                    ph, pl = cs[i - 1][2], cs[i - 1][3]
+                    if h > ph and c < ph and c < o:
+                        d = -1
+                    elif l < pl and c > pl and c > o:
+                        d = 1
+                    else:
+                        continue
+                    sess = datetime.utcfromtimestamp(t).hour in (8, 12, 16)
+                    stage, out = 0, "open"
+                    for j in range(i + 1, len(cs)):
+                        best = (cs[j][2] - c) * d if d == 1 else (c - cs[j][3])
+                        worst = (cs[j][3] - c) * d if d == 1 else (c - cs[j][2])
+                        if stage == 0:
+                            if worst <= -u:
+                                out = "SL"; break
+                            if best >= 2 * u:
+                                out = "TP2"; break
+                            if best >= u:
+                                stage = 1
+                        else:
+                            if worst <= 0:
+                                out = "TP1"; break
+                            if best >= 2 * u:
+                                out = "TP2"; break
+                    else:
+                        out = "open" if stage == 0 else "TP1"
+                    for flag in ((True, False) if sess else (False,)):
+                        res[flag][out] += 1
+                        units_sum[flag] += {"SL": -1.0, "TP1": 0.5, "TP2": 1.5, "open": 0.0}[out]
+                for flag, label in ((True, "only the bot-counted candles (08/12/16 UTC)"), (False, "every manipulation")):
+                    r = res[flag]
+                    tot = sum(r.values())
+                    won = r["TP1"] + r["TP2"]
+                    pct = (100.0 * won / max(tot - r["open"], 1))
+                    lines.append(f"{names[k]}, {label}: {tot} trades. Lost {r['SL']}. Won {won} (of those, {r['TP2']} went all the way to TP2 and {r['TP1']} took TP1 then came back to entry). Still running {r['open']}. Won {pct:.0f}% of finished trades. Money: {units_sum[flag]:+.1f} stops (one stop = {'50 pips' if k != 'xauusd' else '100 pips'}).")
+            except Exception as e:
+                lines.append(f"{names[k]}: failed ({type(e).__name__}: {str(e)[:80]})")
+        txt = "Test of following every 4-hour manipulation, last 90 days, Exness 4-hour candles. Stop = 1 unit, TP1 = 1 unit (half closes, stop moves to entry), TP2 = 2 units.\n\n" + "\n\n".join(lines)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt[:4000])
+        print("[MANIP3] sent", flush=True)
+    except Exception as e:
+        print(f"[MANIP3] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_m4age_replay(context):
     """One-off TEST, runs once (remembered in app_push_state): 4-hour manipulation alone, no age limit vs the last 3 / 6 / 12 candles. Saves to mlema_replay. Does not touch live trading."""
     if await asyncio.to_thread(_napp_state_get, "m4age_replay_done"):
@@ -42663,7 +42736,8 @@ def main():
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
     job_queue.run_repeating(run_tp1_picture_recovery, interval=300, first=150, name="tp1_picture_recovery")
     job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")
-    job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin  # runs once ever (remembered in app_push_state); test only
+    job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin
+    job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

@@ -9152,6 +9152,11 @@ _APP_CONFIG_DEFAULT = {
     #  auto_enabled = ["primexbt"]  - shows the PrimeXBT card (hidden by default)
     #  theme    = {"dark": {"accent": "#14C9A8"}, "light": {...}}  - colours: bg, surface, card, cardHigh, border, textPrimary, textSecondary, textDisabled, accent, accentDeep, accentSoft, onAccent, profit, loss, warn, info (shown after the app is reopened)
     #  links    = {"img:assets/img/no-live.png": "https://..."}  - swap any picture bundled in the app
+    #  sections = {"exness.account": {"hidden": true}}  - hide / restyle (bg, radius, padding) any part of a page. Ids: exness./prop./primexbt./deriv. + account, connect, connecting, autotrade, sltp, verify, subscribe, intro, trades, how, risk;
+    #             sheet: autosheet.opt.follow_channel / opt.copy_channel / opt.bot / bots / pairs / save
+    #  flags    = {"autosheet.hide_pairs_until_bot": true}  - behaviour switches (true / false)
+    #  slots    = {"exness_top": [blocks], "exness_mid": [...], "exness_bottom": [...]}  - add boxes, buttons, text, images anywhere (same for prop_, primexbt_, deriv_, home, learn...)
+    #  pages    = {"my_page": {"title": "...", "blocks": [...]}}  - whole new screens, opened by a button with action "page:my_page"
     #  page blocks also accept {"type":"list","items":[{"title","text","icon","action"}]} and {"type":"web","url":"https://...","h":400}
     # Any app text can be overridden here by key. Keys in use: home.autotrade.*, auto.mode.*,
     # onb.headline1/headline2/sub/register/login/trust.title/trust.sub/cert.title/cert.sub/pill1-3/store.ios.big/small/store.android.big/small,

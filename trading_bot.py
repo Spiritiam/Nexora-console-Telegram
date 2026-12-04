@@ -40864,7 +40864,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             if _fid_admin and not admin_only:
                 await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid_admin})
                 print(f"[RESULT PIC] {sig['id']} SL picture saved for the app", flush=True)
-            if not admin_only:
+            if not admin_only and CHANNEL_RESULT_POSTS:
                 # Channels: show the stop losses too, but never more than 2 a day so the channel is not clogged.
                 try:
                     if await asyncio.to_thread(_sl_post_take_sync, sig["id"]):

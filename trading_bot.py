@@ -9155,6 +9155,11 @@ _APP_CONFIG_DEFAULT = {
     #  sections = {"exness.account": {"hidden": true}}  - hide / restyle (bg, radius, padding) any part of a page. Ids: exness./prop./primexbt./deriv. + account, connect, connecting, autotrade, sltp, verify, subscribe, intro, trades, how, risk;
     #             sheet: autosheet.opt.follow_channel / opt.copy_channel / opt.bot / bots / pairs / save
     #  flags    = {"autosheet.hide_pairs_until_bot": true}  - behaviour switches (true / false)
+    #  rules    = {"prop.bot_min_sl_pips": 20, "prop.lot_min": 0}  - numbers used by the app's Save checks
+    #  flags["save.client_checks"] = false  - app skips its own Save pre-checks; the server's answer decides
+    #  New blocks: slider/stepper {key,title,min,max,step,default,unit}, dropdown {key,title,options:[{value,label}]}
+    #              (saved like choices), badges {items}, kv {rows:[{label,value,color}]}, callout {title,text,color},
+    #              countdown {until (UTC ISO time), label, done}
     #  slots    = {"exness_top": [blocks], "exness_mid": [...], "exness_bottom": [...]}  - add boxes, buttons, text, images anywhere (same for prop_, primexbt_, deriv_, home, learn...)
     #  pages    = {"my_page": {"title": "...", "blocks": [...]}}  - whole new screens, opened by a button with action "page:my_page"
     #  page blocks also accept {"type":"list","items":[{"title","text","icon","action"}]} and {"type":"web","url":"https://...","h":400}
@@ -9314,6 +9319,22 @@ async def _napp_choice_defs():
                 defs[str(b["key"])] = vals
         elif b.get("type") == "switch":
             defs[str(b["key"])] = {"on", "off"}
+        elif b.get("type") == "dropdown":
+            vals = {str(o.get("value")) for o in (b.get("options") or []) if isinstance(o, dict)}
+            if vals:
+                defs[str(b["key"])] = vals
+        elif b.get("type") in ("slider", "stepper"):
+            try:
+                lo = float(b.get("min", 0)); hi = float(b.get("max", 100)); st = float(b.get("step", 1))
+                if st > 0 and hi >= lo and (hi - lo) / st <= 2000:
+                    def _f(x, _st=st):
+                        x = round(x, 6)
+                        if x == int(x):
+                            return str(int(x))
+                        return f"{x:.2f}".rstrip("0").rstrip(".")
+                    defs[str(b["key"])] = {_f(lo + i * st) for i in range(int(round((hi - lo) / st)) + 1)}
+            except Exception:
+                pass
     return defs
 
 

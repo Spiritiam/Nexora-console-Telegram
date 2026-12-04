@@ -6670,33 +6670,55 @@ def _utc_ts(iso):
     return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).replace(tzinfo=None).replace(tzinfo=timezone.utc).timestamp()
 
 
-def _sc_loss_record_sync(user_id, pair_key, losses, ts):
-    """Remember this account's losing streak on the pair (survives a restart)."""
+ATR_LOSS_BELOW = -0.10  # a closed trade counts as a loss only below this profit (a break-even close with a tiny fee is not a loss)
+
+
+def _atr_insert_sync(user_id, pair, won=None, profit=None, order_id=None, acct_ref=None, status="CLOSED"):
+    """One row per trade an account opened (Aggressive Scalper / Full Signal Coverage): the cool-off reads these."""
     try:
-        _napp_state_set(f"sc_streak_{user_id}_{pair_key}", json.dumps({"losses": int(losses), "ts": float(ts)}))
-    except Exception:
-        pass
+        h = dict(sb_headers())
+        h["Prefer"] = "return=minimal"
+        row = {"user_id": str(user_id), "pair": str(pair).upper(), "status": status, "order_id": (str(order_id) if order_id else None),
+               "acct_ref": acct_ref, "won": won, "profit": profit}
+        if status == "CLOSED":
+            row["closed_at"] = datetime.utcnow().isoformat() + "Z"
+        requests.post(f"{SUPABASE_URL}/rest/v1/acct_trade_results", headers=h, json=row, timeout=10)
+        _SC_STREAK_CACHE.pop((str(user_id), str(pair).upper()), None)
+    except Exception as e:
+        print(f"[COOLOFF] could not record trade result: {type(e).__name__}", flush=True)
 
 
 def _sc_account_cooloff_left_sync(user_id, pair_key):
-    """Seconds still to wait because THIS account's own closed trades on this pair hit 2+ stop losses in a row
-    (a win resets it). Same pause length as the signal cool-off. 0 = trade normally."""
+    """Seconds this ACCOUNT must still wait on this pair: its own last closed trades on the pair were 2+ stop losses in a row
+    (a win resets the count). The pause is COOLOFF_FIRST_H hours from the last loss; afterwards it trades again, and
+    another loss pauses it again. Other pairs and other accounts are not affected. 0 = trade normally."""
     if not COOLOFF_ENABLE:
         return 0
-    key = (str(user_id), pair_key)
-    hit = _SC_STREAK_CACHE.get(key)
+    pair = str(pair_key).upper()
+    key = (str(user_id), pair)
     now = time.time()
-    if hit and now - hit[0] < 30:
+    hit = _SC_STREAK_CACHE.get(key)
+    if hit and now - hit[0] < 20:
         losses, ts = hit[1], hit[2]
     else:
         losses, ts = 0, 0.0
         try:
-            raw = _napp_state_get(f"sc_streak_{user_id}_{pair_key}")
-            if raw:
-                d = json.loads(raw)
-                losses, ts = int(d.get("losses", 0)), float(d.get("ts", 0))
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/acct_trade_results?user_id=eq.{user_id}&pair=eq.{pair}&status=eq.CLOSED"
+                             f"&select=won,closed_at&order=closed_at.desc&limit=12", headers=sb_headers(), timeout=10)
+            rows = r.json() if r.status_code == 200 else None
         except Exception:
-            pass
+            rows = None
+        if not isinstance(rows, list):
+            return 0
+        for row in rows:
+            if row.get("won") is not False:
+                break
+            try:
+                t = _utc_ts(row["closed_at"])
+            except Exception:
+                continue
+            losses += 1
+            ts = max(ts, t)
         _SC_STREAK_CACHE[key] = (now, losses, ts)
     if losses < COOLOFF_MIN_LOSSES or not ts:
         return 0
@@ -6704,8 +6726,54 @@ def _sc_account_cooloff_left_sync(user_id, pair_key):
     lk = ("acct", key)
     if left > 0 and _COOLOFF_LOGGED.get(lk) != ts:
         _COOLOFF_LOGGED[lk] = ts
-        print(f"[COOLOFF] {pair_key} user={user_id}: {losses} own stop losses in a row - this account paused on the pair for {int(left // 60)} more min", flush=True)
+        print(f"[COOLOFF] {pair} user={user_id}: {losses} stop losses in a row on this account - paused on the pair for {int(left // 60)} more min", flush=True)
     return max(0, int(left))
+
+
+async def check_acct_open_trades(context):
+    """Every ~90 s: finds follow-channel trades that have closed and records win/loss for the cool-off."""
+    try:
+        r = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/acct_trade_results?status=eq.OPEN&select=id,user_id,pair,order_id,acct_ref,opened_at&order=id.asc&limit=300",
+            headers=sb_headers(), timeout=10))
+        rows = r.json() if r.status_code == 200 else None
+    except Exception:
+        rows = None
+    if not isinstance(rows, list) or not rows:
+        return
+    by_acct = {}
+    for row in rows:
+        by_acct.setdefault(row.get("acct_ref"), []).append(row)
+    for acct_ref, items in by_acct.items():
+        if not acct_ref:
+            continue
+        positions = await _fetch_open_positions(acct_ref)
+        if positions is None:
+            continue
+        open_ids = {str(p.get("id")) for p in positions if isinstance(p, dict)}
+        for row in items:
+            patch = None
+            try:
+                age = time.time() - _utc_ts(row["opened_at"])
+            except Exception:
+                age = 0
+            if str(row.get("order_id")) in open_ids:
+                if age > 3 * 86400:
+                    patch = {"status": "EXPIRED"}
+            else:
+                profit = await asyncio.to_thread(_cbe_leg_profit_sync, acct_ref, row.get("order_id"))
+                if profit is not None:
+                    patch = {"status": "CLOSED", "profit": profit, "won": profit > ATR_LOSS_BELOW,
+                             "closed_at": datetime.utcnow().isoformat() + "Z"}
+                elif age > 3 * 86400:
+                    patch = {"status": "EXPIRED"}
+            if patch:
+                try:
+                    await asyncio.to_thread(lambda: requests.patch(
+                        f"{SUPABASE_URL}/rest/v1/acct_trade_results?id=eq.{row['id']}", headers=sb_headers(), json=patch, timeout=10))
+                    _SC_STREAK_CACHE.pop((str(row["user_id"]), str(row["pair"]).upper()), None)
+                except Exception:
+                    pass
 
 
 async def _sc_signal_for(account, pair_key, peek=False):
@@ -6733,8 +6801,6 @@ async def _sc_signal_for(account, pair_key, peek=False):
                 continue
             if row.get("direction") not in ("BUY", "SELL") or not (row.get("entry_price") and row.get("stop_loss") and row.get("take_profit")):
                 continue
-            if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_cooloff_wait_sync, name, row.get("direction")):
-                continue  # cool-off after stop losses on this pair and direction
             if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
                 continue  # this account's own trades hit 2+ stop losses in a row on this pair
             return row
@@ -6864,9 +6930,8 @@ async def _sc_tick_one(context, account):
                 won = bool(st.get("trailed"))
                 st["losses"] = 0 if won else st["losses"] + 1
                 print(f"[SC] closed {pair_key} user={user_id} {'win' if won else 'loss'} consecutive_losses={st['losses']} strategy={st.get('strat')} mins={round((now - (st.get('opened_ts') or now)) / 60, 1)}")
-                st["last_loss_ts"] = now if not won else st.get("last_loss_ts", 0)
-                _SC_STREAK_CACHE[key] = (now, st["losses"], now)
-                await asyncio.to_thread(_sc_loss_record_sync, user_id, pair_key, st["losses"], now)
+                if account.get("bot_choice") == "aggressive_scalper":
+                    await asyncio.to_thread(_atr_insert_sync, user_id, pair_key, won)
                 st.update({"phase": "cool", "cool_until": now + cfg["reentry_delay_s"], "pids": [], "trailed": False})
             else:
                 st["phase"] = "arm"
@@ -7244,9 +7309,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("bot_choice") == "follow_channel" and str(pair_name).upper() in NO_AUTO_TRADE_PAIRS:
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage never trades this pair (signal still posts / can be requested)
-            if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_cooloff_wait_sync, pair_name, signal.get("direction")):
+            if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
-                continue  # Full Signal Coverage cool-off after stop losses on this pair and direction
+                continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair
 
             symbol_map = await get_client_symbol_map(account)
             resolved_symbol = resolve_trade_symbol(symbol_map, pair_config)
@@ -7341,6 +7406,8 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
             if order_id:
                 log_mt5_autotrade_order(user_id, metaapi_account_id, order_id, pair_config["display"], direction)
+                if account.get("bot_choice") == "follow_channel":
+                    await asyncio.to_thread(_atr_insert_sync, user_id, pair_name, None, None, order_id, metaapi_account_id, "OPEN")
                 mode_header = (
                     "📻 Channel Signals Only — Trade Opened" if account.get("bot_choice") == "copy_channel"
                     else "📡 Full Signal Coverage — Trade Opened"
@@ -19702,6 +19769,8 @@ async def _dsc_tick_one_inner(context, account):
                 st.pop("unread_since", None)
                 st["losses"] = 0 if won else st["losses"] + 1
                 print(f"[DSC] closed {index_key} user={user_id} {'win' if won else 'loss'} profit={total:.2f} consecutive_losses={st['losses']}")
+                if account["deriv_bot_choice"] == "aggressive":
+                    await asyncio.to_thread(_atr_insert_sync, user_id, index_key, won, total)
                 for _cid in st["cids"]:
                     try:
                         await asyncio.to_thread(mark_auto_copy_trade_closed, _cid, total / max(1, len(st["cids"])))
@@ -19768,6 +19837,9 @@ async def _dsc_tick_one_inner(context, account):
         if now < st.get("backoff_until", 0):
             return
 
+        if account["deriv_bot_choice"] == "aggressive" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, index_key):
+            st["phase"] = "armed"
+            return  # this account had 2+ losses in a row on this index: paused for the hour
         sig = None
         if DERIV_FROM_SIGNALS and account["deriv_bot_choice"] in ("aggressive", "flip_sr"):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
@@ -42431,6 +42503,14 @@ def main():
         interval=900,
         first=90,
         name="mt5_autotrade_close_monitor"
+    )
+
+    # Cool-off: records win/loss of each account's own Full Signal Coverage trades
+    job_queue.run_repeating(
+        check_acct_open_trades,
+        interval=90,
+        first=75,
+        name="acct_open_trades_monitor"
     )
 
     # Account Flip entry scan - checks each subscriber's one chosen

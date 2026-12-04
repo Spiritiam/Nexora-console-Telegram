@@ -294,6 +294,8 @@ SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
 SC_LEGACY_PAIRS = ["xagusd"]
+# Pairs our own auto-trading (Full Signal Coverage and Aggressive Scalper) never opens trades on. Users can still ask for a signal on them by hand. Env NO_AUTO_TRADE_PAIRS, comma separated.
+NO_AUTO_TRADE_PAIRS = {x.strip().upper() for x in os.getenv("NO_AUTO_TRADE_PAIRS", "XAGUSD").split(",") if x.strip()}
 # Dec 3: the Aggressive Scalper and Account Flip no longer pick their own entries. They trade the signals the bot posts (the same ones
 # Full Signal Coverage trades): the scalper on oil / Bitcoin / GBPJPY with its own stop and trailing stop, Account Flip on gold / Bitcoin / oil with
 # the signal's stop and TP2, its trailing stop and adding to winners, at most FLIP_MAX_PER_DAY signals per account per UTC day.
@@ -2114,6 +2116,9 @@ async def run_mt5_autotrade_bot_scan(context: ContextTypes.DEFAULT_TYPE):
 
     combos = {}
     for account in bot_accounts:
+        _pc = PAIR_CONFIG.get(account["pair_choice"]) or {}
+        if str(_pc.get("pair_name", "")).upper() in NO_AUTO_TRADE_PAIRS:
+            continue  # this pair is never traded on our accounts
         key = (account["bot_choice"], account["pair_choice"])
         combos.setdefault(key, []).append(account)
 
@@ -6669,6 +6674,8 @@ async def _sc_signal_for(account, pair_key, peek=False):
     still fresh, or None. peek=True does not mark it as handled."""
     try:
         name = PAIR_CONFIG[pair_key].get("pair_name")
+        if str(name).upper() in NO_AUTO_TRADE_PAIRS:
+            return None  # Aggressive Scalper / Account Flip never open trades on this pair
         hit = _SC_SIGCACHE.get(pair_key)
         if not hit or time.time() - hit[0] > 4:
             def _get():
@@ -7190,6 +7197,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("trading_paused"):
                 continue  # user turned the bot off - stop opening new trades, don't touch anything already open
 
+            if account.get("bot_choice") == "follow_channel" and str(pair_name).upper() in NO_AUTO_TRADE_PAIRS:
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # Full Signal Coverage never trades this pair (signal still posts / can be requested)
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_cooloff_wait_sync, pair_name, signal.get("direction")):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage cool-off after stop losses on this pair and direction

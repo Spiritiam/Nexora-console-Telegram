@@ -17507,7 +17507,27 @@ async def _deriv_manual_flow(index_key, min_agree, g):
     return None
 
 
+# Dec 4: every Deriv signal that gets generated (a user's request or a scheduled post) is remembered for a few minutes so the Deriv
+# Aggressive Scalper and Account Flip can trade it. index -> (time, direction)
+_DSIG = {}
+DERIV_FROM_SIGNALS = os.getenv("DERIV_FROM_SIGNALS", "1") == "1"
+
+
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
+    result = await _build_synthetic_signal_response_core(index_key, min_agree=min_agree, manual=manual)
+    try:
+        if result and isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
+            _ctx = result[2]
+            _ik, _dr = _ctx.get("index_key"), _ctx.get("direction")
+            if _ik and _dr in ("BUY", "SELL"):
+                _DSIG[_ik] = (time.time(), _dr)
+                print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
+    except Exception:
+        pass
+    return result
+
+
+async def _build_synthetic_signal_response_core(index_key, min_agree=2, manual=False):
     _tok = _DERIV_PRIORITY_CTX.set(True)
     try:
         _from = None
@@ -19662,7 +19682,16 @@ async def _dsc_tick_one_inner(context, account):
             return
 
         sig = None
-        if mode.get("signal") == "mlsim":
+        if DERIV_FROM_SIGNALS and account["deriv_bot_choice"] in ("aggressive", "flip_sr"):
+            # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
+            # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
+            st["phase"] = "armed"
+            _s = _DSIG.get(index_key)
+            if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
+                return
+            direction = _s[1]
+            st["dsig_t"] = _s[0]
+        elif mode.get("signal") == "mlsim":
             # Account Flip: hourly ML model + 10,000-path simulation choose the side; stops, trailing and
             # layers are unchanged.
             st["phase"] = "armed"
@@ -19801,6 +19830,12 @@ async def _dsc_auto_targets(a):
     if uid not in _DSC_AUTO_ADOPTED:     # after a restart: let the normal code adopt any live contract
         _DSC_AUTO_ADOPTED.add(uid)
         return list(DERIV_AUTOTRADE_PAIRS)
+    if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
+        for p in DERIV_AUTOTRADE_PAIRS:
+            _s = _DSIG.get(p)
+            if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
+                return [p]
+        return []
     for p in DERIV_AUTOTRADE_PAIRS:
         e = await _ema5_deriv(p, SYNTHETIC_CONFIG[p])
         if e and e.get("direction"):

@@ -6864,7 +6864,7 @@ async def _ema5_pick_deriv(origin_key):
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
 SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
-FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=30, usoil=30, ethusd=30, eurjpy=25, usdjpy=20)
+FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=70, xauusd247=70, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
 SC_MIN_CUSTOM_SL_PIPS = 20
 SC_CFG = {

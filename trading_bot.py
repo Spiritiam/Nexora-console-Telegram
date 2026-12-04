@@ -18451,6 +18451,41 @@ async def _deriv_manual_flow(index_key, min_agree, g):
 # Aggressive Scalper and Account Flip can trade it. index -> (time, direction)
 _DSIG = {}
 DERIV_FROM_SIGNALS = os.getenv("DERIV_FROM_SIGNALS", "1") == "1"
+# Dec 4 (Henry): the Deriv Aggressive Scalper and Account Flip enter on a manipulation candle (only the entry changes; their own stops, trailing and layers stay).
+# Picked from the 90-day test (win rate over 50% and profit): V10, V25, V75, V100 on 30 minutes counting candles opening 08:00-19:30 UTC; V50 on 4 hours, candles opening 08/12/16 UTC.
+# DERIV_M_ENTRY=0 goes back to the posted Deriv signals.
+DERIV_M_ENTRY = os.getenv("DERIV_M_ENTRY", "1") == "1"
+DERIV_M_CFG = {"r10": (1800, "session"), "r25": (1800, "session"), "r50": (14400, "bot4h"), "r75": (1800, "session"), "r100": (1800, "session")}
+_DERIV_M_CACHE = {}
+
+
+async def _deriv_m_refresh(index_key):
+    """Looks at the last two closed candles of this index's chosen timeframe; a fresh manipulation becomes _DSIG[index] = (candle close time, direction)."""
+    if not DERIV_M_ENTRY or index_key not in DERIV_M_CFG:
+        return
+    last = _DERIV_M_CACHE.get(index_key, 0)
+    if time.time() - last < 20:
+        return
+    _DERIV_M_CACHE[index_key] = time.time()
+    secs, kind = DERIV_M_CFG[index_key]
+    try:
+        now = time.time()
+        rows = await deriv_get_historical_candles(SYNTHETIC_CONFIG[index_key]["symbol"], secs, 8, int(now))
+        cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []) if int(r["time"]) + secs <= now + 1)
+        if len(cs) < 2:
+            return
+        (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[-2], cs[-1]
+        if t - pt > secs + 60 or now - (t + secs) > SC_SIG_MAX_AGE_S:
+            return
+        hr = datetime.utcfromtimestamp(t).hour
+        if (kind == "bot4h" and hr not in (8, 12, 16)) or (kind == "session" and not (8 <= hr < 20)):
+            return
+        d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+        if d and (_DSIG.get(index_key) or (0, None))[0] != t + secs:
+            _DSIG[index_key] = (t + secs, d)
+            print(f"[DERIV M] {index_key} {d} on the closed {secs // 60}-minute candle - Aggressive Scalper / Account Flip can take it", flush=True)
+    except Exception as e:
+        print(f"[DERIV M] {index_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
 
 
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
@@ -18459,7 +18494,7 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
         if result and isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
             _ctx = result[2]
             _ik, _dr = _ctx.get("index_key"), _ctx.get("direction")
-            if _ik and _dr in ("BUY", "SELL"):
+            if _ik and _dr in ("BUY", "SELL") and not DERIV_M_ENTRY:
                 _DSIG[_ik] = (time.time(), _dr)
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
     except Exception:
@@ -20631,6 +20666,7 @@ async def _dsc_tick_one_inner(context, account):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
             # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
             st["phase"] = "armed"
+            await _deriv_m_refresh(index_key)
             _s = _DSIG.get(index_key)
             if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
                 return
@@ -20777,6 +20813,7 @@ async def _dsc_auto_targets(a):
         return list(DERIV_AUTOTRADE_PAIRS)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
         for p in DERIV_AUTOTRADE_PAIRS:
+            await _deriv_m_refresh(p)
             _s = _DSIG.get(p)
             if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                 return [p]

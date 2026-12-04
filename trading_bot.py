@@ -5377,6 +5377,94 @@ def _m4_walk(kind, key, h1, h4):
     return out
 
 
+def _m4age_walk(h1, h4, ages):
+    """TEST: 4-hour manipulation alone, how old a manipulation may be. At every 1-hour bar the latest manipulation (session candles
+    08/12/16 UTC) among the last N completed 4-hour candles gives the side (N = ages; None = no limit). Entry = open of that 1-hour bar,
+    stop 1.5 ATR, target 3 ATR, 24 hours max, one trade at a time per variant."""
+    import bisect
+    H1 = sorted((_mlema_ts(x.get("time")), float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])) for x in h1
+                if _mlema_ts(x.get("time")) is not None)
+    H4d = sorted((x for x in h4 if _mlema_ts(x.get("time")) is not None), key=lambda x: _mlema_ts(x.get("time")))
+    if len(H1) < 60 or len(H4d) < 10:
+        return None
+    t4 = [_mlema_ts(x.get("time")) for x in H4d]
+    out = {str(a): [] for a in ages}
+    busy = {a: 0 for a in ages}
+    for j in range(15, len(H1) - 1):
+        now = H1[j][0]
+        upto = H4d[:bisect.bisect_right(t4, now - 14400 + 1)]
+        if len(upto) < 5:
+            continue
+        a_atr = sum(max(H1[k][2] - H1[k][3], abs(H1[k][2] - H1[k - 1][4]), abs(H1[k][3] - H1[k - 1][4])) for k in range(j - 14, j)) / 14.0
+        if a_atr <= 0:
+            continue
+        for age in ages:
+            if now < busy[age]:
+                continue
+            side = _h4_dir(upto, now, sessions=True, lookback=(age if age else 500))
+            if side not in ("BUY", "SELL"):
+                continue
+            entry = H1[j][1]
+            sl = entry - 1.5 * a_atr if side == "BUY" else entry + 1.5 * a_atr
+            tp = entry + 3 * a_atr if side == "BUY" else entry - 3 * a_atr
+            win, end = None, min(j + 24, len(H1)) - 1
+            for k in range(j, end + 1):
+                hh, ll = H1[k][2], H1[k][3]
+                hit_sl = (ll <= sl) if side == "BUY" else (hh >= sl)
+                hit_tp = (hh >= tp) if side == "BUY" else (ll <= tp)
+                if hit_sl:
+                    win = False
+                elif hit_tp:
+                    win = True
+                if win is not None:
+                    end = k
+                    break
+            if win is None:
+                win = (H1[end][4] > entry) if side == "BUY" else (H1[end][4] < entry)
+            busy[age] = H1[end][0] + 3600
+            out[str(age)].append(win)
+    return out
+
+
+async def run_m4age_replay(context):
+    """One-off TEST, runs once (remembered in app_push_state): 4-hour manipulation alone, no age limit vs the last 3 / 6 / 12 candles. Saves to mlema_replay. Does not touch live trading."""
+    if await asyncio.to_thread(_napp_state_get, "m4age_replay_done"):
+        return
+    await asyncio.to_thread(_napp_state_set, "m4age_replay_done", "1")
+    print("[M4 AGE REPLAY] starting", flush=True)
+    ages = [None, 12, 6, 3]
+    tot = {str(a): [0, 0] for a in ages}
+    per, notes = {}, []
+    for k in FX_SCAN_KEYS:
+        try:
+            cfg = PAIR_CONFIG[k]
+            h1 = await asyncio.to_thread(get_cached_candles, k, cfg, "1h", outputsize=1000, force_fresh=True)
+            h4 = await asyncio.to_thread(get_cached_candles, k, cfg, "4h", outputsize=1000, force_fresh=True)
+            if h1 and h4 and len(h1) > 100 and len(h4) > 20:
+                r = await asyncio.to_thread(_m4age_walk, h1[:-1], h4[:-1], ages)
+                if r:
+                    per[k] = {a: [len(v), sum(1 for x in v if x)] for a, v in r.items()}
+                    for a, v in r.items():
+                        tot[a][0] += len(v)
+                        tot[a][1] += sum(1 for x in v if x)
+                    notes.append(f"{k}: {len(h1)} 1h / {len(h4)} 4h candles")
+                    await asyncio.sleep(2)
+                    continue
+            notes.append(f"{k}: no data")
+        except Exception as e:
+            notes.append(f"{k}: {type(e).__name__} {str(e)[:60]}")
+        await asyncio.sleep(2)
+    summ = {"test": "4-hour manipulation alone by age: [trades, wins]; keys: None=no limit, 12/6/3 = last N four-hour candles; entry at the 1h bar open, stop 1.5 ATR, target 3 ATR, 24h max, one trade at a time",
+            "total": {("no limit" if a == "None" else a): v for a, v in tot.items()}, "per_pair": per, "notes": notes}
+    try:
+        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mlema_replay", headers=sb_headers(),
+                                                      json={"note": "4H manipulation age replay", "summary": summ}, timeout=15))
+    except Exception as e:
+        print(f"[M4 AGE REPLAY] save failed: {e}", flush=True)
+    print("[M4 AGE REPLAY] done " + json.dumps(summ["total"]), flush=True)
+
+
+
 async def run_m4_replay(context):
     """One-off TEST (M4_REPLAY=1): the 4-hour manipulation on its own. Saves to mlema_replay. Does not touch live trading."""
     print("[M4 REPLAY] starting", flush=True)
@@ -42457,6 +42545,7 @@ def main():
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")
     if os.getenv("MLZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_mlzone_replay, when=150, name="mlzone_replay")
+    job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

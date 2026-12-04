@@ -11841,14 +11841,14 @@ async def nexora_app_prop_config_handler(request):
         elif mode in ("follow_channel", "copy_channel"):
             fields.update({"bot_choice": mode, "pair_choice": None})
         else:
-            return bad("Pick how Nexora should trade.")
+            return bad("Pick how SpiritFX Academy should trade.")
         for key, col in (("sl_pips", "sl_override_pips"), ("tp_pips", "tp_override_pips")):
             if body.get(key) in (None, "", 0):
                 fields[col] = None
                 continue
             v = _napp_exness_num(body, key, NAPP_EXNESS_PIPS_MIN, NAPP_EXNESS_PIPS_MAX, 1)
             if v is None:
-                return bad(f"Stop loss and take profit must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g} pips, or empty to use Nexora's own.")
+                return bad(f"Stop loss and take profit must be {NAPP_EXNESS_PIPS_MIN:g} to {NAPP_EXNESS_PIPS_MAX:g} pips, or empty to use the automatic ones.")
             fields[col] = v
         if fields.get("bot_choice") in SC_MODES:
             if fields.get("tp_override_pips") is not None:

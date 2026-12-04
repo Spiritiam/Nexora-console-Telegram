@@ -9312,6 +9312,10 @@ async def _napp_choice_defs():
                 blocks += pg["blocks"]
     if isinstance(cfg.get("home_blocks"), list):
         blocks += cfg["home_blocks"]
+    if isinstance(cfg.get("slots"), dict):
+        for sl in cfg["slots"].values():
+            if isinstance(sl, list):
+                blocks += sl
     defs = {}
     for b in blocks:
         if not isinstance(b, dict) or not b.get("key"):

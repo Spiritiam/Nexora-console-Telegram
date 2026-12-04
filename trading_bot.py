@@ -5678,6 +5678,172 @@ async def run_manip6_charts(context):
     print("[MANIP6] done", flush=True)
 
 
+def _mt_hist_sync(pair_key, tf, days):
+    """TEST helper: Exness history for the last `days` days, paged (the API gives at most ~990 candles per request). Returns [(t,o,h,l,c)] oldest first."""
+    from urllib.parse import urlencode
+    broker = _exness_md_broker()
+    inst = _exness_md_instrument(broker, PAIR_CONFIG[pair_key]["mt5_symbol"])
+    secs = {"M15": 900, "H1": 3600, "H4": 14400}[tf]
+    now = datetime.now(timezone.utc)
+    start = now - timedelta(days=days)
+    cur_end = now + timedelta(seconds=secs)
+    seen = {}
+    while cur_end > start:
+        cur_start = max(start, cur_end - timedelta(seconds=secs * 960))
+        q = urlencode({"instrument": inst, "price_type": "bid", "timeframe": tf,
+                       "from": cur_start.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": cur_end.strftime("%Y-%m-%dT%H:%M:%SZ")})
+        _exmd_gate()
+        code, d = broker._call("GET", f"/v1/market-data/accounts/{broker.account_id}/candles?{q}")
+        if code != 200:
+            raise RuntimeError(f"HTTP {code} {str(d)[:100]}")
+        for r in (d.get("candles") or []):
+            t = _mlema_ts(r.get("time"))
+            if t is not None:
+                seen[t] = (t, float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"]))
+        cur_end = cur_start
+    return [seen[k] for k in sorted(seen)]
+
+
+def _mt_to_30m(m15):
+    g = {}
+    for c in m15:
+        g.setdefault(c[0] // 1800 * 1800, []).append(c)
+    out = []
+    for t in sorted(g):
+        v = g[t]
+        if len(v) == 2 and v[1][0] - v[0][0] == 900:
+            out.append((t, v[0][1], max(x[2] for x in v), min(x[3] for x in v), v[1][4]))
+    return out
+
+
+def _mt_sim(cs, i, d, u, model, secs):
+    """Entry at the close of candle i. Returns (result, units, exit_index). result: SL / TP2 / TP1 / BE / WIN / open."""
+    c = cs[i][4]
+    if model == "tp":
+        stage = 0
+        for j in range(i + 1, len(cs)):
+            best = (cs[j][2] - c) if d == 1 else (c - cs[j][3])
+            worst = (cs[j][3] - c) if d == 1 else (c - cs[j][2])
+            if stage == 0:
+                if worst <= -u:
+                    return "SL", -1.0, j
+                if best >= 2 * u:
+                    return "TP2", 1.5, j
+                if best >= u:
+                    stage = 1
+            else:
+                if worst <= 0:
+                    return "TP1", 0.5, j
+                if best >= 2 * u:
+                    return "TP2", 1.5, j
+        return ("TP1", 0.5, None) if stage else ("open", 0.0, None)
+    stop, bestp = -u, 0.0
+    for j in range(i + 1, len(cs)):
+        best = (cs[j][2] - c) if d == 1 else (c - cs[j][3])
+        worst = (cs[j][3] - c) if d == 1 else (c - cs[j][2])
+        if worst <= stop:
+            r = stop / u
+            return ("SL" if r < -0.001 else ("BE" if r < 0.001 else "WIN")), r, j
+        bestp = max(bestp, best)
+        if bestp >= u:
+            stop = max(stop, bestp - 0.5 * u)
+    return "open", 0.0, None
+
+
+def _mt_manips(cs, secs, session):
+    out = []
+    for i in range(1, len(cs)):
+        t, o, h, l, c = cs[i]
+        if t - cs[i - 1][0] > secs + 60:
+            continue
+        ph, pl = cs[i - 1][2], cs[i - 1][3]
+        if h > ph and c < ph and c < o:
+            d = -1
+        elif l < pl and c > pl and c > o:
+            d = 1
+        else:
+            continue
+        hr = datetime.utcfromtimestamp(t).hour
+        if session:
+            ok = (hr in (8, 12, 16)) if secs == 14400 else (8 <= hr < 20)
+            if not ok:
+                continue
+        out.append((i, d))
+    return out
+
+
+def _mt_compute(data):
+    """data: {(market, tf): candles}. Returns list of text lines."""
+    units = {"usoil": 0.50, "xauusd": 10.0, "btcusd": 500.0}
+    usd = {"usoil": 5.0, "xauusd": 10.0, "btcusd": 5.0}
+    names = {"usoil": "US Oil", "xauusd": "Gold", "btcusd": "BTC"}
+    secs_of = {"4h": 14400, "1h": 3600, "30m": 1800}
+    lines = []
+    for tf in ("4h", "1h", "30m"):
+        for k in ("usoil", "xauusd", "btcusd"):
+            cs = data.get((k, tf))
+            if not cs or len(cs) < 20:
+                lines.append(f"{tf} {names[k]}: no data")
+                continue
+            secs = secs_of[tf]
+            days = len({datetime.utcfromtimestamp(c[0]).strftime("%Y-%m-%d") for c in cs})
+            span = (cs[-1][0] - cs[0][0]) / 86400.0
+            for session in (False, True):
+                mk = _mt_manips(cs, secs, session)
+                buys = sum(1 for _, d in mk if d == 1)
+                head = (f"{tf} {names[k]} ({'only ' + ('08/12/16 UTC candles' if tf == '4h' else '08-20 UTC') if session else 'every manipulation'}): "
+                        f"data {span:.0f} days; {len(mk)} manipulations ({buys} buy, {len(mk) - buys} sell) = {len(mk) / max(days, 1):.1f} per trading day")
+                parts = [head]
+                for model, label in (("tp", "TP1/TP2"), ("trail", "scalper trailing")):
+                    busy = 0
+                    cnt = {}
+                    tot = 0.0
+                    for i, d in mk:
+                        if cs[i][0] + secs < busy:
+                            continue
+                        res, un, j = _mt_sim(cs, i, d, units[k], model, secs)
+                        busy = (cs[j][0] + secs) if j is not None else 1 << 60
+                        cnt[res] = cnt.get(res, 0) + 1
+                        tot += un
+                    n = sum(cnt.values())
+                    lost = cnt.get("SL", 0)
+                    won = cnt.get("TP2", 0) + cnt.get("TP1", 0) + cnt.get("WIN", 0)
+                    be = cnt.get("BE", 0)
+                    run = cnt.get("open", 0)
+                    fin = max(n - run, 1)
+                    parts.append(f"   {label}, one trade at a time: {n} trades, lost {lost}, won {won}, back to entry (0) {be}, running {run}; "
+                                 f"won {100.0 * won / fin:.0f}% of finished; money {tot:+.1f} stops = {tot * usd[k]:+.0f} dollars on 0.01 lot")
+                lines.append("\n".join(parts))
+    return lines
+
+
+async def run_manip_tf_test(context):
+    """One-off TEST (no live change): how often a manipulation happens (4h, 1h, 30m) on oil, gold, BTC over the last 90 days, and how following each
+    fares with (a) stop 1 unit / TP1 1 unit half closes + stop to entry / TP2 2 units and (b) the Aggressive Scalper trailing (stop 1 unit, at +1 unit the stop
+    follows 0.5 unit behind). One trade at a time per market, like the bot. Result: admin DM + log lines."""
+    if await asyncio.to_thread(_napp_state_get, "manipT_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "manipT_done_1", "1")
+    data, notes = {}, []
+    for k in ("usoil", "xauusd", "btcusd"):
+        for tf, src in (("4h", "H4"), ("1h", "H1"), ("30m", "M15")):
+            try:
+                rows = await asyncio.to_thread(_mt_hist_sync, k, src, 90)
+                data[(k, tf)] = _mt_to_30m(rows) if tf == "30m" else rows
+            except Exception as e:
+                notes.append(f"{k} {tf}: {type(e).__name__} {str(e)[:80]}")
+    try:
+        lines = await asyncio.to_thread(_mt_compute, data)
+        for ln in lines + notes:
+            print("[MANIPT] " + ln.replace("\n", " || "), flush=True)
+        for tf in ("4h", "1h", "30m"):
+            blk = [x for x in lines if x.startswith(tf + " ")]
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"Manipulation test, {tf}, last 90 days (Exness candles)\n\n" + "\n\n".join(blk))[:4000])
+        print("[MANIPT] done", flush=True)
+    except Exception as e:
+        print(f"[MANIPT] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_m4age_replay(context):
     """One-off TEST, runs once (remembered in app_push_state): 4-hour manipulation alone, no age limit vs the last 3 / 6 / 12 candles. Saves to mlema_replay. Does not touch live trading."""
     if await asyncio.to_thread(_napp_state_get, "m4age_replay_done"):
@@ -43037,6 +43203,7 @@ def main():
     job_queue.run_repeating(run_tp1_picture_recovery, interval=300, first=150, name="tp1_picture_recovery")
     job_queue.run_once(run_m4age_replay, when=200, name="m4age_replay")
     job_queue.run_once(run_manip_map, when=210, name="manip_map")  # one-off chart for the admin
+    job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
     if os.getenv("M4_REPLAY", "0") == "1":

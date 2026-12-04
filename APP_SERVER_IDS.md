@@ -1,0 +1,74 @@
+# Server-controllable parts of the SpiritFX Academy app
+
+Section ids (hide or restyle through app_config sections.<id>):
+
+- ai.chip1
+- ai.chip2
+- ai.header
+- ai.input
+- ai.prices
+- ai.tile1
+- ai.tile2
+- ai.tile3
+- ai.tile4
+- autosheet.bots
+- autosheet.opt.bot
+- autosheet.opt.copy_channel
+- autosheet.opt.follow_channel
+- autosheet.pairs
+- autosheet.save
+- autotrade.header
+- autotrade.steps
+- copytrading.account_settings
+- copytrading.adjust_lot_size
+- copytrading.connect_trading_account
+- copytrading.trading_accounts
+- copytrading_signals.filter_bar
+- copytrading_signals.page_header
+- course.all_lessons
+- course_list.choose_a_tutor
+- create_forex_account.come_back_to
+- create_forex_account.forex
+- deriv.how
+- deriv.risk
+- exness.how
+- exness.risk
+- forex_class.beginner
+- forex_class_lesson.carousel_slider
+- forex_class_lesson.visual_learning_aids
+- home.lesson1
+- home.lesson2
+- home.lesson3
+- home.stat_academy
+- home.stat_active
+- home.stat_rr
+- home.stat_winrate
+- leaderboard.community_participation
+- leaderboard.complete_a_lesson
+- leaderboard.daily_login_streak
+- leaderboard.log_a_trade
+- leaderboard.pass_a_quiz
+- menu.account
+- menu.certification
+- menu.dark_mode
+- menu.delete_account
+- more.appearance
+- more.header
+- new_signal.aud_usd
+- new_signal.eur_jpy
+- new_signal.filter_bar
+- new_signal.gbp_jpy
+- new_signal.stats_grid
+- notifications.big_news_alerts
+- notifications.learning_tips
+- notifications.signal_alerts
+- performance_analytics.best_pair
+- primexbt.how
+- primexbt.risk
+- prop.how
+- prop.risk
+- signals.filter_bar
+- signals.page_header
+- signals.stats_grid
+
+Pause a whole page: features.<key>.enabled=false for keys:

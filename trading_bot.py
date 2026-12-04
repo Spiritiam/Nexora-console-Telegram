@@ -7670,7 +7670,10 @@ async def _sc_tick_one(context, account):
             if account["bot_choice"] == "flip_sr":
                 _s2, _t2 = apply_sltp_override(account, pair_key, direction, _e, _s, float(_srow["take_profit"]))
                 sl, _tp_order = round(float(_s2), decimals), round(float(_t2), decimals)
-                if (direction == "BUY" and not (sl < fill < _tp_order)) or (direction == "SELL" and not (_tp_order < fill < sl)):
+                if _srow.get("source") == "m4":
+                    # Dec 4: manipulation entries are only the trigger. Flip keeps its own exits: its own stop, no fixed take profit (protect + trail + layers).
+                    _tp_order = None
+                elif (direction == "BUY" and not (sl < fill < _tp_order)) or (direction == "SELL" and not (_tp_order < fill < sl)):
                     print(f"[SC] signal {_srow['id']} {pair_key} skipped for {user_id}: price is no longer between its stop and TP2", flush=True)
                     st["phase"] = "arm"
                     return

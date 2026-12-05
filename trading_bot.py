@@ -33553,6 +33553,24 @@ async def run_oil_tp1_channels_once(context):
         print(f"[RESULT PIC] one-off oil TP1 failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
 
 
+async def run_btc_tp1_channels_once(context):
+    """One-off (Dec 5, Henry): post the TP1 picture of scheduled BTCUSD SELL 22289 to the 3 channels as a reply under the signal."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "btc_tp1_chan_22289"):
+            return
+        await asyncio.to_thread(_napp_state_set, "btc_tp1_chan_22289", "1")
+        sid = 22289
+        rows = await asyncio.to_thread(
+            lambda: requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=*", headers=sb_headers(), timeout=10).json())
+        sig = rows[0]
+        candles = await asyncio.to_thread(get_cached_candles, "btcusd", PAIR_CONFIG["btcusd"], "5min", outputsize=300, force_fresh=True)
+        ok = await _send_signal_result_picture(sig, candles, datetime.utcnow() + timedelta(minutes=5), "TP1", skip_admin=True, force_channels=True)
+        print(f"[RESULT PIC] one-off BTC TP1 to channels: {ok}", flush=True)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=("\u2705 BTCUSD TP1 picture posted to the 3 channels." if ok else "\u26a0\ufe0f BTCUSD TP1 picture could not be posted to the channels, check the logs."))
+    except Exception as e:
+        print(f"[RESULT PIC] one-off BTC TP1 failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
+
+
 async def run_deriv_chart_preview_once(context):
     """One-off (Dec 5, Henry): draw the chart of the 07:00 UTC R100 scheduled SELL the way Forex charts are drawn and DM it to him only."""
     try:
@@ -43858,6 +43876,7 @@ def main():
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
+    job_queue.run_once(run_btc_tp1_channels_once, when=50, name="btc_tp1_channels_once")
     job_queue.run_once(run_deriv_chart_preview_once, when=60, name="deriv_chart_preview_once")
     job_queue.run_once(run_deriv_r100_to_app_once, when=90, name="deriv_r100_app_once")
     job_queue.run_once(run_r100_caption_edit_once, when=75, name="r100_caption_edit_once")

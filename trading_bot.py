@@ -33603,6 +33603,65 @@ async def run_deriv_r100_to_app_once(context):
         print(f"[DERIV APP] one-off failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
 
 
+async def run_r100_caption_edit_once(context):
+    """One-off (Dec 5, Henry): edit the text of the 07:00 UTC R100 BUY in the 3 channels to the new short wording (no delete, no repost)."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "r100_caption_edit_1"):
+            return
+        await asyncio.to_thread(_napp_state_set, "r100_caption_edit_1", "1")
+        bot = _app_instance.bot
+        rows = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/channel_signal_context_db?index_key=eq.r100&updated_at=gte.2026-12-05T06:55:00&updated_at=lte.2026-12-05T07:05:00&select=signal_key&order=updated_at.desc&limit=1",
+            headers=sb_headers(), timeout=10).json())
+        key = rows[0]["signal_key"] if isinstance(rows, list) and rows else None
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("\U0001F3AF Trade This Signal", url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{key}")]]) if key else None
+        new_caption = (
+            "\U0001F7E2 <b>BUY Volatility 100 Index</b> \u26a1\n"
+            "Backed by: 4-hour manipulation\n\n"
+            "<b>Entry Price:</b> 432.94\n"
+            "<b>SL:</b> 421.70 | <b>TP:</b> 455.42\n\n"
+            f"<b>Suggested:</b> ${DEFAULT_SYNTHETIC_STAKE} stake <i>(adjust before confirming)</i>\n\n"
+            f"{SIGNAL_QUOTE_SYNTH}"
+        )
+        starts = {}
+        for cid in (CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID):
+            rr = await asyncio.to_thread(lambda c=cid: requests.get(
+                f"{SUPABASE_URL}/rest/v1/channel_messages?chat_id=eq.{c}&select=message_id&order=message_id.desc&limit=1",
+                headers=sb_headers(), timeout=10).json())
+            starts[cid] = int(rr[0]["message_id"]) if isinstance(rr, list) and rr else 0
+        report = []
+        for cid, base in starts.items():
+            found = None
+            for mid in range(base + 1, base + 200):
+                try:
+                    fm = await bot.forward_message(chat_id=int(ADMIN_USER_ID), from_chat_id=cid, message_id=mid)
+                except Exception:
+                    await asyncio.sleep(0.04)
+                    continue
+                try:
+                    await bot.delete_message(chat_id=int(ADMIN_USER_ID), message_id=fm.message_id)
+                except Exception:
+                    pass
+                cap = fm.caption or ""
+                if "432.94" in cap and "Volatility 100" in cap:
+                    found = mid
+                    break
+                await asyncio.sleep(0.04)
+            if not found:
+                report.append(f"{cid}: signal not found")
+                continue
+            try:
+                await bot.edit_message_caption(chat_id=cid, message_id=found, caption=new_caption, parse_mode=ParseMode.HTML, reply_markup=markup)
+                await asyncio.to_thread(log_channel_message, 22256, cid, found)
+                report.append(f"{cid}: edited (msg {found})")
+            except Exception as e:
+                report.append(f"{cid}: edit failed {type(e).__name__}: {str(e)[:80]}")
+        print(f"[R100 EDIT] {report}", flush=True)
+        await bot.send_message(chat_id=int(ADMIN_USER_ID), text="R100 text edit:\n" + "\n".join(report) + ("\n(button kept)" if markup else "\n(no button key found)"))
+    except Exception as e:
+        print(f"[R100 EDIT] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -43769,6 +43828,7 @@ def main():
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
     job_queue.run_once(run_deriv_chart_preview_once, when=60, name="deriv_chart_preview_once")
     job_queue.run_once(run_deriv_r100_to_app_once, when=90, name="deriv_r100_app_once")
+    job_queue.run_once(run_r100_caption_edit_once, when=75, name="r100_caption_edit_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin

@@ -10715,7 +10715,8 @@ def _napp_float(v):
 def _napp_lookup_tp1(pair_key, entry, sl, tp):
     """TP1 of the signal that has these levels (the app only sends entry / SL / TP2), or None."""
     try:
-        name = (PAIR_CONFIG.get(pair_key) or SYNTHETIC_CONFIG.get(pair_key) or {}).get("pair_name")
+        _pc = PAIR_CONFIG.get(pair_key) or SYNTHETIC_CONFIG.get(pair_key) or {}
+        name = _pc.get("pair_name") or _pc.get("display")
         if not name:
             return None
         tol = abs(tp - entry) * 0.002 + 1e-9
@@ -10735,7 +10736,8 @@ def _napp_lookup_tp1(pair_key, entry, sl, tp):
 def _napp_lookup_signal(pair_key, entry, sl, tp):
     """The signal_log row with these levels (the app only sends pair, entry, SL, TP2), or None."""
     try:
-        name = (PAIR_CONFIG.get(pair_key) or SYNTHETIC_CONFIG.get(pair_key) or {}).get("pair_name")
+        _pc = PAIR_CONFIG.get(pair_key) or SYNTHETIC_CONFIG.get(pair_key) or {}
+        name = _pc.get("pair_name") or _pc.get("display")
         if not name:
             return None
         tol = abs(tp - entry) * 0.002 + 1e-9

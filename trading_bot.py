@@ -33678,6 +33678,22 @@ async def run_android_update_push_once(context):
         print(f"[ANDROID UPDATE PUSH] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
 
 
+async def run_android_update_push_again_once(context):
+    """One-off (Dec 5, Henry): same Android 'update available' notification, sent again so he can see it on his phone."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "android_update_push_2"):
+            return
+        await asyncio.to_thread(_napp_state_set, "android_update_push_2", "1")
+        n = await asyncio.to_thread(
+            _napp_push_broadcast_sync, "tips", "SpiritFX Academy update",
+            "A new version is out. Open Google Play and tap Update to get the latest features and fixes.",
+            {"type": "app_update"}, "android")
+        print(f"[ANDROID UPDATE PUSH 2] sent to {n} phones", flush=True)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"Android update notification sent again to {n} phones.")
+    except Exception as e:
+        print(f"[ANDROID UPDATE PUSH 2] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -43846,6 +43862,7 @@ def main():
     job_queue.run_once(run_deriv_r100_to_app_once, when=90, name="deriv_r100_app_once")
     job_queue.run_once(run_r100_caption_edit_once, when=75, name="r100_caption_edit_once")
     job_queue.run_once(run_android_update_push_once, when=100, name="android_update_push_once")
+    job_queue.run_once(run_android_update_push_again_once, when=110, name="android_update_push_again_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin

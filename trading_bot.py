@@ -10279,7 +10279,7 @@ _APP_CONFIG_DEFAULT = {
                    "max_shows": 3, "gap_days": 3},
         "popup": {"enabled": True, "button": "Claim the bonus", "dismiss": "Not now",
                   "only": "100%", "title": "100% deposit bonus",
-                  "line": "Open your PrimeXBT account with code spirit100 and get a 100% margin deposit bonus on eligible deposits. Terms apply.",
+                  "line": "Open your PrimeXBT account with code spirit100 and get a 100% deposit bonus on eligible deposits. Terms apply.",
                   "footnote": "Partner offer. Trading involves risk.", "max_per_week": 3, "min_gap_hours": 24},
         "edu": {"enabled": True, "button": "View offer"},
     },

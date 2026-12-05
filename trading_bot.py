@@ -33550,6 +33550,35 @@ async def run_oil_tp1_channels_once(context):
         print(f"[RESULT PIC] one-off oil TP1 failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
 
 
+async def run_deriv_chart_preview_once(context):
+    """One-off (Dec 5, Henry): draw the chart of the 07:00 UTC R100 scheduled SELL the way Forex charts are drawn and DM it to him only."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "deriv_chart_preview_1"):
+            return
+        await asyncio.to_thread(_napp_state_set, "deriv_chart_preview_1", "1")
+        cfg = SYNTHETIC_CONFIG["r100"]
+        t_end = int(datetime(2026, 12, 5, 7, 0, 0).replace(tzinfo=timezone.utc).timestamp())
+        c5 = await get_cached_synthetic_candles("r100", cfg["symbol"], "5m", 300, 1200)
+        keep = [c for c in (c5 or []) if c.get("time") and c["time"] <= t_end]
+        if len(keep) < 110:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"Deriv chart preview: not enough candles ({len(keep)}).")
+            return
+        path = os.path.join(CHART_OUTPUT_DIR, f"deriv_preview_{int(time.time())}.png")
+        ok = await asyncio.to_thread(generate_signal_chart, cfg["display"], "Momentum", "SELL", keep, 432.11, 438.59165, 419.1467, path, show_emas=True)
+        if not ok:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text="Deriv chart preview: chart could not be drawn.")
+            return
+        with open(path, "rb") as fh:
+            await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption="Preview only (not posted anywhere): Volatility 100 Index SELL, Entry 432.11, SL 438.59, TP 419.15 - drawn the same way as a Forex signal.")
+        print("[DERIV PREVIEW] sent", flush=True)
+    except Exception as e:
+        print(f"[DERIV PREVIEW] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+        try:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"Deriv chart preview failed: {type(e).__name__}")
+        except Exception:
+            pass
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -43593,6 +43622,7 @@ def main():
     job_queue.run_once(run_manip_tf_test, when=260, name="manip_tf_test")  # one-off test for the admin
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
+    job_queue.run_once(run_deriv_chart_preview_once, when=60, name="deriv_chart_preview_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin

@@ -15026,7 +15026,7 @@ def notify_spiritfx(event, signal):
     threading.Thread(target=_send, daemon=True).start()
 
 
-def log_signal(signal_data, source="scheduled"):
+def log_signal(signal_data, source="scheduled", posted_at=None):
     try:
         url = f"{SUPABASE_URL}/rest/v1/signal_log"
         payload = {
@@ -15039,7 +15039,7 @@ def log_signal(signal_data, source="scheduled"):
             # older rows and any signal without TP1 are unaffected. The
             # SpiritFX app webhook below deliberately does NOT send it.
             "tp1": signal_data.get("tp1"),
-            "posted_at": datetime.utcnow().isoformat(),
+            "posted_at": posted_at or datetime.utcnow().isoformat(),
             "status": "OPEN",
             # Per-strategy performance tracking - see signal_data's own
             # comment for why this was added.
@@ -33579,6 +33579,27 @@ async def run_deriv_chart_preview_once(context):
             pass
 
 
+async def run_deriv_r100_to_app_once(context):
+    """One-off (Dec 5, Henry): send the R100 BUY posted at 07:00 UTC to the SpiritFX app with the picture the channels got."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "deriv_r100_app_1"):
+            return
+        await asyncio.to_thread(_napp_state_set, "deriv_r100_app_1", "1")
+        sid = await asyncio.to_thread(log_signal, {
+            "pair_name": "Volatility 100 Index", "direction": "BUY", "entry_price": 432.94,
+            "stop_loss": 421.70, "take_profit": 455.42, "tp1": None, "agreeing_strategies": [], "confidence": None,
+        }, "scheduled", "2026-12-05T07:00:05")
+        if not sid:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text="R100 signal could not be saved for the app, check the logs.")
+            return
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "deriv_assets", "r100_20261205.jpg"), "rb") as fh:
+            m = await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption="The R100 BUY signal picture, now also in the SpiritFX app.")
+        await asyncio.to_thread(_patch_signal_sync, sid, {"chart_file_id": m.photo[-1].file_id})
+        print(f"[DERIV APP] R100 signal saved for the app as #{sid}", flush=True)
+    except Exception as e:
+        print(f"[DERIV APP] one-off failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -38948,6 +38969,25 @@ async def _post_synthetic_signal_for_index(bot, index_key):
     trade_context["index_key"] = index_key
     channel_signal_context[signal_key] = trade_context
 
+    # Scheduled Deriv signal is also saved in the main signals list, exactly like a Forex one, so the
+    # SpiritFX app gets it (with the same picture) and the TP / SL pictures can be made later.
+    deriv_sig_id = None
+    _dfid_saved = False
+    try:
+        if all(trade_context.get(k) is not None for k in ("entry_price", "sl_price", "tp_price")):
+            deriv_sig_id = await asyncio.to_thread(log_signal, {
+                "pair_name": trade_context.get("display"),
+                "direction": trade_context.get("direction"),
+                "entry_price": trade_context["entry_price"],
+                "stop_loss": trade_context["sl_price"],
+                "take_profit": trade_context["tp_price"],
+                "tp1": None,
+                "agreeing_strategies": [],
+                "confidence": None,
+            })
+    except Exception as _de:
+        print(f"[AUTO SYNTH] signal_log save failed: {type(_de).__name__}: {str(_de)[:100]}")
+
     ic_signal_message_id = None
     for channel_id in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
         try:
@@ -38965,6 +39005,14 @@ async def _post_synthetic_signal_for_index(bot, index_key):
             )
             if str(channel_id) == str(CHANNEL_2_ID):
                 ic_signal_message_id = sent_synth.message_id
+            if deriv_sig_id:
+                try:
+                    log_channel_message(deriv_sig_id, sent_synth.chat_id, sent_synth.message_id)
+                    if sent_synth.photo and not _dfid_saved:
+                        _dfid_saved = True
+                        await asyncio.to_thread(_patch_signal_sync, deriv_sig_id, {"chart_file_id": sent_synth.photo[-1].file_id})
+                except Exception as _de:
+                    print(f"[AUTO SYNTH] app save failed: {type(_de).__name__}")
             print(f"[AUTO SYNTH] ✅ {index_key.upper()} posted to {channel_id}")
         except Exception as e:
             print(f"[AUTO SYNTH] ❌ Failed for {channel_id}: {e}")
@@ -41990,8 +42038,102 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         return False
 
 
+def _deriv_index_for_pair(pair_name):
+    return next((k for k, c in SYNTHETIC_CONFIG.items() if c.get("display") == pair_name), None)
+
+
+async def _send_deriv_result_picture(sig, idx, candles, upto_t, label):
+    """TP / SL picture for a scheduled Deriv signal, drawn exactly like the Forex ones.
+    TP: sent to the admin, to the 3 channels as a reply under the signal, and saved for the app.
+    SL: admin and app only (same as Forex)."""
+    if not (ADMIN_USER_ID and _app_instance):
+        return False
+    try:
+        cfg = SYNTHETIC_CONFIG[idx]
+        posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        keep = _result_picture_candles(candles, posted, upto_t)
+        if not keep or len(keep) < 8:
+            return False
+        path = os.path.join(CHART_OUTPUT_DIR, f"result_{sig['id']}_{label}_{int(time.time())}.png")
+        entry, sl, tp = float(sig["entry_price"]), float(sig["stop_loss"]), float(sig["take_profit"])
+        ok = await asyncio.to_thread(
+            generate_signal_chart, cfg["display"], "Momentum", sig.get("direction"), keep,
+            entry, sl, tp, path, max(45, len(keep)), False, None, False, f"{label} HIT", zone_from=posted,
+        )
+        if not ok or not os.path.exists(path):
+            return False
+        _mark = "\u274c" if label == "SL" else "\u2705"
+        _lvl = sig["stop_loss"] if label == "SL" else sig["take_profit"]
+        caption = f"{_mark} {label} hit \u2014 {sig.get('pair_name')} {sig.get('direction')}\nEntry {sig['entry_price']}  \u2022  {label} {_lvl}"
+        _fid = None
+        with open(path, "rb") as fh:
+            _adm = await _app_instance.bot.send_photo(chat_id=int(ADMIN_USER_ID), photo=fh, caption=caption)
+        try:
+            _fid = _adm.photo[-1].file_id
+        except Exception:
+            pass
+        if label == "TP":
+            from telegram import ReplyParameters as _RP
+            for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, sig["id"]):
+                try:
+                    try:
+                        with open(path, "rb") as fh2:
+                            _sent = await _app_instance.bot.send_photo(
+                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
+                    except Exception:
+                        with open(path, "rb") as fh2:
+                            _sent = await _app_instance.bot.send_photo(
+                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                reply_to_message_id=_mid, allow_sending_without_reply=True)
+                    _fid = _sent.photo[-1].file_id
+                    print(f"[DERIV RESULT] {sig['id']} TP posted to {_cid}", flush=True)
+                except Exception as _e:
+                    print(f"[DERIV RESULT] {sig['id']} TP channel {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+        if _fid:
+            await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid})
+        try:
+            os.remove(path)
+        except Exception:
+            pass
+        return True
+    except Exception as e:
+        print(f"[DERIV RESULT] picture failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
+        return False
+
+
+async def _check_deriv_signal_by_candles(sig, idx):
+    """Watches one scheduled Deriv signal with fresh 5-minute candles and sends the TP / SL picture."""
+    try:
+        posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+    except Exception:
+        return True
+    if datetime.utcnow() - posted > timedelta(hours=72):
+        return True
+    cfg = SYNTHETIC_CONFIG[idx]
+    candles = await deriv_get_candles(cfg["symbol"], 300, 1000)
+    if not candles or len(candles) < 20:
+        return True
+    res = _walk_signal_candles(sig, candles)
+    if not res or not res.get("final"):
+        return True
+    sid = sig["id"]
+    if res["final"] == "SL":
+        await _send_deriv_result_picture(sig, idx, candles, res["final_t"] + timedelta(minutes=5), "SL")
+        await asyncio.to_thread(_patch_signal_sync, sid, {"tp_detail": "SL"})
+        update_signal_status(sid, "SL_HIT", sig.get("source"))
+    else:
+        await _send_deriv_result_picture(sig, idx, candles, res["final_t"] + timedelta(minutes=5), "TP")
+        await asyncio.to_thread(_patch_signal_sync, sid, {"tp_detail": "TP2", "be_done": True})
+        update_signal_status(sid, "TP_HIT", sig.get("source"))
+    return True
+
+
 async def _check_signal_by_candles(sig):
     """True when the signal was handled from 5-minute candles (so the old price check is skipped)."""
+    _didx = _deriv_index_for_pair(sig.get("pair_name"))
+    if _didx:
+        return await _check_deriv_signal_by_candles(sig, _didx)
     try:
         posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
     except Exception:
@@ -43623,6 +43765,7 @@ def main():
     job_queue.run_once(run_manip_deriv_test, when=300, name="manip_deriv_test")  # one-off Deriv test for the admin
     job_queue.run_once(run_oil_tp1_channels_once, when=45, name="oil_tp1_channels_once")
     job_queue.run_once(run_deriv_chart_preview_once, when=60, name="deriv_chart_preview_once")
+    job_queue.run_once(run_deriv_r100_to_app_once, when=90, name="deriv_r100_app_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin

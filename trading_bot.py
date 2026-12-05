@@ -13245,13 +13245,13 @@ def _napp_push_split(text):
 _NAPP_PUSH_SIGNAL_SEEN = set()
 
 
-def _napp_push_broadcast_sync(kind, title, body, data):
+def _napp_push_broadcast_sync(kind, title, body, data, platform=None):
     """kind: 'signals' or 'tips'. Sends to every phone whose owner has that switch on."""
     creds, project = _napp_fcm_load()
     if not creds or not project:
         return 0
     col = {"signals": "signals_on", "tips": "tips_on", "news": "news_on"}.get(kind, "tips_on")
-    flt = f"{col}=eq.true&"
+    flt = f"{col}=eq.true&" + (f"platform=eq.{platform}&" if platform else "")
     try:
         rows = requests.get(f"{SUPABASE_URL}/rest/v1/app_push_tokens?{flt}select=fcm_token&limit=10000",
                             headers=sb_headers(), timeout=15).json()
@@ -33662,6 +33662,22 @@ async def run_r100_caption_edit_once(context):
         print(f"[R100 EDIT] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
 
 
+async def run_android_update_push_once(context):
+    """One-off (Dec 5, Henry): tell every Android phone registered for push that a new SpiritFX Academy version is on Google Play."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "android_update_push_1"):
+            return
+        await asyncio.to_thread(_napp_state_set, "android_update_push_1", "1")
+        n = await asyncio.to_thread(
+            _napp_push_broadcast_sync, "tips", "SpiritFX Academy update",
+            "A new version is out. Open Google Play and tap Update to get the latest features and fixes.",
+            {"type": "app_update"}, "android")
+        print(f"[ANDROID UPDATE PUSH] sent to {n} phones", flush=True)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"Android update notification sent to {n} phones.")
+    except Exception as e:
+        print(f"[ANDROID UPDATE PUSH] failed: {type(e).__name__}: {str(e)[:160]}", flush=True)
+
+
 async def run_tp1_picture_recovery(context):
     """Safety net: a TP1 picture lost mid-way (for example the bot restarted while it waited for the candles)
     is made again. Only scheduled / test signals of the last 30 hours that reached TP1 but have no TP1 picture
@@ -43829,6 +43845,7 @@ def main():
     job_queue.run_once(run_deriv_chart_preview_once, when=60, name="deriv_chart_preview_once")
     job_queue.run_once(run_deriv_r100_to_app_once, when=90, name="deriv_r100_app_once")
     job_queue.run_once(run_r100_caption_edit_once, when=75, name="r100_caption_edit_once")
+    job_queue.run_once(run_android_update_push_once, when=100, name="android_update_push_once")
     job_queue.run_once(run_manip_count, when=70, name="manip_count")
     job_queue.run_once(run_manip_age_test, when=130, name="manip_age_test")
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin

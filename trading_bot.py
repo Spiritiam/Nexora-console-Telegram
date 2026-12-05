@@ -19100,9 +19100,10 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             f"<b>SL:</b> {sl_price:.2f} | <b>TP:</b> {tp_price:.2f}\n\n"
         )
 
+    _reason_line = re.sub(r"\s*\u2192\s*(?:BUY|SELL)\.?\s*$", "", str(_short_ml_reason(narrative)).strip())
     message = (
-        f"{emoji} <b>STRONG {direction} {config['display']}</b> ⚡\n\n"
-        f"{_short_ml_reason(narrative)}\n\n"
+        f"{emoji} <b>{direction} {config['display']}</b> ⚡\n"
+        f"{_reason_line}\n\n"
         f"{entry_sl_tp_block}"
         f"<b>Suggested:</b> ${DEFAULT_SYNTHETIC_STAKE} stake "
         f"<i>(adjust before confirming)</i>\n\n"

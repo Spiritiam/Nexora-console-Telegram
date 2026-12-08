@@ -10316,7 +10316,7 @@ _APP_CONFIG_DEFAULT = {
     # Onboarding photos: links key onb_photo_students_group, onb_photo_campus_group, onb_photo_stage_expo (full image URL).
     # Words in the app that can be changed here without a new app build (only on app versions that contain the matching code).
     "texts": {
-        "auto.size.risk_help": "Risk % sizes each trade from your balance and the stop loss. It is an estimate, and real risk can differ by instrument (gold and crypto in particular). Start low.",
+        "auto.size.risk_help": "Choose how much of your balance to risk on each trade. The bot sizes every trade so that, if it loses, you lose about this much. 1% of $1,000 is about $10. A higher % means bigger wins and bigger losses. Gold and crypto can lose slightly more, so start with 1%.",
         "auto.size.risk_warn": "High risk. Risking this much on every trade means a few losses in a row can wipe out a large part of your balance, and real risk can be higher on gold and crypto. Only use it if you understand and accept that risk.",
         "auto.size.lot_help": "Fixed lot means every trade uses the same size, whatever your balance is. A lot is the size of a trade: 0.01 is the smallest, and a bigger lot means bigger wins and bigger losses. For example, on gold, a 100-pip move is about $10 on 0.01 lot and about $100 on 0.1 lot. Start small.",
         "auto.size.lot_options": "0.01,0.02,0.05,0.10,0.20,0.50",

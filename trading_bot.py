@@ -40783,7 +40783,7 @@ def _inact_cfg():
             return default
     return {
         "enabled": os.getenv("INACTIVITY_ENFORCE", "1").strip().lower() in ("1", "true", "yes", "on"),
-        "days": _i("INACTIVITY_DAYS", 7),
+        "days": _i("INACTIVITY_DAYS", 3),   # Dec 8 (Henry): warn after 3 days without a trade, remove 2 days later
         "new_grace": _i("INACTIVITY_NEW_USER_GRACE_DAYS", 7),
         "warn_grace": _i("INACTIVITY_GRACE_AFTER_WARNING_DAYS", 2),
         "reverify_days": _i("REVERIFY_TRADE_DAYS", 14),

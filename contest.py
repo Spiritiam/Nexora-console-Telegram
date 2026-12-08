@@ -333,6 +333,25 @@ def state_sync(user_id=None):
                             "winners": [{k: x.get(k) for k in ("place", "prize", "name", "growth_pct")}
                                         for x in (w.get("winners") or [])]} for w in last]
     if user_id:
+        try:
+            row = _account_row_sync(user_id)
+            ref = (row or {}).get("metaapi_account_id")
+            out["steps"] = {"verified": _verified_sync(user_id),
+                            "connected": bool(ref and _d["is_exness"](ref)),
+                            "account_last4": str((row or {}).get("account_number") or "")[-4:]}
+            hist = _get(f"contest_entries?user_id=eq.{user_id}&select=week_start,growth_pct,lots,status&order=week_start.desc&limit=6")
+            wins = {}
+            if hist:
+                wk_rows = _get("contest_weeks?week_start=in.(" + ",".join(h["week_start"] for h in hist) + ")&select=week_start,status,winners")
+                for w in wk_rows:
+                    for x in (w.get("winners") or []):
+                        if str(x.get("user_id")) == str(user_id):
+                            wins[w["week_start"]] = x
+            out["history"] = [{"week_start": h["week_start"], "growth_pct": _num(h["growth_pct"]), "lots": round(_num(h["lots"]), 2),
+                               "place": (wins.get(h["week_start"]) or {}).get("place"), "prize": (wins.get(h["week_start"]) or {}).get("prize"),
+                               } for h in hist if h["week_start"] != ws.isoformat()]
+        except Exception as ex:
+            print(f"[CONTEST] user extras error {type(ex).__name__}: {ex}")
         mine = next((e for e in entries if e["user_id"] == user_id), None)
         out["joined"] = bool(mine)
         if mine:
@@ -388,56 +407,46 @@ async def state_handler(request):
         return web.json_response({"error": "server"}, status=503)
 
 
-PAGE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SpiritFX Weekly Trading Contest</title><style>
-*{box-sizing:border-box;margin:0;padding:0}body{background:#121416;color:#f2f3f1;font-family:"Helvetica Neue",Arial,sans-serif;line-height:1.4}
-.w{max-width:560px;margin:0 auto;padding:22px 18px 60px}.logo{font-weight:800;letter-spacing:1px;font-size:15px}.logo b:nth-child(2){color:#2fbf5b}.logo b:nth-child(3){color:#e0443a}
-.sub{color:#9aa0a6;font-size:14px}h1{font-size:30px;line-height:1.1;margin:8px 0 6px}
-.timer{display:flex;gap:8px;margin:18px 0}.timer div{flex:1;background:#1c1f22;border-radius:12px;padding:10px 0;text-align:center}
-.timer b{display:block;font-size:24px}.timer span{font-size:11px;color:#8a9097}
-.prize{display:flex;gap:10px}.p1,.p2{border-radius:18px;padding:16px 14px}.p1{flex:1.25;background:linear-gradient(160deg,#1f8f43,#14552a)}
-.p2{flex:1;background:#1c1f22;border:1px solid #2c3034}.rk{font-size:12px;letter-spacing:.5px;opacity:.85}.amt{font-size:46px;font-weight:800;line-height:1.05;margin-top:4px}
-.p2 .amt{font-size:36px;color:#dfe2dd}.tag{font-size:12px;margin-top:6px;opacity:.9}
-.rules{margin:18px 0;display:grid;gap:8px}.rule{display:flex;gap:10px;align-items:center;background:#181b1d;border-radius:12px;padding:11px 12px;font-size:14px}
-.dot{width:22px;height:22px;border-radius:50%;background:#2fbf5b;color:#06210f;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
-.btn{display:block;background:#2fbf5b;color:#06210f;text-align:center;font-weight:800;font-size:17px;padding:16px;border-radius:16px;text-decoration:none;margin:16px 0}
-h2{font-size:20px;margin:26px 0 10px}.row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;margin-bottom:6px;background:#181b1d}
-.n{width:26px;font-weight:800;font-size:16px;color:#8a9097}.nm{flex:1;font-size:15px;font-weight:600}.nm small{display:block;font-weight:400;color:#7d838a;font-size:11.5px}
-.g{font-weight:800;font-size:16px;color:#2fbf5b}.g.neg{color:#e0443a}.top1{background:linear-gradient(90deg,#17492a,#181b1d)}.top1 .n{color:#2fbf5b}.top2{background:linear-gradient(90deg,#26292c,#181b1d)}.top2 .n{color:#dfe2dd}
-.pz{font-size:11px;background:#2fbf5b;color:#06210f;border-radius:6px;padding:2px 6px;font-weight:800;margin-left:6px}.pz.s{background:#cfd3cc}
-.fine{font-size:11.5px;color:#767c82;text-align:center;margin-top:22px}
-</style></head><body><div class="w">
-<div class="logo"><b>SPIRIT</b><b>F</b><b>X</b></div>
-<div class="sub" id="wk">Weekly contest</div><h1>Weekly Trading Contest</h1>
-<div class="sub">Grow your Exness account the most this week.</div>
-<div class="timer"><div><b id="d">--</b><span>days</span></div><div><b id="h">--</b><span>hours</span></div><div><b id="m">--</b><span>min</span></div><div><b id="s">--</b><span>sec</span></div></div>
-<div class="prize"><div class="p1"><div class="rk">1st PLACE</div><div class="amt" id="p1">$100</div><div class="tag">paid in USDT</div></div>
-<div class="p2"><div class="rk">2nd PLACE</div><div class="amt" id="p2">$50</div></div></div>
-<div class="rules"><div class="rule"><span class="dot">✓</span>Free to enter</div>
-<div class="rule"><span class="dot">✓</span>Exness account opened through SpiritFX</div>
-<div class="rule"><span class="dot">✓</span><span id="r3">At least $100 in the account</span></div>
-<div class="rule"><span class="dot">✓</span>Ranked by account growth in %</div>
-<div class="rule"><span class="dot">✓</span><span id="r5">Trade at least 1 lot to be eligible for a prize</span></div></div>
-<a class="btn" href="__BOT__">Join this week's contest</a>
-<h2>Leaderboard</h2><div id="board"><div class="sub">Loading…</div></div>
-<h2>Past winners</h2><div id="past"><div class="sub">Loading…</div></div>
-<div class="fine">Official rules apply. Deposits and withdrawals do not count as growth. Apple is not a sponsor of this contest.</div>
-</div><script>
-let ends=null;function tick(){if(!ends)return;let s=Math.max(0,Math.floor((ends-Date.now())/1000));
-d.textContent=String(Math.floor(s/86400)).padStart(2,'0');h.textContent=String(Math.floor(s%86400/3600)).padStart(2,'0');
-m.textContent=String(Math.floor(s%3600/60)).padStart(2,'0');document.getElementById('s').textContent=String(s%60).padStart(2,'0')}
-const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-async function load(){try{const r=await fetch('/api/contest/state');const j=await r.json();if(j.error)throw 0;
-ends=new Date(j.ends_at).getTime();wk.textContent='Week of '+j.week_start;p1.textContent='$'+j.prize1;p2.textContent='$'+j.prize2;
-r3.textContent='At least $'+j.min_balance+' in the account';r5.textContent='Trade at least '+j.min_lots+' lot to be eligible for a prize';
-const b=j.board.filter(x=>!x.out);board.innerHTML=b.length?b.map(x=>`<div class="row ${x.prize_place==1?'top1':x.prize_place==2?'top2':''}"><span class="n">${x.rank}</span><span class="nm">${esc(x.name)}${x.prize_place?`<span class="pz ${x.prize_place==2?'s':''}">$${x.prize_place==1?j.prize1:j.prize2}</span>`:''}<small>${x.trades} trade${x.trades==1?'':'s'} · ${x.lots} lots</small></span><span class="g ${x.growth_pct<0?'neg':''}">${x.growth_pct>=0?'+':''}${x.growth_pct.toFixed(2)}%</span></div>`).join(''):'<div class="sub">Nobody has joined yet. Be the first!</div>';
-past.innerHTML=j.past_winners.length?j.past_winners.map(w=>`<div class="row"><span class="nm">Week of ${w.week_start}<small>${w.winners.length?w.winners.map(x=>`${x.place==1?'🥇':'🥈'} ${esc(x.name)} ${x.growth_pct>=0?'+':''}${x.growth_pct}%`).join(' · '):'No winner'}</small></span></div>`).join(''):'<div class="sub">The first winners will appear here on Monday.</div>'}catch(e){board.innerHTML='<div class="sub">Could not load. Refresh in a minute.</div>'}}
-load();setInterval(load,60000);setInterval(tick,1000);
-</script></body></html>"""
+_PAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "contest_page.html")
+LOGIN_URL = os.getenv("CONTEST_LOGIN_URL", "https://spiritfx.org/app-x/api/v1/academy/login")
+_login_hits = {}
+
+
+async def login_handler(request):
+    """Website login with the same SpiritFX account as the app. The password is only passed on to spiritfx.org
+    (never stored or logged); the browser keeps the returned token."""
+    ip = (request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote or "?")
+    now = time.time()
+    hits = [t for t in _login_hits.get(ip, []) if now - t < 60]
+    if len(hits) >= 8:
+        return web.json_response({"message": "Too many attempts. Wait a minute."}, status=429)
+    hits.append(now)
+    if len(_login_hits) > 3000:
+        _login_hits.clear()
+    _login_hits[ip] = hits
+    try:
+        body = await request.json()
+        alias, pwd = str(body.get("alias", ""))[:200], str(body.get("pwd", ""))[:200]
+    except Exception:
+        return web.json_response({"message": "Wrong email or password."}, status=400)
+    if not alias or not pwd:
+        return web.json_response({"message": "Enter your email and password."}, status=400)
+    try:
+        r = await asyncio.to_thread(lambda: requests.post(LOGIN_URL, json={"alias": alias, "pwd": pwd}, timeout=15))
+        j = r.json() if r.status_code == 200 else {}
+    except Exception as e:
+        print(f"[CONTEST] login proxy error {type(e).__name__}")
+        return web.json_response({"message": "Could not reach the login service. Try again."}, status=503)
+    tok = j.get("token") if isinstance(j, dict) else None
+    if tok:
+        return web.json_response({"token": tok})
+    return web.json_response({"message": "Wrong email or password."}, status=401)
 
 
 async def page_handler(request):
-    return web.Response(text=PAGE.replace("__BOT__", BOT_LINK), content_type="text/html",
+    with open(_PAGE_FILE, encoding="utf-8") as f:
+        page = f.read()
+    return web.Response(text=page.replace("__BOT__", BOT_LINK), content_type="text/html",
                         headers={"Cache-Control": "no-cache"})
 
 
@@ -445,6 +454,7 @@ def register(app, sb_headers, supabase_url, broker_fn, is_demo_fn, is_exness_fn)
     init(sb_headers, supabase_url, broker_fn, is_demo_fn, is_exness_fn)
     app.router.add_get("/contest", page_handler)
     app.router.add_get("/api/contest/state", state_handler)
+    app.router.add_post("/api/contest/login", login_handler)
 
 
 # --------------------------------------------------------------------------------------------

@@ -34822,6 +34822,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = str(update.message.from_user.id)
     username = update.message.from_user.username or "Trader"
 
+    # Arrived from the contest web page's "Join this week's contest" button (?start=contest)
+    if context.args and context.args[0] == "contest":
+        await contest_command(update, context)
+        return
+
     # Arrived here via the channel's "Trade This Signal" deep-link
     # button (?start=chantrade_<index_key>) rather than a plain /start.
     # This replaces the old callback_data version of this button, which

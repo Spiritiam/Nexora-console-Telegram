@@ -32,7 +32,7 @@ PRIZE2 = float(os.getenv("CONTEST_PRIZE2", "50"))
 JOIN_CLOSES_DAYS = float(os.getenv("CONTEST_JOIN_CLOSES_DAYS", "4"))   # Monday 00:00 + 4 days = Friday 00:00 UTC
 REFRESH_SECONDS = int(os.getenv("CONTEST_REFRESH_SECONDS", "600"))
 ENABLED = os.getenv("CONTEST_ENABLED", "1") != "0"
-BOT_LINK = os.getenv("CONTEST_BOT_LINK", "https://t.me/NexoraConsoleBot")
+BOT_LINK = os.getenv("CONTEST_BOT_LINK", "https://t.me/NexoraConsoleBot?start=contest")
 
 _d = {}   # dependencies given by trading_bot.register()
 

@@ -320,6 +320,11 @@ if SC_M4_ENTRY:
     for _k in ("ethusd", "eurjpy", "usdjpy"):
         SC_SIG_PAIRS["aggressive_scalper"].append(_k)
         SC_SIG_PAIRS["flip_sr"].append(_k)
+# Dec 8 (Henry): Aggressive Scalper and Account Flip no longer open NEW trades on gold (only Bitcoin and US Oil for now). Gold trades already open are still managed.
+# Env SC_NO_NEW_PAIRS (comma separated, empty = none) to change.
+SC_NO_NEW_PAIRS = [x.strip() for x in os.getenv("SC_NO_NEW_PAIRS", "xauusd").split(",") if x.strip()]
+for _bk in SC_SIG_PAIRS:
+    SC_SIG_PAIRS[_bk] = [_p for _p in SC_SIG_PAIRS[_bk] if _p not in SC_NO_NEW_PAIRS]
 SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))

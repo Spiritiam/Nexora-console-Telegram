@@ -40845,9 +40845,8 @@ def _inact_exempt_ids_sync():
     """Users who must never be touched: Exness Auto-Trade accounts and
     anyone with a successful payment on record."""
     ids = set()
-    for path in ("mt5_auto_trade_accounts?select=user_id",
-                 "korapay_transactions?status=eq.success&select=user_id",
-                 "nowpayments_transactions?processed=eq.true&select=user_id"):
+    # Dec 8 (Henry): old KoraPay / NowPayments payers are no longer exempt (payments are gone from the platform). Only auto trade accounts are.
+    for path in ("mt5_auto_trade_accounts?select=user_id",):
         r = requests.get(f"{SUPABASE_URL}/rest/v1/{path}&limit=10000",
                          headers=sb_headers(), timeout=20)
         if r.status_code != 200:

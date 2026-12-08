@@ -40945,6 +40945,8 @@ async def run_inactivity_cycle(bot, dry=False, report_chat_id=None):
         uid = str(u.get("user_id"))
         if uid in exempt:
             continue
+        if uid.isdigit() and int(uid) >= 9000000000000:
+            continue   # SpiritFX Academy app accounts (synthetic ids): this cleanup is for the Telegram bot only, the app is never touched
         n = notices.get(uid)
         if cat == "active":
             if n and n.get("warned_at") and not n.get("removed_at"):

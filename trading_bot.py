@@ -11008,7 +11008,8 @@ def _napp_exness_spawn(coro):
 _napp_exness_hits = {}         # (kind, synth) -> [timestamps]
 
 NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX = 0.01, 10.0
-NAPP_EXNESS_RISK_MIN, NAPP_EXNESS_RISK_MAX = 0.1, 5.0
+NAPP_EXNESS_RISK_MIN, NAPP_EXNESS_RISK_MAX = 0.1, 20.0
+NAPP_EXNESS_RISK_WARN_ABOVE = 5.0
 NAPP_EXNESS_FLIP_MIN, NAPP_EXNESS_FLIP_MAX = 0.01, 2.0
 NAPP_EXNESS_PIPS_MIN, NAPP_EXNESS_PIPS_MAX = 1.0, 10000.0
 
@@ -11175,6 +11176,10 @@ def _napp_exness_options():
         "limits": {
             "lot_min": NAPP_EXNESS_LOT_MIN, "lot_max": NAPP_EXNESS_LOT_MAX,
             "risk_min": NAPP_EXNESS_RISK_MIN, "risk_max": NAPP_EXNESS_RISK_MAX,
+            "risk_warn_above": NAPP_EXNESS_RISK_WARN_ABOVE,
+            "risk_warn_text": ("High risk. Risking this much on every trade means a few losses in a row can wipe out a large "
+                               "part of your balance, and real risk can be higher on gold and crypto. Only use it if you "
+                               "understand and accept that risk."),
             "flip_min": NAPP_EXNESS_FLIP_MIN, "flip_max": NAPP_EXNESS_FLIP_MAX,
             "pips_min": NAPP_EXNESS_PIPS_MIN, "pips_max": NAPP_EXNESS_PIPS_MAX,
         },

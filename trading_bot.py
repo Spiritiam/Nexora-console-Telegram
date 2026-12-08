@@ -10331,7 +10331,6 @@ _APP_CONFIG_DEFAULT = {
         "auto.prop.risk_note": "Trading carries risk and you can lose money, including a prop firm challenge. Past results do not guarantee future results. SpiritFX Academy trades your own account; your funds stay with your prop firm.",
         "auto.exness.subscribe_line": "${usd} per {days} days (about NGN {ngn} by card). It runs on the settings you choose below, and you can change them any time. Pause whenever you want.",
         "auto.sltp.pip_note": "Pip size differs by pair, so the same number means a different distance on each:\n{pips}\n\nVery tight or very wide values are ignored for a trade and the automatic SL/TP is used. Trades that used yours say so in the alert.",
-        "deriv.flip_warn": "Read before enabling. This mode adds bigger positions while a trade keeps winning. It is built to grow fast, not to protect capital the way Pick a Bot does. A sudden reversal after several layers can give back a large part of the gains at once. It is higher risk and not for money you cannot see swing hard in both directions. It uses its own price-action strategy (Engulfing, Pin Bar, Inside Bar Breakout).",
         "deriv.disconnect_warn": "SpiritFX Academy will stop trading on this account. Your Deriv account and money are not affected.",
     },
     # Turn a section off with a message. keys: exness_autotrade, deriv_autotrade, prop_firm, nexora_ai, signals, certificates, calculator, journal, calendar

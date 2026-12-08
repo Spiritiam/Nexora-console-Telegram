@@ -24575,46 +24575,31 @@ def _contest_name(user):
     return " ".join(x for x in (getattr(user, "first_name", None), getattr(user, "last_name", None)) if x) or "Trader"
 
 
-def _contest_markup(st, uid=None):
-    rows = []
-    if uid:
-        try:
-            import contest as _c
-            rows.append([InlineKeyboardButton("Join / open on the website", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")])
-        except Exception:
-            pass
-    rows.append([InlineKeyboardButton("Refresh", callback_data="contest_refresh")])
-    return InlineKeyboardMarkup(rows)
+def _contest_markup(st=None, uid=None):
+    import contest as _c
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Open the contest", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")]])
 
 
 async def contest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    import contest
     uid = str(update.effective_user.id)
     try:
-        st = await asyncio.to_thread(contest.state_sync, uid)
-        await update.message.reply_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
-                                        reply_markup=_contest_markup(st, uid), disable_web_page_preview=True)
+        import contest
+        await update.message.reply_text(
+            f"\U0001F3C6 <b>SpiritFX Weekly Trading Contest</b>\n1st place <b>${contest.PRIZE1:,.0f}</b> \u00b7 2nd place <b>${contest.PRIZE2:,.0f}</b>\n\n"
+            "Join, follow the leaderboard and see your result on the website.",
+            parse_mode=ParseMode.HTML, reply_markup=_contest_markup(None, uid), disable_web_page_preview=True)
     except Exception as e:
         print(f"[CONTEST] /contest error {type(e).__name__}: {e}")
         await update.message.reply_text("The contest could not be loaded. Try again in a minute.")
 
 
 async def contest_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    import contest
+    # Old Refresh / Join buttons on earlier messages: everything lives on the website now.
     q = update.callback_query
-    uid = str(q.from_user.id)
     try:
-        note = None
-        if q.data == "contest_join":
-            ok, code, msg = await asyncio.to_thread(contest.join_sync, uid, _contest_name(q.from_user))
-            note = msg
-        await q.answer(note[:190] if note else None, show_alert=bool(note))
-        st = await asyncio.to_thread(contest.state_sync, uid)
-        await q.message.edit_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
-                                  reply_markup=_contest_markup(st, uid), disable_web_page_preview=True)
-    except Exception as e:
-        if "not modified" not in str(e).lower():
-            print(f"[CONTEST] callback error {type(e).__name__}: {e}")
+        await q.answer("Open the contest from /contest to continue on the website.", show_alert=True)
+    except Exception:
+        pass
 
 
 async def contestprobe_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

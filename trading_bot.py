@@ -24580,11 +24580,9 @@ def _contest_markup(st, uid=None):
     if uid:
         try:
             import contest as _c
-            rows.append([InlineKeyboardButton("Open on the website", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")])
+            rows.append([InlineKeyboardButton("Join / open on the website", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")])
         except Exception:
             pass
-    if not st.get("joined") and st.get("can_join"):
-        rows.append([InlineKeyboardButton("Join this week's contest", callback_data="contest_join")])
     rows.append([InlineKeyboardButton("Refresh", callback_data="contest_refresh")])
     return InlineKeyboardMarkup(rows)
 

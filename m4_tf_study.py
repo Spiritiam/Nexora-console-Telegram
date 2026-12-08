@@ -20,10 +20,10 @@ import burst_all as ba  # noqa: E402
 
 DAYS = int(os.getenv("M4TF_DAYS", "90"))
 # symbol -> (name, stop distance in price, dollars per pip on 0.01 lot, pip in price)
-MK = {"XAUUSDm": ("Gold", 25 * 0.1, 0.10, 0.1),
-      "BTCUSDm": ("Bitcoin", 25 * 9.918, 0.10, 9.918),
-      "USOILm": ("US Oil", 25 * 0.01, 0.10, 0.01),
-      "GBPJPYm": ("GBPJPY", 15 * 0.01, 0.065, 0.01)}
+STOP_PIPS = float(os.getenv("M4TF_STOP_PIPS", "50"))
+MK = {"XAUUSDm": ("Gold", STOP_PIPS * 0.1, 0.10, 0.1),
+      "BTCUSDm": ("Bitcoin", STOP_PIPS * 9.918, 0.10, 9.918),
+      "USOILm": ("US Oil", STOP_PIPS * 0.01, 0.10, 0.01)}
 COST = 0.10
 HORIZON_MIN = 1440
 
@@ -125,7 +125,7 @@ def main():
             dollars = r * (stop_d / pip) * usd_pip      # result in stops -> pips -> dollars on 0.01 lot
             out[(name, lab)] = (len(r), int((r > 0).sum()), int((r <= 0).sum()), float(dollars.sum()), float(dollars.mean()), days)
         log(f"{name}: done")
-    lines = [f"Manipulation candle test, last ~{DAYS} days, Aggressive Scalper stop and trailing, 0.01 lot", ""]
+    lines = [f"Manipulation candle test, last ~{DAYS} days, {STOP_PIPS:.0f}-pip stop + Aggressive Scalper trailing, 0.01 lot", ""]
     for name in [v[0] for v in MK.values()]:
         rows = [(lab, out[(name, lab)]) for lab, _, _ in SETUPS if (name, lab) in out]
         if not rows:
@@ -133,9 +133,9 @@ def main():
         lines.append(name)
         for lab, (n, w, lo, tot, avg, days) in rows:
             if n == 0:
-                lines.append(f"  {lab}: no trades")
+                lines.append(f"  {name} | {lab}: no trades")
             else:
-                lines.append(f"  {lab}: {n} trades ({n / days:.1f}/day), won {w / n * 100:.0f}%, lost {lo / n * 100:.0f}%, total {tot:+.0f}$ ({avg:+.2f}$ a trade)")
+                lines.append(f"  {name} | {lab}: {n} trades ({n / days:.1f}/day), won {w / n * 100:.0f}%, lost {lo / n * 100:.0f}%, total {tot:+.0f}$ ({avg:+.2f}$ a trade)")
         lines.append("")
     msg = "\n".join(lines)
     log("RESULT\n" + msg)

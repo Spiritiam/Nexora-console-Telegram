@@ -13677,6 +13677,14 @@ def run_korapay_webhook_server():
     except Exception as _ce:
         print(f"[CERT] could not register: {type(_ce).__name__}: {_ce}")
     try:
+        import contest
+        contest.register(webhook_app, sb_headers, SUPABASE_URL, _exness_broker_sync, _exness_is_demo_sync,
+                         lambda ref: bool(_is_exness_ref(ref)) and not _is_pxt_ref(ref))
+        webhook_app.router.add_get("/api/nexora/contest", nexora_app_contest_handler)
+        webhook_app.router.add_post("/api/nexora/contest/join", nexora_app_contest_join_handler)
+    except Exception as _ce:
+        print(f"[CONTEST] could not register: {type(_ce).__name__}: {_ce}")
+    try:
         import sfx_courses
         sfx_courses.register(webhook_app, sb_headers, SUPABASE_URL)
     except Exception as _ce:
@@ -24538,6 +24546,87 @@ async def exnessapitrade_command(update: Update, context: ContextTypes.DEFAULT_T
         await update.message.reply_text("\n".join(lines))
     except Exception as e:
         await update.message.reply_text(f"Exness test trade error: {str(e)[:500]}")
+
+
+# ---- Weekly trading contest (all logic lives in contest.py) ----
+def _contest_name(user):
+    return " ".join(x for x in (getattr(user, "first_name", None), getattr(user, "last_name", None)) if x) or "Trader"
+
+
+def _contest_markup(st):
+    rows = []
+    if not st.get("joined") and st.get("can_join"):
+        rows.append([InlineKeyboardButton("Join this week's contest", callback_data="contest_join")])
+    rows.append([InlineKeyboardButton("Refresh", callback_data="contest_refresh")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def contest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    import contest
+    uid = str(update.effective_user.id)
+    try:
+        st = await asyncio.to_thread(contest.state_sync, uid)
+        await update.message.reply_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
+                                        reply_markup=_contest_markup(st), disable_web_page_preview=True)
+    except Exception as e:
+        print(f"[CONTEST] /contest error {type(e).__name__}: {e}")
+        await update.message.reply_text("The contest could not be loaded. Try again in a minute.")
+
+
+async def contest_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    import contest
+    q = update.callback_query
+    uid = str(q.from_user.id)
+    try:
+        note = None
+        if q.data == "contest_join":
+            ok, code, msg = await asyncio.to_thread(contest.join_sync, uid, _contest_name(q.from_user))
+            note = msg
+        await q.answer(note[:190] if note else None, show_alert=bool(note))
+        st = await asyncio.to_thread(contest.state_sync, uid)
+        await q.message.edit_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
+                                  reply_markup=_contest_markup(st), disable_web_page_preview=True)
+    except Exception as e:
+        if "not modified" not in str(e).lower():
+            print(f"[CONTEST] callback error {type(e).__name__}: {e}")
+
+
+async def contestprobe_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only: shows what Exness returns for a user's recent deals (to check field names)."""
+    if not ADMIN_USER_ID or str(update.message.from_user.id) != ADMIN_USER_ID:
+        return
+    import contest
+    uid = context.args[0] if context.args else str(update.message.from_user.id)
+    try:
+        await update.message.reply_text((await asyncio.to_thread(contest.probe_sync, uid))[:3900])
+    except Exception as e:
+        await update.message.reply_text(f"probe error: {type(e).__name__}: {str(e)[:300]}")
+
+
+async def nexora_app_contest_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=30, allow_killed=True)
+    if err:
+        return err
+    import contest
+    try:
+        return _napp_json(await asyncio.to_thread(contest.state_sync, synth))
+    except Exception as e:
+        print(f"[CONTEST] app state error {type(e).__name__}: {e}")
+        return _napp_json({"error": "server", "message": "Could not load the contest. Try again."}, 503)
+
+
+async def nexora_app_contest_join_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=10, allow_killed=True)
+    if err:
+        return err
+    import contest
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    name = str((body or {}).get("name") or "Trader")[:40]
+    ok, code, msg = await asyncio.to_thread(contest.join_sync, synth, name)
+    return _napp_json({"ok": ok, "code": code, "message": msg}, 200 if ok else 400)
 
 
 async def fliptest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -43733,6 +43822,9 @@ def main():
     app.add_handler(CommandHandler("testsignal", testsignal_command))
     app.add_handler(CommandHandler("welcome", welcome_command))
     app.add_handler(CommandHandler("purgedigests", purgedigests_command))
+    app.add_handler(CommandHandler("contest", contest_command))
+    app.add_handler(CommandHandler("contestprobe", contestprobe_command))
+    app.add_handler(CallbackQueryHandler(contest_callback, pattern=r"^contest_"))
     app.add_handler(CallbackQueryHandler(handle_callback))
 
     app.add_handler(
@@ -43881,6 +43973,19 @@ def main():
         first=180,
         name="metaapi_selfheal"
     )
+
+    # Weekly trading contest: refresh the leaderboard, close finished weeks (see contest.py).
+    try:
+        import contest as _contest_mod
+        job_queue.run_repeating(
+            _contest_mod.job,
+            interval=_contest_mod.REFRESH_SECONDS,
+            first=120,
+            name="contest_refresh",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 120},
+        )
+    except Exception as _ce:
+        print(f"[CONTEST] could not schedule: {type(_ce).__name__}: {_ce}")
 
     # Break-even manager for TP1/TP2 split trades (personal account): cheap
     # in-memory check every 10s, only calls MetaAPI while a split trade is open.

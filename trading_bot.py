@@ -10314,7 +10314,13 @@ _APP_CONFIG_DEFAULT = {
     # login.title/sub/forgot/noaccount, register.title/sub/terms/haveaccount, learn.sub, learn.class.title/sub/cta, signals.title/sub.
     # Logo: links key "logo" = full image URL (PNG with transparent background); empty = the logo built into the app.
     # Onboarding photos: links key onb_photo_students_group, onb_photo_campus_group, onb_photo_stage_expo (full image URL).
-    "texts": {},
+    # Words in the app that can be changed here without a new app build (only on app versions that contain the matching code).
+    "texts": {
+        "auto.size.risk_help": "Risk % sizes each trade from your balance and the stop loss. It is an estimate, and real risk can differ by instrument (gold and crypto in particular). Start low.",
+        "auto.size.risk_warn": "High risk. Risking this much on every trade means a few losses in a row can wipe out a large part of your balance, and real risk can be higher on gold and crypto. Only use it if you understand and accept that risk.",
+        "auto.size.lot_help": "Fixed lot means every trade uses the same size, whatever your balance is. A lot is the size of a trade: 0.01 is the smallest, and a bigger lot means bigger wins and bigger losses. For example, on gold, a 100-pip move is about $10 on 0.01 lot and about $100 on 0.1 lot. Start small.",
+        "auto.size.lot_options": "0.01,0.02,0.05,0.10,0.20,0.50",
+    },
     # Turn a section off with a message. keys: exness_autotrade, deriv_autotrade, prop_firm, nexora_ai, signals, certificates, calculator, journal, calendar
     "features": {},
     # One pop-up at a time. Shown once per id (or every_hours). Dates are UTC ISO, e.g. 2026-12-01T00:00:00Z.

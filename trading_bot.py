@@ -7724,6 +7724,10 @@ async def _sc_tick_one(context, account):
                     or str(p.get("comment") or "").startswith("NexoraSC")]
             if not mine and st["phase"] is None and positions and _is_exness_ref(acct_id):
                 mine = list(positions)  # adopt after a restart (Exness API has no comments)
+            elif positions and cfg["max_layers"] > 1 and _is_exness_ref(acct_id) and len(mine) < len(positions):
+                # Dec 8: Account Flip on the Exness API. The id a layer order returns is not always the position id, so extra layers were not
+                # recognised as ours and the bot kept adding "layer 2" again and again. All positions on this symbol belong to the Flip account.
+                mine = list(positions)
             if mine:
                 st["phase"] = "open"
                 st["pids"] = [str(p.get("id")) for p in mine]

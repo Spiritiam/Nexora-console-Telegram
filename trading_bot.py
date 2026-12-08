@@ -40853,8 +40853,11 @@ def _inact_exempt_ids_sync():
             raise RuntimeError(f"exempt lookup HTTP {r.status_code}")
         ids |= {str(x["user_id"]) for x in r.json()}
     # Dec 8 (Henry): the admin is NOT exempt for now so the cleanup can be tested on him. INACTIVITY_EXEMPT_ADMIN=1 puts the exemption back.
-    if ADMIN_USER_ID and os.getenv("INACTIVITY_EXEMPT_ADMIN", "0").strip().lower() in ("1", "true", "yes", "on"):
-        ids.add(str(ADMIN_USER_ID))
+    if ADMIN_USER_ID:
+        if os.getenv("INACTIVITY_EXEMPT_ADMIN", "0").strip().lower() in ("1", "true", "yes", "on"):
+            ids.add(str(ADMIN_USER_ID))
+        else:
+            ids.discard(str(ADMIN_USER_ID))   # even if the admin has an auto trade row, he is tested like everyone else
     return ids
 
 

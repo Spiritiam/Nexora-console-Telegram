@@ -132,7 +132,7 @@ _SIG_STAT = {"OPEN": "ACTIVE", "TP_HIT": "TP HIT", "SL_HIT": "SL HIT"}
 def _signal_rows():
     since = (datetime.utcnow() - timedelta(days=SIGNAL_WINDOW_DAYS)).isoformat()
     st, rows = _sb("signal_log?source=eq.scheduled&posted_at=gte." + since +
-                   "&select=id,pair_name,direction,entry_price,stop_loss,take_profit,posted_at,status&order=id.desc&limit=200")
+                   "&select=id,pair_name,direction,entry_price,stop_loss,take_profit,tp1,posted_at,status&order=id.desc&limit=200")
     return rows if st == 200 and isinstance(rows, list) else []
 
 
@@ -164,7 +164,11 @@ async def signals_handler(request):
     for r in rows:
         out.append({"id": str(r["id"]), "pair": r["pair_name"], "type": (r["direction"] or "").upper(),
                     "entry": _fmt_price(r["entry_price"]), "sl": _fmt_price(r["stop_loss"]),
-                    "tp": _fmt_price(r["take_profit"]), "lots": "0.01", "rr": _rr(r),
+                    "tp": _fmt_price(r["take_profit"]),
+                    # Dec 8: TP1 / TP2 for the Home card (older app builds ignore these keys; Deriv has no TP1 so it is "")
+                    "tp1": _fmt_price(r["tp1"]) if r.get("tp1") not in (None, "") else "",
+                    "tp2": _fmt_price(r["take_profit"]),
+                    "lots": "0.01", "rr": _rr(r),
                     "stat": _SIG_STAT.get(r["status"], "ACTIVE"), "datetime": _ms(r["posted_at"])})
     return _j(out, max_age=10)
 

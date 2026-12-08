@@ -264,7 +264,7 @@ async def job(context):
     try:
         await asyncio.to_thread(ensure_week_sync)
         old = await asyncio.to_thread(lambda: _get(
-            f"contest_weeks?status=eq.open&ends_at=lt.{_now().isoformat()}&select=*"))
+            f"contest_weeks?status=eq.open&ends_at=lt.{_now().strftime('%Y-%m-%dT%H:%M:%SZ')}&select=*"))
         for w in old:
             # last refresh so the final numbers are as late as possible
             ws = datetime.fromisoformat(w["week_start"]).date()

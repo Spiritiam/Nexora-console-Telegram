@@ -30248,8 +30248,29 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     # (07:00/11:00/17:00 UTC, hours apart, no overlap with anything
     # else that uses this same retry path) - not a case of several
     # pairs retrying against MetaAPI at once.
+    # BTC regularly moves more than 1.5% inside an hour, so the same
+    # limit made real BTCUSD requests look like a feed mismatch.
+    _gap_limit = 3.0 if str(matched_key).lower() in ("btcusd", "ethusd") else 1.5
+
     gap_pct = _mismatch_gap_pct()
-    needs_retry = current_price is None or gap_pct > 1.5 or (retry_mismatch and _ml_candles_insufficient())
+
+    # Manual requests: before refusing, ONE fresh pull of price and
+    # candles (a few seconds, never the 2-minute wait), because the
+    # mismatch is usually just a cached or rate-limited feed.
+    if (not retry_mismatch) and current_price is not None and gap_pct > _gap_limit:
+        print(f"[SIGNAL] ⏳ {pair_name}: {gap_pct:.2f}% price/chart gap on a manual request - one fresh re-fetch before deciding.")
+        price_source_tracker = {}
+        _p2, _p2h = await asyncio.to_thread(
+            get_cached_price_data, matched_key, symbol, config, price_source_tracker, True
+        )
+        _h1 = await asyncio.to_thread(get_cached_candles, matched_key, config, "1h", outputsize=210, force_fresh=True)
+        if _p2 is not None and _h1:
+            current_price, price_1h_ago, h1_candles = _p2, _p2h, _h1
+            h4_candles = await asyncio.to_thread(get_cached_candles, matched_key, config, "4h", outputsize=60, force_fresh=True)
+            daily_candles = await asyncio.to_thread(get_cached_candles, matched_key, config, "1day", outputsize=10, force_fresh=True)
+            gap_pct = _mismatch_gap_pct()
+
+    needs_retry = current_price is None or gap_pct > _gap_limit or (retry_mismatch and _ml_candles_insufficient())
 
     if needs_retry and not retry_mismatch:
         if current_price is None:
@@ -30271,7 +30292,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         while needs_retry and elapsed < retry_budget_seconds:
             if current_price is None:
                 reason_text = "no price from any source"
-            elif gap_pct > 1.5:
+            elif gap_pct > _gap_limit:
                 reason_text = f"price/chart mismatch ({gap_pct:.2f}%)"
             else:
                 reason_text = f"only {len(h1_candles) if h1_candles else 0} real candles available (ML needs 100+)"
@@ -30292,7 +30313,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             daily_candles = await asyncio.to_thread(get_cached_candles, matched_key, config, "1day", outputsize=10, force_fresh=True)
 
             gap_pct = _mismatch_gap_pct()
-            needs_retry = current_price is None or gap_pct > 1.5 or (retry_mismatch and _ml_candles_insufficient())
+            needs_retry = current_price is None or gap_pct > _gap_limit or (retry_mismatch and _ml_candles_insufficient())
 
         if current_price is None:
             # Genuinely no price after the full shared window - there
@@ -30300,7 +30321,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             # number that doesn't exist at all.
             print(f"[SIGNAL] ❌ {pair_name}: still no price after the full {retry_budget_seconds}s window - giving up.")
             return None, None, None, None
-        elif gap_pct > 1.5:
+        elif gap_pct > _gap_limit:
             print(
                 f"[SIGNAL] ⚠️ {pair_name}: still mismatched ({gap_pct:.2f}%) "
                 f"after the full {retry_budget_seconds}s shared window - "

@@ -33698,6 +33698,8 @@ async def _send_result_picture_by_id(sid, label):
 _PIC_INFLIGHT = set()
 # TP1 / TP2 pictures go to the admin and the app only. Set CHANNEL_RESULT_POSTS=1 to post them in the channels again.
 CHANNEL_RESULT_POSTS = os.getenv("CHANNEL_RESULT_POSTS", "0") == "1"
+# TP1 / TP2 hit pictures in the 3 channels (reply under the signal). ON since 8 Dec 2026. SL pictures are separate and stay OFF.
+CHANNEL_TP_POSTS = os.getenv("CHANNEL_TP_POSTS", "1") == "1"
 
 
 async def run_oil_tp1_channels_once(context):
@@ -42261,7 +42263,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 return False
         # Same picture, posted automatically as a reply under the signal in every channel it went to.
         try:
-            for _cid, _mid in ([] if (admin_only or not (CHANNEL_RESULT_POSTS or force_channels)) else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
+            for _cid, _mid in ([] if (admin_only or not (CHANNEL_RESULT_POSTS or CHANNEL_TP_POSTS or force_channels)) else await asyncio.to_thread(get_signal_channel_messages, sig["id"])):
                 try:
                     # Posted as a reply under the signal (the highlighted signal on top). Strict reply first; if Telegram refuses it, the old way.
                     from telegram import ReplyParameters as _RP
@@ -42293,7 +42295,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         if _ff and not admin_only:
             await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _ff})
             print(f"[RESULT PIC] {sig['id']} {label} picture saved for the app", flush=True)
-            if label == "TP1" and not CHANNEL_RESULT_POSTS:
+            if label == "TP1" and not (CHANNEL_RESULT_POSTS or CHANNEL_TP_POSTS):
                 await asyncio.to_thread(_napp_state_set, f"tp1sent_{sig['id']}", "1")
         if label == "TP2" and not admin_only and os.getenv("DELETE_TP1_ON_TP2", "0") == "1":
             # (OFF by default) TP1 pictures stay in the channels so people can follow; only the app switches from TP1 to TP2

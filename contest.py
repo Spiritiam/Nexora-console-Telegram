@@ -26,7 +26,7 @@ import requests
 from aiohttp import web
 
 MIN_BALANCE = float(os.getenv("CONTEST_MIN_BALANCE", "100"))
-MIN_LOTS = float(os.getenv("CONTEST_MIN_LOTS", "1"))
+MIN_LOTS = float(os.getenv("CONTEST_MIN_LOTS", "5"))
 PRIZE1 = float(os.getenv("CONTEST_PRIZE1", "100"))
 PRIZE2 = float(os.getenv("CONTEST_PRIZE2", "50"))
 JOIN_CLOSES_DAYS = float(os.getenv("CONTEST_JOIN_CLOSES_DAYS", "4"))   # Monday 00:00 + 4 days = Friday 00:00 UTC

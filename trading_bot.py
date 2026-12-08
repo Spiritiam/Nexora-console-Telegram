@@ -668,6 +668,14 @@ def upsert_mt5_autotrade_account(user_id, fields):
         )
         if response.status_code not in (200, 201, 204):
             raise Exception(f"Supabase rejected the write (status {response.status_code}): {response.text[:500]}")
+        if "trading_paused" in fields:
+            # On/off switch: drop the cached account lists so the bots see it on their next 5s check,
+            # not up to 60s later.
+            for _nm in ("_SC", "_XC", "_AG", "_DSC"):
+                try:
+                    globals()[_nm]["subs_at"] = 0.0
+                except Exception:
+                    pass
     except Exception as e:
         print(f"[MT5 AUTOTRADE DB] upsert_mt5_autotrade_account error for user {user_id}: {e}")
         raise
@@ -7068,6 +7076,7 @@ SC_MODES = {
 }
 # Dec 8 (Henry): gold trailing, in pips (0.01 lot: 10 pips = $1). First trade: starts at +40 pips, stop 10 pips behind price (+$4 -> stop at +$3).
 # Account Flip's extra layers: start at +20 pips, stop 10 pips behind (+$2 -> stop at +$1). Other markets keep their usual trailing.
+SC_GOLD_LAYER_SL_PIPS = 30  # Account Flip: stop for each extra gold entry
 SC_GOLD_TRAIL = {"xauusd": {"first": (40, 10), "layer": (20, 10)}}
 SC_PAIR_CFG = {
     "xauusd": {"pip": 0.1,   "max_spread_pips": 4},
@@ -7779,6 +7788,9 @@ async def _sc_tick_one(context, account):
                         best = max(sls) if direction == "BUY" else min(sls)
                         if abs(cur - best) < sl_pips * pip * 0.3:
                             best = cur - sl_pips * pip * 0.5 if direction == "BUY" else cur + sl_pips * pip * 0.5
+                        if pair_key in SC_GOLD_TRAIL and not account.get("sl_override_pips"):
+                            # gold extra entries get their own stop, SC_GOLD_LAYER_SL_PIPS from where they enter
+                            best = cur - SC_GOLD_LAYER_SL_PIPS * pip if direction == "BUY" else cur + SC_GOLD_LAYER_SL_PIPS * pip
                         vol = float(mine[0].get("volume") or account.get("lot_size") or 0.01)
                         st["last_add"] = now
                         _ltp = st.get("tp2")

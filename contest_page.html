@@ -1,127 +1,173 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SpiritFX Weekly Trading Contest</title><style>
-*{box-sizing:border-box;margin:0;padding:0}body{background:#121416;color:#f2f3f1;font-family:"Helvetica Neue",Arial,sans-serif;line-height:1.4}
-.w{max-width:560px;margin:0 auto;padding:22px 18px 60px}.logo{font-weight:800;letter-spacing:1px;font-size:15px}.logo b:nth-child(2){color:#2fbf5b}.logo b:nth-child(3){color:#e0443a}
-.sub{color:#9aa0a6;font-size:14px}h1{font-size:30px;line-height:1.1;margin:8px 0 6px}h2{font-size:20px;margin:28px 0 10px}
-.timer{display:flex;gap:8px;margin:18px 0}.timer div{flex:1;background:#1c1f22;border-radius:12px;padding:10px 0;text-align:center}
-.timer b{display:block;font-size:24px}.timer span{font-size:11px;color:#8a9097}
-.prize{display:flex;gap:10px}.p1,.p2{border-radius:18px;padding:16px 14px}.p1{flex:1.25;background:linear-gradient(160deg,#1f8f43,#14552a)}
-.p2{flex:1;background:#1c1f22;border:1px solid #2c3034}.rk{font-size:12px;letter-spacing:.5px;opacity:.85}.amt{font-size:46px;font-weight:800;line-height:1.05;margin-top:4px}
-.p2 .amt{font-size:36px;color:#dfe2dd}.tag{font-size:12px;margin-top:6px;opacity:.9}
-.rules{margin:18px 0;display:grid;gap:8px}.rule{display:flex;gap:10px;align-items:center;background:#181b1d;border-radius:12px;padding:11px 12px;font-size:14px}
-.dot{width:24px;height:24px;border-radius:50%;background:#2fbf5b;color:#06210f;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none}
-.dot.todo{background:#2a2e32;color:#9aa0a6}
-.card{background:#181b1d;border-radius:16px;padding:16px;margin-top:10px}
-.card h3{font-size:16px;display:flex;gap:10px;align-items:center}.card p{font-size:13px;color:#9aa0a6;margin:8px 0 0}
-input{width:100%;background:#121416;border:1px solid #2c3034;color:#f2f3f1;border-radius:12px;padding:13px;font-size:15px;margin-top:10px}
-input:focus{outline:none;border-color:#2fbf5b}
-.btn{display:block;width:100%;background:#2fbf5b;color:#06210f;text-align:center;font-weight:800;font-size:16px;padding:14px;border-radius:14px;text-decoration:none;margin-top:12px;border:0;cursor:pointer}
-.btn[disabled]{opacity:.45;cursor:default}.btn.ghost{background:#2a2e32;color:#f2f3f1;font-weight:600}
-.msg{font-size:13px;margin-top:10px;padding:10px 12px;border-radius:10px;background:#222629;display:none}.msg.err{background:#3a1d1b;color:#ffb9b3}.msg.ok{background:#16341f;color:#a7efbd}
-.msg a{color:inherit;font-weight:700}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}.stats div{background:#121416;border-radius:12px;padding:10px;text-align:center}
-.stats b{display:block;font-size:20px}.stats span{font-size:11px;color:#8a9097}.big{font-size:40px;font-weight:800}
-.row{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:12px;margin-bottom:6px;background:#181b1d}
-.n{width:26px;font-weight:800;font-size:16px;color:#8a9097}.nm{flex:1;font-size:15px;font-weight:600}.nm small{display:block;font-weight:400;color:#7d838a;font-size:11.5px}
-.g{font-weight:800;font-size:16px;color:#2fbf5b}.g.neg{color:#e0443a}.top1{background:linear-gradient(90deg,#17492a,#181b1d)}.top1 .n{color:#2fbf5b}.top2{background:linear-gradient(90deg,#26292c,#181b1d)}.top2 .n{color:#dfe2dd}.me{outline:1.5px solid #2fbf5b}
-.pz{font-size:11px;background:#2fbf5b;color:#06210f;border-radius:6px;padding:2px 6px;font-weight:800;margin-left:6px}.pz.s{background:#cfd3cc}
-.fine{font-size:11.5px;color:#767c82;text-align:center;margin-top:22px}.fine a{color:#9aa0a6}.hide{display:none!important}.out{color:#e0443a}
-.top{display:flex;justify-content:space-between;align-items:center}.link{background:none;border:0;color:#9aa0a6;font-size:13px;cursor:pointer;text-decoration:underline}
-</style></head><body><div class="w">
-<div class="top"><div class="logo"><b>SPIRIT</b><b>F</b><b>X</b></div><button class="link hide" id="logout">Log out</button></div>
-<div class="sub" id="wk">Weekly contest</div><h1>Weekly Trading Contest</h1>
-<div class="sub">Grow your Exness account the most this week.</div>
-<div class="timer"><div><b id="d">--</b><span>days</span></div><div><b id="h">--</b><span>hours</span></div><div><b id="m">--</b><span>min</span></div><div><b id="s">--</b><span>sec</span></div></div>
-<div class="prize"><div class="p1"><div class="rk">1st PLACE</div><div class="amt" id="p1">$100</div><div class="tag">paid in USDT</div></div>
-<div class="p2"><div class="rk">2nd PLACE</div><div class="amt" id="p2">$50</div></div></div>
-<div class="rules"><div class="rule"><span class="dot">✓</span>Free to enter</div>
-<div class="rule"><span class="dot">✓</span>Exness account opened through SpiritFX</div>
-<div class="rule"><span class="dot">✓</span><span id="r3">At least $100 in the account</span></div>
-<div class="rule"><span class="dot">✓</span>Ranked by account growth in %</div>
-<div class="rule"><span class="dot">✓</span><span id="r5">Trade at least 1 lot to be eligible for a prize</span></div></div>
+<title>SpiritFX Weekly Trading Contest</title>
+<meta name="description" content="Free weekly trading contest for SpiritFX Exness traders. Highest account growth wins.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/geist@1.3.1/dist/fonts/geist-sans/style.css">
+<style>
+:root{--bg:#080d0a;--sf:#0e1511;--sf2:#131c17;--ln:#1e2b23;--tx:#f2f5f2;--mu:#8c9d92;--g:#2fbf5b;--gd:#0b2a16;--r:#e0443a}
+*{box-sizing:border-box;margin:0;padding:0}html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--tx);font-family:Geist,-apple-system,"Helvetica Neue",Arial,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased}
+.w{max-width:1040px;margin:0 auto;padding:0 20px}
+nav{display:flex;align-items:center;justify-content:space-between;height:64px;border-bottom:1px solid var(--ln)}
+.logo{font-weight:800;letter-spacing:.5px;font-size:17px}.logo i{font-style:normal;color:var(--g)}.logo u{text-decoration:none;color:var(--r)}
+.navbtn{background:none;border:1px solid var(--ln);color:var(--tx);font:600 14px Geist,sans-serif;padding:9px 16px;border-radius:6px;cursor:pointer}
+.navbtn:hover{border-color:var(--g)}
+.btn{display:inline-block;background:var(--g);color:#04170a;font:700 16px Geist,sans-serif;padding:15px 26px;border:0;border-radius:6px;cursor:pointer;text-decoration:none;box-shadow:0 0 30px rgba(47,191,91,.28);transition:transform .15s}
+.btn:hover{transform:translateY(-1px)}.btn[disabled]{opacity:.5;cursor:default;transform:none}.btn.full{width:100%}
+.btn.line{background:transparent;color:var(--tx);border:1px solid var(--ln);box-shadow:none}
+.hero{padding:64px 0 48px}
+h1{font-size:clamp(40px,8vw,76px);line-height:1.02;font-weight:700;letter-spacing:-.035em;max-width:760px}
+.lead{color:var(--mu);font-size:18px;max-width:560px;margin-top:20px}
+.cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
+.clock{display:flex;gap:28px;margin-top:44px}.clock div b{display:block;font-size:34px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.clock div span{font-size:13px;color:var(--mu)}
+.prizes{display:grid;grid-template-columns:1.3fr 1fr;gap:12px;margin-top:40px}
+.pz{border:1px solid var(--ln);border-radius:8px;padding:26px;background:var(--sf)}
+.pz.a{background:linear-gradient(150deg,#14602f,#0b2a16);border-color:#1f7a3d}
+.pz small{font-size:14px;color:var(--mu)}.pz.a small{color:#b7e9c6}.pz b{display:block;font-size:clamp(46px,9vw,72px);letter-spacing:-.04em;line-height:1.05;margin:6px 0}
+.pz span{font-size:14px;color:var(--mu)}.pz.a span{color:#b7e9c6}
+h2{font-size:clamp(26px,4.5vw,40px);letter-spacing:-.03em;line-height:1.1;margin-bottom:22px}
+section{padding:48px 0;border-top:1px solid var(--ln)}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.st{background:var(--sf);border:1px solid var(--ln);border-radius:8px;padding:22px}
+.st em{font-style:normal;color:var(--g);font-weight:700;font-size:14px}.st h3{font-size:19px;margin:10px 0 8px;letter-spacing:-.01em}.st p{color:var(--mu);font-size:14.5px}
+.rules{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}.rules span{border:1px solid var(--ln);border-radius:100px;padding:7px 14px;font-size:13.5px;color:var(--mu)}
+.panel{background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:26px;max-width:520px}
+.panel h3{font-size:20px;margin-bottom:6px;letter-spacing:-.01em}.panel p{color:var(--mu);font-size:14.5px}
+input{width:100%;background:var(--bg);border:1px solid var(--ln);color:var(--tx);border-radius:6px;padding:14px;font:16px Geist,sans-serif;margin-top:12px}
+input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transparent}
+.msg{font-size:14px;margin-top:12px;padding:11px 13px;border-radius:6px;background:var(--sf2);display:none}.msg.err{background:#3a1d1b;color:#ffbab3}.msg.ok{background:#12351f;color:#a9efbf}.msg a{color:inherit;font-weight:700}
+.chk{display:flex;gap:12px;align-items:flex-start;padding:14px 0;border-top:1px solid var(--ln)}.chk:first-of-type{border-top:0;padding-top:4px}
+.dot{width:24px;height:24px;border-radius:50%;background:var(--g);color:#04170a;font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none;margin-top:1px}.dot.todo{background:var(--sf2);color:var(--mu);border:1px solid var(--ln)}
+.chk h4{font-size:16px;font-weight:600}.chk .bd{flex:1}
+.me{display:grid;grid-template-columns:auto 1fr;gap:6px 28px;align-items:end}
+.big{font-size:56px;font-weight:700;letter-spacing:-.04em;line-height:1}
+.stats{display:flex;gap:28px;margin-top:16px}.stats b{display:block;font-size:24px;font-weight:600}.stats span{font-size:13px;color:var(--mu)}
+.row{display:flex;align-items:center;gap:14px;padding:15px 16px;border:1px solid var(--ln);border-radius:8px;margin-bottom:8px;background:var(--sf)}
+.row.t1{background:linear-gradient(90deg,#123d22,var(--sf));border-color:#1f7a3d}.row.t2{background:linear-gradient(90deg,#1b2420,var(--sf))}.row.mine{outline:2px solid var(--g)}
+.n{width:28px;font-weight:700;font-size:18px;color:var(--mu)}.t1 .n{color:var(--g)}
+.nm{flex:1;font-weight:600;font-size:16px}.nm small{display:block;font-weight:400;color:var(--mu);font-size:13px}
+.gr{font-weight:700;font-size:18px;color:var(--g);font-variant-numeric:tabular-nums}.gr.neg{color:var(--r)}
+.tag{font-size:12px;background:var(--g);color:#04170a;border-radius:4px;padding:2px 7px;font-weight:700;margin-left:8px}.tag.s{background:#cfd6d1}
+.empty{color:var(--mu);padding:8px 0}
+footer{border-top:1px solid var(--ln);padding:28px 0 48px;color:var(--mu);font-size:13px}
+#loginv{min-height:100vh;display:none;align-items:center;justify-content:center;padding:20px;position:relative}
+#loginv .panel{width:100%;max-width:420px;padding:32px}
+#loginv h3{font-size:28px;letter-spacing:-.03em;margin-bottom:8px}
+.back{position:absolute;top:22px;left:20px}
+.hide{display:none!important}
+@media(max-width:760px){.steps{grid-template-columns:1fr 1fr}.prizes{grid-template-columns:1fr}.hero{padding-top:44px}.clock{gap:20px}}
+@media(max-width:440px){.steps{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style></head><body>
 
-<h2 id="mytitle">Join the contest</h2>
-<div id="login" class="card hide">
-<h3>Log in</h3><p>Use the same email and password as the SpiritFX app. Already using SpiritFX auto trade? Your Exness account is already connected, so after logging in you only tap Join.</p>
-<input id="alias" placeholder="Email or username" autocomplete="username"><input id="pwd" type="password" placeholder="Password" autocomplete="current-password">
-<button class="btn" id="dologin">Log in</button><div class="msg" id="lmsg"></div>
-<p>No account yet? <a style="color:#2fbf5b" href="https://spiritfxtradingacademy.com/app">Get the SpiritFX app</a> and sign up, then come back.</p>
+<div id="loginv">
+ <button class="navbtn back" id="back">Back</button>
+ <div class="panel"><div class="logo" style="margin-bottom:22px">SPIRIT<i>F</i><u>X</u></div>
+  <h3>Log in to join</h3><p>Use the same email and password as the SpiritFX app. If you already use SpiritFX auto trade, your Exness account is already connected and you only tap Join.</p>
+  <input id="alias" placeholder="Email or username" autocomplete="username" autocapitalize="none">
+  <input id="pwd" type="password" placeholder="Password" autocomplete="current-password">
+  <button class="btn full" id="dologin" style="margin-top:16px">Log in</button><div class="msg" id="lmsg"></div>
+  <p style="margin-top:18px;font-size:14px">No account yet? Get the SpiritFX app, sign up, then come back.</p>
+ </div>
 </div>
 
-<div id="steps" class="hide">
-<div class="card" id="s1"><h3><span class="dot todo" id="d1">1</span>Verify your Exness email</h3>
-<div id="s1b"><p>The email of your Exness account, opened through SpiritFX.</p><input id="exemail" type="email" placeholder="Exness email"><button class="btn" id="dov">Verify</button><div class="msg" id="m1"></div></div></div>
-<div class="card" id="s2"><h3><span class="dot todo" id="d2">2</span>Connect your Exness account</h3>
-<div id="s2b"><p>Create an API key for this account in your Exness Personal Area, then paste the details here. We use it to follow your trades and balance during the contest.</p>
-<input id="acct" inputmode="numeric" placeholder="Exness account number"><input id="akey" placeholder="API key"><input id="asec" type="password" placeholder="Secret key">
-<button class="btn" id="doc">Connect account</button><div class="msg" id="m2"></div></div></div>
-<div class="card" id="s3"><h3><span class="dot todo" id="d3">3</span>Join this week</h3>
-<div id="s3b"><p id="s3t">Your starting balance is saved when you join. Deposits and withdrawals never count as growth.</p>
-<input id="dname" maxlength="30" placeholder="Name shown on the leaderboard (e.g. Chidi O.)"><button class="btn" id="doj">Join this week's contest</button><div class="msg" id="m3"></div></div></div>
+<div id="main">
+<div class="w"><nav><div class="logo">SPIRIT<i>F</i><u>X</u></div>
+ <div><button class="navbtn hide" id="logout">Log out</button><button class="navbtn" id="tologin">Log in</button></div></nav>
+
+<div class="hero">
+ <h1>Trade to compete. Get rewarded.</h1>
+ <p class="lead">A free weekly contest for SpiritFX traders on Exness. The account that grows the most in the week wins. Prizes are paid in USDT.</p>
+ <div class="cta"><button class="btn" id="join1">Join this week's contest</button><a class="btn line" href="#how">How it works</a></div>
+ <div class="clock" aria-label="Time left this week"><div><b id="d">--</b><span>days</span></div><div><b id="h">--</b><span>hours</span></div><div><b id="m">--</b><span>minutes</span></div><div><b id="s">--</b><span>seconds</span></div></div>
+ <div class="prizes"><div class="pz a"><small>1st place</small><b id="p1">$100</b><span>Paid in USDT</span></div><div class="pz"><small>2nd place</small><b id="p2">$50</b><span>Paid in USDT</span></div></div>
 </div>
 
-<div id="result" class="card hide"><h3>Your contest</h3>
-<div class="big" id="rg">+0.00%</div><div class="sub" id="rs"></div>
-<div class="stats"><div><b id="rr">-</b><span>rank</span></div><div><b id="rl">0</b><span>lots</span></div><div><b id="rt">0</b><span>trades</span></div></div>
-<p id="rn"></p></div>
-<div id="hist" class="hide"><h2>Your past weeks</h2><div id="histl"></div></div>
+<section id="account" class="hide"><h2 id="atitle">Your contest</h2>
+ <div class="panel" id="steps">
+  <div class="chk"><span class="dot todo" id="d1">1</span><div class="bd"><h4 id="h1">Verify your Exness email</h4>
+   <div id="s1b"><p>The email of your Exness account, opened through SpiritFX.</p><input id="exemail" type="email" placeholder="Exness email" autocapitalize="none"><button class="btn full" id="dov" style="margin-top:12px">Verify</button><div class="msg" id="m1"></div></div></div></div>
+  <div class="chk"><span class="dot todo" id="d2">2</span><div class="bd"><h4 id="h2">Connect your Exness account</h4>
+   <div id="s2b"><p>Create an API key for this account in your Exness Personal Area, then paste the details here. We use it to follow your trades and balance during the contest.</p>
+   <input id="acct" inputmode="numeric" placeholder="Exness account number"><input id="akey" placeholder="API key" autocapitalize="none"><input id="asec" type="password" placeholder="Secret key">
+   <button class="btn full" id="doc" style="margin-top:12px">Connect account</button><div class="msg" id="m2"></div></div></div></div>
+  <div class="chk"><span class="dot todo" id="d3">3</span><div class="bd"><h4 id="h3">Join this week</h4>
+   <div id="s3b"><p>Your starting balance is saved when you join. Deposits and withdrawals never count as growth.</p>
+   <input id="dname" maxlength="30" placeholder="Name shown on the leaderboard (e.g. Chidi O.)"><button class="btn full" id="doj" style="margin-top:12px">Join this week's contest</button><div class="msg" id="m3"></div></div></div></div>
+ </div>
+ <div class="panel hide" id="result" style="margin-top:12px"><div class="big" id="rg">+0.00%</div><p id="rs"></p>
+  <div class="stats"><div><b id="rr">-</b><span>rank</span></div><div><b id="rl">0</b><span>lots</span></div><div><b id="rt">0</b><span>trades</span></div></div><p id="rn" style="margin-top:14px"></p></div>
+ <div id="hist" class="hide" style="margin-top:28px"><h2 style="font-size:24px">Your past weeks</h2><div id="histl"></div></div>
+</section>
 
-<h2>Leaderboard</h2><div id="board"><div class="sub">Loading…</div></div>
-<h2>Past winners</h2><div id="past"><div class="sub">Loading…</div></div>
-<div class="fine">Prefer Telegram? <a href="__BOT__">Use the contest in Telegram</a> instead.<br><br>Official rules apply. Deposits and withdrawals do not count as growth. Apple is not a sponsor of this contest.</div>
-</div><script>
-const $=i=>document.getElementById(i);let ends=null,tok=localStorage.getItem('sfxc_tok')||'';
+<section id="how"><h2>Four steps to the prize</h2>
+ <div class="steps">
+  <div class="st"><em>Step 1</em><h3>Log in</h3><p>Use your SpiritFX app account, or open the contest from the bot.</p></div>
+  <div class="st"><em>Step 2</em><h3>Verify and connect</h3><p>Verify your Exness email and connect the account with a read-only key. Already on auto trade? This is done.</p></div>
+  <div class="st"><em>Step 3</em><h3>Trade as usual</h3><p>Use your usual platform and strategy. Nothing to install.</p></div>
+  <div class="st"><em>Step 4</em><h3>Get paid</h3><p>Top growth with enough lots wins and is paid in USDT.</p></div>
+ </div>
+ <div class="rules"><span>Free to enter</span><span>Exness account opened through SpiritFX</span><span id="r3">At least $100 in the account</span><span>Ranked by account growth in %</span><span id="r5">At least 5 lots traded to win a prize</span></div>
+</section>
+
+<section><h2>Leaderboard</h2><div id="board"><div class="empty">Loading…</div></div></section>
+<section><h2>Past winners</h2><div id="past"><div class="empty">Loading…</div></div></section>
+<footer>Official rules apply. Deposits and withdrawals do not count as growth. Apple is not a sponsor of this contest.</footer>
+</div></div>
+
+<script>
+const $=i=>document.getElementById(i);let ends=null,tok=localStorage.getItem('sfxc_tok')||'',canJoin=true;
 try{const q=new URLSearchParams(location.search).get('t');if(q){tok=q;localStorage.setItem('sfxc_tok',q);history.replaceState(null,'','/contest')}}catch(e){}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function tick(){if(!ends)return;let s=Math.max(0,Math.floor((ends-Date.now())/1000));
-$('d').textContent=String(Math.floor(s/86400)).padStart(2,'0');$('h').textContent=String(Math.floor(s%86400/3600)).padStart(2,'0');
-$('m').textContent=String(Math.floor(s%3600/60)).padStart(2,'0');$('s').textContent=String(s%60).padStart(2,'0')}
+function tick(){if(!ends)return;let s=Math.max(0,Math.floor((ends-Date.now())/1000)),p=n=>String(n).padStart(2,'0');
+$('d').textContent=p(Math.floor(s/86400));$('h').textContent=p(Math.floor(s%86400/3600));$('m').textContent=p(Math.floor(s%3600/60));$('s').textContent=p(s%60)}
 function msg(id,text,kind,link){const e=$(id);e.className='msg '+kind;e.style.display='block';e.textContent=text;
- if(link){const a=document.createElement('a');a.href=link.url;a.target='_blank';a.textContent=' '+link.label;e.appendChild(a)}}
+ if(link){const a=document.createElement('a');a.href=link.url;a.target='_blank';a.rel='noopener';a.textContent=' '+link.label;e.appendChild(a)}}
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:Object.assign({'Authorization':'Bearer '+tok},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});
  let j={};try{j=await r.json()}catch(e){}return {s:r.status,j}}
+function showLogin(on){$('loginv').style.display=on?'flex':'none';$('main').classList.toggle('hide',on);if(on){window.scrollTo(0,0);$('alias').focus()}}
 function done(n,ok){$('d'+n).className='dot'+(ok?'':' todo');$('d'+n).textContent=ok?'✓':n}
 function logout(){tok='';localStorage.removeItem('sfxc_tok');render(null)}
+function goJoin(){if(!tok){showLogin(true);return}$('account').classList.remove('hide');$('account').scrollIntoView({behavior:'smooth'})}
 function render(me){
- const inn=!!(me&&tok);$('logout').classList.toggle('hide',!inn);$('login').classList.toggle('hide',inn);
- $('steps').classList.toggle('hide',!inn);$('result').classList.add('hide');$('hist').classList.add('hide');
- if(!inn){$('mytitle').textContent='Join the contest';return}
- $('mytitle').textContent='Your contest';const st=me.steps||{};
- done(1,st.verified);done(2,st.connected);done(3,me.joined);
- $('s1b').classList.toggle('hide',!!st.verified);$('s2b').classList.toggle('hide',!st.verified||!!st.connected);
- $('s3b').classList.toggle('hide',!st.verified||!st.connected||!!me.joined);
- if(st.verified)$('s1').querySelector('h3').lastChild.textContent='Exness email verified';
- if(st.connected)$('s2').querySelector('h3').lastChild.textContent='Exness account connected (ends '+esc(st.account_last4||'')+')';
- if(me.joined)$('s3').querySelector('h3').lastChild.textContent='You are in this week\'s contest';
+ const inn=!!(me&&tok);$('logout').classList.toggle('hide',!inn);$('tologin').classList.toggle('hide',inn);
+ $('account').classList.toggle('hide',!inn);$('result').classList.add('hide');$('hist').classList.add('hide');
+ $('join1').textContent=inn&&me.joined?'See your progress':'Join this week\'s contest';
+ if(!inn)return;
+ const st=me.steps||{};done(1,st.verified);done(2,st.connected);done(3,me.joined);
+ $('s1b').classList.toggle('hide',!!st.verified);$('s2b').classList.toggle('hide',!st.verified||!!st.connected);$('s3b').classList.toggle('hide',!st.verified||!st.connected||!!me.joined);
+ $('h1').textContent=st.verified?'Exness email verified':'Verify your Exness email';
+ $('h2').textContent=st.connected?'Exness account connected (ends '+(st.account_last4||'')+')':'Connect your Exness account';
+ $('h3').textContent=me.joined?'You are in this week\'s contest':'Join this week';
  if(!me.can_join&&!me.joined){$('doj').disabled=true;msg('m3','Joining is closed for this week. The next contest starts Monday.','err')}
  if(me.joined&&me.me){const m=me.me;$('result').classList.remove('hide');$('rg').textContent=(m.growth_pct>=0?'+':'')+m.growth_pct.toFixed(2)+'%';
-  $('rg').style.color=m.growth_pct<0?'#e0443a':'#2fbf5b';$('rr').textContent=m.rank||'-';$('rl').textContent=m.lots.toFixed(2);$('rt').textContent=m.trades;
+  $('rg').style.color=m.growth_pct<0?'var(--r)':'var(--g)';$('rr').textContent=m.rank||'-';$('rl').textContent=m.lots.toFixed(2);$('rt').textContent=m.trades;
   $('rs').textContent=m.status==='active'?'Growth since you joined':'You are out this week';
-  $('rn').textContent=m.status!=='active'?('Reason: '+(m.out_reason||'rules')):(m.prize_ready?'You are eligible for a prize. Keep going!':'Trade at least '+me.min_lots+' lot this week to be eligible for a prize.')}
- if((me.history||[]).length){$('hist').classList.remove('hide');$('histl').innerHTML=me.history.map(h=>`<div class="row"><span class="nm">Week of ${esc(h.week_start)}<small>${h.lots} lots</small></span><span class="g ${h.growth_pct<0?'neg':''}">${h.growth_pct>=0?'+':''}${h.growth_pct.toFixed(2)}%</span>${h.place?`<span class="pz ${h.place==2?'s':''}">${h.place==1?'1st':'2nd'} · $${h.prize}</span>`:''}</div>`).join('')}
+  $('rn').textContent=m.status!=='active'?('Reason: '+(m.out_reason||'rules')):(m.prize_ready?'You are eligible for a prize. Keep going!':'Trade at least '+me.min_lots+' lots this week to be eligible for a prize. You have traded '+m.lots.toFixed(2)+'.')}
+ if((me.history||[]).length){$('hist').classList.remove('hide');$('histl').innerHTML=me.history.map(h=>`<div class="row"><span class="nm">Week of ${esc(h.week_start)}<small>${h.lots} lots</small></span><span class="gr ${h.growth_pct<0?'neg':''}">${h.growth_pct>=0?'+':''}${h.growth_pct.toFixed(2)}%</span>${h.place?`<span class="tag ${h.place==2?'s':''}">${h.place==1?'1st':'2nd'} · $${h.prize}</span>`:`<span class="tag s">No prize</span>`}</div>`).join('')}
 }
 async function load(){
  try{const r=await fetch('/api/contest/state');const j=await r.json();if(j.error)throw 0;
- ends=new Date(j.ends_at).getTime();$('wk').textContent='Week of '+j.week_start;$('p1').textContent='$'+j.prize1;$('p2').textContent='$'+j.prize2;
- $('r3').textContent='At least $'+j.min_balance+' in the account';$('r5').textContent='Trade at least '+j.min_lots+' lot to be eligible for a prize';
- const b=j.board.filter(x=>!x.out);$('board').innerHTML=b.length?b.map(x=>`<div class="row ${x.prize_place==1?'top1':x.prize_place==2?'top2':''}"><span class="n">${x.rank}</span><span class="nm">${esc(x.name)}${x.prize_place?`<span class="pz ${x.prize_place==2?'s':''}">$${x.prize_place==1?j.prize1:j.prize2}</span>`:''}<small>${x.trades} trade${x.trades==1?'':'s'} · ${x.lots} lots</small></span><span class="g ${x.growth_pct<0?'neg':''}">${x.growth_pct>=0?'+':''}${x.growth_pct.toFixed(2)}%</span></div>`).join(''):'<div class="sub">Nobody has joined yet. Be the first!</div>';
- $('past').innerHTML=j.past_winners.length?j.past_winners.map(w=>`<div class="row"><span class="nm">Week of ${esc(w.week_start)}<small>${w.winners.length?w.winners.map(x=>`${x.place==1?'🥇':'🥈'} ${esc(x.name)} ${x.growth_pct>=0?'+':''}${x.growth_pct}%`).join(' · '):'No winner'}</small></span></div>`).join(''):'<div class="sub">The first winners will appear here on Monday.</div>'}
- catch(e){$('board').innerHTML='<div class="sub">Could not load. Refresh in a minute.</div>'}
+ ends=new Date(j.ends_at).getTime();$('p1').textContent='$'+j.prize1;$('p2').textContent='$'+j.prize2;
+ $('r3').textContent='At least $'+j.min_balance+' in the account';$('r5').textContent='At least '+j.min_lots+' lots traded to win a prize';
+ const b=j.board.filter(x=>!x.out);$('board').innerHTML=b.length?b.map(x=>`<div class="row ${x.prize_place==1?'t1':x.prize_place==2?'t2':''} ${x.me?'mine':''}"><span class="n">${x.rank}</span><span class="nm">${esc(x.name)}${x.prize_place?`<span class="tag ${x.prize_place==2?'s':''}">$${x.prize_place==1?j.prize1:j.prize2}</span>`:''}<small>${x.trades} trade${x.trades==1?'':'s'} · ${x.lots} lots</small></span><span class="gr ${x.growth_pct<0?'neg':''}">${x.growth_pct>=0?'+':''}${x.growth_pct.toFixed(2)}%</span></div>`).join(''):'<div class="empty">Nobody has joined yet. Be the first.</div>';
+ $('past').innerHTML=j.past_winners.length?j.past_winners.map(w=>`<div class="row"><span class="nm">Week of ${esc(w.week_start)}<small>${w.winners.length?w.winners.map(x=>`${x.place==1?'1st':'2nd'} ${esc(x.name)} ${x.growth_pct>=0?'+':''}${x.growth_pct}%`).join(' · '):'No winner'}</small></span></div>`).join(''):'<div class="empty">The first winners will appear here on Monday.</div>'}
+ catch(e){$('board').innerHTML='<div class="empty">Could not load. Refresh in a minute.</div>'}
  if(tok){const r=await api('/api/nexora/contest');if(r.s===401){logout();return}if(r.s===200)render(r.j);else render(null)}else render(null)
 }
+$('tologin').onclick=()=>showLogin(true);$('back').onclick=()=>showLogin(false);$('join1').onclick=goJoin;$('logout').onclick=logout;
+$('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('dologin').click()});
 $('dologin').onclick=async()=>{const a=$('alias').value.trim(),p=$('pwd').value;if(!a||!p){msg('lmsg','Enter your email and password.','err');return}
  $('dologin').disabled=true;try{const r=await fetch('/api/contest/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:a,pwd:p})});const j=await r.json();
- if(r.ok&&j.token){tok=j.token;localStorage.setItem('sfxc_tok',tok);$('pwd').value='';$('lmsg').style.display='none';load()}else msg('lmsg',j.message||'Wrong email or password.','err')}
+ if(r.ok&&j.token){tok=j.token;localStorage.setItem('sfxc_tok',tok);$('pwd').value='';$('lmsg').style.display='none';showLogin(false);await load();goJoin()}else msg('lmsg',j.message||'Wrong email or password.','err')}
  catch(e){msg('lmsg','Could not log in. Try again.','err')}$('dologin').disabled=false};
-$('logout').onclick=logout;
 async function step(btn,mid,path,body,after){btn.disabled=true;msg(mid,'Working…','');const r=await api(path,body);btn.disabled=false;
- const j=r.j||{};const link=j.ref_url&&!j.ok?{url:j.ref_url,label:'Open'}:null;
- if(r.s===401){logout();return}
+ const j=r.j||{};const link=j.ref_url&&!j.ok?{url:j.ref_url,label:'Open'}:null;if(r.s===401){logout();return}
  const text=(j.title?j.title+'. ':'')+(j.message||(r.s>=400?'Something went wrong. Try again.':'Done.'));
  if(j.ok===false||r.s>=400)msg(mid,text,'err',link);else{msg(mid,text,'ok');after&&after()}}
 $('dov').onclick=()=>step($('dov'),'m1','/api/nexora/exness/verify',{email:$('exemail').value.trim()},load);
 $('doc').onclick=()=>step($('doc'),'m2','/api/nexora/exness/connect_api',{account_number:$('acct').value.trim(),api_key:$('akey').value.trim(),secret_key:$('asec').value.trim()},()=>{$('asec').value='';load()});
 $('doj').onclick=async()=>{$('doj').disabled=true;msg('m3','Joining…','');const r=await api('/api/nexora/contest/join',{name:$('dname').value.trim()||'Trader'});$('doj').disabled=false;
  if(r.s===401){logout();return}const j=r.j||{};if(j.ok)load();else msg('m3',j.message||'Could not join. Try again.','err')};
-load();setInterval(load,60000);setInterval(tick,1000);
+load().then(tick);setInterval(load,60000);setInterval(tick,1000);
 </script></body></html>

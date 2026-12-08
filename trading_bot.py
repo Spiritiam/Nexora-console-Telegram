@@ -291,7 +291,8 @@ MT5_BOT_PAIRS = {
 # "auto": no pair chosen - the bot watches these four and fires on the first EMA bounce (one trade at a time).
 SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 # Dec 4: Aggressive Scalper trades the 4-hour manipulation (details below at SC_SIG_PAIRS). SC_M4_ENTRY=0 = back to posted signals.
-SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "1") == "1"
+# Dec 8 (Henry): back to the posted signals (Full Signal Coverage feed) for Aggressive Scalper and Account Flip; the 4-hour manipulation entry stays in the code, SC_M4_ENTRY=1 turns it back on.
+SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "0") == "1"
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
 SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247" if not SC_M4_ENTRY else "").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
@@ -313,7 +314,7 @@ SC_M4_SL_PIPS = {"xauusd": 25, "usoil": 25, "btcusd": 25, "ethusd": 25, "eurjpy"
 SC_M4_EXTRA_TF = {"ethusd": (3600, "1h", False), "eurjpy": (14400, "4h", False), "usdjpy": (3600, "1h", True)}
 # Dec 4 (Henry): Gold trades the 30-minute manipulation, only candles opening 08:00-19:30 UTC (= 08:00-20:00 UTC window).
 SC_M4_30M_SESSION = {"xauusd"}
-SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["btcusd", "usoil", "gbpjpy"]),
+SC_SIG_PAIRS = {"aggressive_scalper": (["usoil", "xauusd", "btcusd"] if SC_M4_ENTRY else ["usoil", "btcusd", "xauusd"]),
                 "flip_sr": ["xauusd", "btcusd", "usoil"]}
 if SC_M4_ENTRY:
     for _k in ("ethusd", "eurjpy", "usdjpy"):
@@ -7026,9 +7027,9 @@ async def _ema5_pick_deriv(origin_key):
 # gold 100 ($10), oil 50 ($0.50), BTC 50 (~$496). Silver is no longer traded by these bots.
 # Aggressive Scalper / Account Flip stops (halved from 100 gold / 50 others).
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
-SC_SIGNAL_SL_PIPS = {"xauusd": 25, "xauusd247": 25, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
+SC_SIGNAL_SL_PIPS = {"xauusd": 50, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
-FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=70, xauusd247=70, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30)
+FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
 SC_MIN_CUSTOM_SL_PIPS = 20
 SC_CFG = {
@@ -7065,6 +7066,9 @@ SC_MODES = {
                     trail_activate_pips=20, trail_pips=10, max_layers=5, add_pips=20,
                     label="🚀 Account Flip"),
 }
+# Dec 8 (Henry): gold trailing, in pips (0.01 lot: 10 pips = $1). First trade: starts at +40 pips, stop 10 pips behind price (+$4 -> stop at +$3).
+# Account Flip's extra layers: start at +20 pips, stop 10 pips behind (+$2 -> stop at +$1). Other markets keep their usual trailing.
+SC_GOLD_TRAIL = {"xauusd": {"first": (40, 10), "layer": (20, 10)}}
 SC_PAIR_CFG = {
     "xauusd": {"pip": 0.1,   "max_spread_pips": 4},
     "xauusd247": {"pip": 0.1, "max_spread_pips": 4},
@@ -7748,6 +7752,11 @@ async def _sc_tick_one(context, account):
                     if cfg.get("trail_from_stop"):
                         _tcfg = dict(cfg, trail_activate_pips=sl_pips * cfg["trail_from_stop"],
                                      trail_pips=sl_pips * cfg.get("trail_behind_stop", 0.5))
+                    if pair_key in SC_GOLD_TRAIL:
+                        _fe = (min if direction == "BUY" else max)(float(q.get("openPrice") or 0) or entry for q in mine)
+                        _is_layer = abs(entry - _fe) > 2 * pip
+                        _act, _beh = SC_GOLD_TRAIL[pair_key]["layer" if _is_layer else "first"]
+                        _tcfg = dict(cfg, trail_activate_pips=_act, trail_pips=_beh)
                     new_sl = sc_trail_target(direction, entry, cur, sl, pip, _tcfg)
                     if new_sl is not None:
                         new_sl = round(new_sl, decimals)
@@ -7963,6 +7972,8 @@ async def _sc_tick_one(context, account):
             if account["bot_choice"] == "flip_sr":
                 _s2, _t2 = apply_sltp_override(account, pair_key, direction, _e, _s, float(_srow["take_profit"]))
                 sl, _tp_order = round(float(_s2), decimals), round(float(_t2), decimals)
+                if pair_key in SC_GOLD_TRAIL and not account.get("sl_override_pips"):
+                    sl = round(fill - sl_dist if direction == "BUY" else fill + sl_dist, decimals)   # gold: Flip's own 50-pip stop
                 if _srow.get("source") == "m4":
                     # Dec 4: manipulation entries are only the trigger. Flip keeps its own exits: its own stop, no fixed take profit (protect + trail + layers).
                     _tp_order = None

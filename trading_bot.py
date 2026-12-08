@@ -43436,6 +43436,15 @@ def main():
         except Exception as _e:
             print(f"[TRAIL] could not start: {type(_e).__name__}: {_e}")
 
+    # Read-only study (Dec 8): Aggressive Scalper on the posted signals (gold, Bitcoin, oil, GBPJPY), no trades, only while SIGSC_STUDY=1 is set.
+    if os.getenv("SIGSC_STUDY") == "1":
+        try:
+            import subprocess as _sp
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sig_scalper_study.py")])
+            print("[SIGSC] process started")
+        except Exception as _e:
+            print(f"[SIGSC] could not start: {type(_e).__name__}: {_e}")
+
     # Read-only study (Dec 8): manipulation candle on 5/15/30 minutes for gold, Bitcoin, oil, GBPJPY (no trades), only while M4TF_STUDY=1 is set.
     if os.getenv("M4TF_STUDY") == "1":
         try:

@@ -42,7 +42,7 @@ input:focus{outline:none;border-color:#2fbf5b}
 
 <h2 id="mytitle">Join the contest</h2>
 <div id="login" class="card hide">
-<h3>Log in</h3><p>Use the same email and password as the SpiritFX app.</p>
+<h3>Log in</h3><p>Use the same email and password as the SpiritFX app. Already using SpiritFX auto trade? Your Exness account is already connected, so after logging in you only tap Join.</p>
 <input id="alias" placeholder="Email or username" autocomplete="username"><input id="pwd" type="password" placeholder="Password" autocomplete="current-password">
 <button class="btn" id="dologin">Log in</button><div class="msg" id="lmsg"></div>
 <p>No account yet? <a style="color:#2fbf5b" href="https://spiritfxtradingacademy.com/app">Get the SpiritFX app</a> and sign up, then come back.</p>
@@ -71,6 +71,7 @@ input:focus{outline:none;border-color:#2fbf5b}
 <div class="fine">Prefer Telegram? <a href="__BOT__">Use the contest in Telegram</a> instead.<br><br>Official rules apply. Deposits and withdrawals do not count as growth. Apple is not a sponsor of this contest.</div>
 </div><script>
 const $=i=>document.getElementById(i);let ends=null,tok=localStorage.getItem('sfxc_tok')||'';
+try{const q=new URLSearchParams(location.search).get('t');if(q){tok=q;localStorage.setItem('sfxc_tok',q);history.replaceState(null,'','/contest')}}catch(e){}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function tick(){if(!ends)return;let s=Math.max(0,Math.floor((ends-Date.now())/1000));
 $('d').textContent=String(Math.floor(s/86400)).padStart(2,'0');$('h').textContent=String(Math.floor(s%86400/3600)).padStart(2,'0');

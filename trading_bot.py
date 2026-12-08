@@ -9790,13 +9790,35 @@ def _deriv_loginid_owner_sync(loginid):
     return None
 
 
+def _contest_tg_sign(uid, ttl=86400):
+    """Signed website link token for a Telegram user (contest + Exness connect only)."""
+    exp = int(time.time()) + ttl
+    msg = f"{uid}.{exp}"
+    sig = hmac.new((TELEGRAM_TOKEN or "x").encode(), ("tgc." + msg).encode(), hashlib.sha256).hexdigest()[:32]
+    return f"tgc.{msg}.{sig}"
+
+
+def _contest_tg_verify(token):
+    try:
+        tag, uid, exp, sig = token.split(".")
+        if tag != "tgc" or int(exp) < time.time() or not uid.isdigit():
+            return None
+        good = hmac.new((TELEGRAM_TOKEN or "x").encode(), f"tgc.{uid}.{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+        return uid if hmac.compare_digest(sig, good) else None
+    except Exception:
+        return None
+
+
 async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket=None):
     """Returns (synthetic_id, None) or (None, error_response)."""
     if _napp_deriv_killed() and not allow_killed:
         return None, _napp_json({"error": "unavailable", "message": "Deriv in the app is switched off right now."}, 503)
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
-    user_key = await asyncio.to_thread(_napp_validate_token_sync, token)
+    tg_uid = None
+    if token.startswith("tgc.") and (request.path.startswith("/api/nexora/contest") or request.path.startswith("/api/nexora/exness/")):
+        tg_uid = _contest_tg_verify(token)   # website link from the Telegram bot
+    user_key = tg_uid or await asyncio.to_thread(_napp_validate_token_sync, token)
     if not user_key:
         return None, _napp_json({"error": "auth", "message": "Please log in again."}, 401)
     now = time.time()
@@ -9809,7 +9831,7 @@ async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket
         if len(_napp_deriv_hits) > 5000:
             _napp_deriv_hits.clear()
         _napp_deriv_hits[hk] = hits
-    synth = await asyncio.to_thread(_napp_synth_id_sync, user_key)
+    synth = tg_uid or await asyncio.to_thread(_napp_synth_id_sync, user_key)
     if not synth:
         return None, _napp_json({"error": "server", "message": "Could not set up your account. Try again."}, 500)
     return synth, None
@@ -24553,8 +24575,14 @@ def _contest_name(user):
     return " ".join(x for x in (getattr(user, "first_name", None), getattr(user, "last_name", None)) if x) or "Trader"
 
 
-def _contest_markup(st):
+def _contest_markup(st, uid=None):
     rows = []
+    if uid:
+        try:
+            import contest as _c
+            rows.append([InlineKeyboardButton("Open on the website", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")])
+        except Exception:
+            pass
     if not st.get("joined") and st.get("can_join"):
         rows.append([InlineKeyboardButton("Join this week's contest", callback_data="contest_join")])
     rows.append([InlineKeyboardButton("Refresh", callback_data="contest_refresh")])
@@ -24567,7 +24595,7 @@ async def contest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         st = await asyncio.to_thread(contest.state_sync, uid)
         await update.message.reply_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
-                                        reply_markup=_contest_markup(st), disable_web_page_preview=True)
+                                        reply_markup=_contest_markup(st, uid), disable_web_page_preview=True)
     except Exception as e:
         print(f"[CONTEST] /contest error {type(e).__name__}: {e}")
         await update.message.reply_text("The contest could not be loaded. Try again in a minute.")
@@ -24585,7 +24613,7 @@ async def contest_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.answer(note[:190] if note else None, show_alert=bool(note))
         st = await asyncio.to_thread(contest.state_sync, uid)
         await q.message.edit_text(contest.telegram_text(st), parse_mode=ParseMode.HTML,
-                                  reply_markup=_contest_markup(st), disable_web_page_preview=True)
+                                  reply_markup=_contest_markup(st, uid), disable_web_page_preview=True)
     except Exception as e:
         if "not modified" not in str(e).lower():
             print(f"[CONTEST] callback error {type(e).__name__}: {e}")

@@ -31616,7 +31616,33 @@ def get_news_event_reaction(event_key):
 # the same alert multiple times as it keeps re-scanning. Keyed by
 # each event's own event_key (date+currency+title), so it naturally
 # resets itself day to day without needing an explicit clear.
-NOTIFIED_EVENTS_TODAY = set()
+class _PersistentSet(set):
+    """A set that survives restarts: each member is also saved in app_push_state, so a restart never re-sends the same news."""
+    def __init__(self, prefix):
+        super().__init__()
+        self._p = prefix
+
+    def __contains__(self, item):
+        if set.__contains__(self, item):
+            return True
+        try:
+            if _napp_state_get(f"{self._p}{item}"):
+                set.add(self, item)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def add(self, item):
+        if not set.__contains__(self, item):
+            set.add(self, item)
+            try:
+                _napp_state_set(f"{self._p}{item}", "1")
+            except Exception:
+                pass
+
+
+NOTIFIED_EVENTS_TODAY = _PersistentSet("newsdone_")
 
 # Same idea, separate set - tracks which events have already had their
 # POST-release actual-result reaction posted to channels, per explicit
@@ -31624,7 +31650,7 @@ NOTIFIED_EVENTS_TODAY = set()
 # an event needs to fire the pre-release notification AND (later,
 # independently) the post-release one, so one set marking "handled"
 # for both would incorrectly suppress whichever came second.
-RELEASED_NOTIFIED_EVENTS_TODAY = set()
+RELEASED_NOTIFIED_EVENTS_TODAY = _PersistentSet("newsrel_")
 
 
 def get_todays_calendar_events_fresh():

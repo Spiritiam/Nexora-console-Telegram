@@ -43,6 +43,18 @@ def _first_word(s, n=14):
     return w[:n]
 
 
+def _masked_email(user_key):
+    """App user with no name on file: the first letters of the email name, the rest hidden (e.g. henro***). Never the full address."""
+    k = str(user_key or "")
+    if not k.startswith("email:") or "@" not in k:
+        return ""
+    local = "".join(ch for ch in k[6:].split("@")[0] if ch.isalnum())
+    if len(local) < 2:
+        return ""
+    keep = 5 if len(local) >= 8 else 4 if len(local) >= 6 else 2
+    return local[:keep] + "***"
+
+
 def _name_for(uid):
     """App users: their app username. Telegram users: first name only (never a full name)."""
     uid = str(uid)
@@ -56,7 +68,10 @@ def _name_for(uid):
                     u = str(p[0].get("username") or "").strip()
                     if u:
                         return u[:20]
-                    return _first_word(p[0].get("display_name"))
+                    fw = _first_word(p[0].get("display_name"))
+                    if fw:
+                        return fw
+                return _masked_email(ident[0].get("user_key"))
             return ""
         return _first_word(_d["tgname"](uid))
     except Exception:

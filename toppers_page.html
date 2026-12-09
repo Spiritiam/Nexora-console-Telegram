@@ -67,6 +67,9 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 </div>
 <script>
 const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d';
+try{const sv=JSON.parse(localStorage.getItem('sfxTop')||'{}'),hs=new URLSearchParams(location.hash.slice(1));const g0=hs.get('g')||sv.g,p0=hs.get('p')||sv.p;if(g0==='forex'||g0==='deriv')grp=g0;if(['1d','7d','30d','90d'].includes(p0))per=p0;
+ document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp));document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x.dataset.p===per))}catch(e){}
+const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per}));history.replaceState(null,'','#g='+grp+'&p='+per)}catch(e){}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';
@@ -97,7 +100,7 @@ function render(){
 async function load(){$('sk').classList.remove('hide');$('out').classList.add('hide');
  try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
  catch(e){$('sk').classList.add('hide');const o=$('out');o.classList.remove('hide');o.innerHTML='<div class="glass err"><b>Could not load the board</b><span style="color:var(--mu)">Check your connection and try again.</span><br><button class="btn" id="rt">Try again</button></div>';$('rt').onclick=load}}
-$('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
-$('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
+$('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;keep();document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
+$('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;keep();document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 load();
 </script></body></html>

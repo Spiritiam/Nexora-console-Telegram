@@ -243,4 +243,5 @@ async def api_handler(request):
 
 def register(app):
     app.router.add_get("/top", page_handler)
+    app.router.add_get("/leaderboard", page_handler)
     app.router.add_get("/api/nexora/top", api_handler)

@@ -304,6 +304,55 @@ def pxt_record_sync():
             print(f"[JOURNAL] pxt record error for {acct}: {type(e).__name__}: {str(e)[:100]}")
 
 
+def exness_record_sync():
+    """Every minute: remember each active Exness account's open positions; when one has gone, store it as a closed trade with its
+    last seen result (exness_closed_trades). Read-only: it only asks Exness for open positions, never for history, so Exness's
+    history limit does not apply. Does not touch the auto-trade code. A position is only recorded when the previous look was recent."""
+    try:
+        rows = _get("mt5_auto_trade_accounts?is_active=eq.true&metaapi_account_id=like.exness:*&select=user_id,metaapi_account_id&limit=1000")
+    except Exception as e:
+        print(f"[JOURNAL] exness record: accounts read error {type(e).__name__}: {str(e)[:100]}")
+        return
+    now = datetime.now(timezone.utc)
+    saw = rec = bad = 0
+    for r in rows:
+        ref = str(r.get("metaapi_account_id") or "")
+        acct = ref.split(":", 1)[-1]
+        try:
+            b = _d["broker"](ref)
+            if b is None:
+                continue
+            cur = {}
+            for p in b.positions_metaapi():
+                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("profit"))}
+            snap = _get(f"exness_open_snapshot?account_id=eq.{acct}&select=positions,updated_at")
+            old = (snap[0].get("positions") or {}) if snap else {}
+            fresh = False
+            if snap:
+                t0 = _parse(snap[0].get("updated_at"))
+                fresh = bool(t0) and (now - t0) < timedelta(minutes=15)
+            gone = [(pid, v) for pid, v in old.items() if pid not in cur] if fresh else []
+            for pid, v in gone:
+                _rest("POST", "exness_closed_trades?on_conflict=account_id,position_id",
+                      json={"user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                            "pnl": round(_num(v.get("p")), 2), "closed_at": _iso(now)},
+                      headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
+            rec += len(gone)
+            if cur or old or not snap:
+                _rest("POST", "exness_open_snapshot?on_conflict=account_id",
+                      json={"account_id": acct, "positions": cur, "updated_at": _iso(now)},
+                      headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+            else:
+                _rest("PATCH", f"exness_open_snapshot?account_id=eq.{acct}", json={"updated_at": _iso(now)},
+                      headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
+            saw += 1
+        except Exception:
+            bad += 1                      # Exness busy or refused: leave the last snapshot as it is, nothing is recorded wrongly
+        time.sleep(0.25)
+    if rec or bad > saw:
+        print(f"[JOURNAL] exness watcher: looked at {saw} account(s), {bad} busy, recorded {rec} closed trade(s)")
+
+
 def _platform_trades_sync(user_id, key, start_utc, end_utc, ttl=300):
     if key == "deriv":
         return _deriv_trades_sync(user_id, start_utc, end_utc)

@@ -24826,6 +24826,15 @@ async def journal_pxt_tick(context):
         print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
 
 
+async def journal_exness_tick(context):
+    """Every minute: records Exness trades as they close (see journal.exness_record_sync). Read-only, separate from auto trading."""
+    import journal
+    try:
+        await asyncio.to_thread(journal.exness_record_sync)
+    except Exception as e:
+        print(f"[JOURNAL] exness tick error {type(e).__name__}: {str(e)[:100]}")
+
+
 def _toppers_deriv_balance_sync(uid):
     """Live USD balance of a live Deriv account for the Top Performers board (None = demo, not connected or Deriv busy)."""
     loop = _main_loop
@@ -44321,6 +44330,14 @@ def main():
         )
     except Exception as _je:
         print(f"[JOURNAL] could not schedule pxt recorder: {type(_je).__name__}: {_je}")
+
+    try:
+        job_queue.run_repeating(
+            journal_exness_tick, interval=60, first=120, name="journal_exness",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 120},
+        )
+    except Exception as _je:
+        print(f"[JOURNAL] could not schedule exness watcher: {type(_je).__name__}: {_je}")
 
     # Trading journal: ONE recap message per user per day (see journal.py).
     try:

@@ -197,6 +197,10 @@ def _fill_forex(best, now, store):
             n, w = len(win), sum(1 for x in win if x[1] > 0)
             _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"], "Exness")
             _stat(("forex", key), st["uid"], n, w)
+    try:                                       # Exness accounts Exness will not give history for: use our own watcher records (exness_closed_trades)
+        _fill_exness_watched(best, now, store)
+    except Exception as ex:
+        print(f"[TOP] Exness watcher part skipped: {type(ex).__name__}: {str(ex)[:100]}")
     try:
         if _pxt_cache.get("at") is None or (now - _pxt_cache["at"]) > timedelta(minutes=30):
             _pxt_cache.update(at=now, data=_pxt_data(now))
@@ -218,6 +222,56 @@ def _fill_forex(best, now, store):
                 _stat(("forex", key), uid, n, w)
     except Exception as ex:
         print(f"[TOP] PrimeXBT part skipped: {type(ex).__name__}: {str(ex)[:100]}")
+
+
+_demo_seen = {}
+
+
+def _fill_exness_watched(best, now, store):
+    """Our own recorder (journal.exness_record_sync) keeps each Exness trade's last seen result when it closes. For a period the broker
+    history does not cover in full for an account, that account's recorded trades are used instead (so nothing is counted twice)."""
+    since90 = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, off = [], 0
+    while True:
+        part = _get(f"exness_closed_trades?closed_at=gte.{since90}&select=user_id,account_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
+        rows += part
+        if len(part) < 1000 or off > 50000:
+            break
+        off += 1000
+    per = {}
+    for x in rows:
+        try:
+            t = datetime.fromisoformat(str(x["closed_at"]).replace("Z", "+00:00"))
+            per.setdefault(str(x["account_id"]), {"uid": str(x["user_id"]), "tr": []})["tr"].append((_ep(t), _num(x["pnl"])))
+        except Exception:
+            continue
+    for acct, e in per.items():
+        ref = "exness:" + acct
+        if _demo_seen.get(ref) is None:
+            _demo_seen[ref] = _d["demo"](ref)
+        if _demo_seen.get(ref) is not False:
+            if _demo_seen.get(ref) is None:
+                _demo_seen.pop(ref, None)
+            continue                              # demo or unknown: never on the board
+        st = store.get(ref) or {}
+        try:
+            bot = _get(f"mt5_auto_trade_accounts?metaapi_account_id=eq.{ref}&select=bot_choice&limit=1")
+            bot = BOT_LABELS.get((bot[0] if bot else {}).get("bot_choice"), "Auto trading")
+        except Exception:
+            bot = "Auto trading"
+        for key, days in PERIODS:
+            since = _ep(_since(now, days))
+            try:
+                shown = st.get("bal") is not None and (now - datetime.fromisoformat(st["at"])) <= timedelta(hours=60)
+            except Exception:
+                shown = False
+            if shown and (st.get("ex") or (st.get("from") or 10**12) <= since + 86400):
+                continue                          # broker history covers this period in full: no need for our own records
+            win = [x for x in e["tr"] if x[0] >= since]
+            if not win:
+                continue
+            _add(best, "forex", key, e["uid"], sum(x[1] for x in win), len(win), sum(1 for x in win if x[1] > 0), 0.0, bot, "Exness")
+            _stat(("forex", key), e["uid"], len(win), sum(1 for x in win if x[1] > 0))
 
 
 def _forex_sync(best, now, save_cb=None):

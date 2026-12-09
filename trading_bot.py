@@ -23938,13 +23938,27 @@ def _exmd_gate():
     with _EXMD_G["lock"]:
         now = time.time()
         wait = _EXMD_G["next"] - now
-        if wait > 1.5:
+        if wait > 2.5:
             return False
         if wait > 0:
             time.sleep(wait)
-        _EXMD_G["next"] = max(now, _EXMD_G["next"]) + 0.2
+        # 0.35s between price requests (was 0.2s): the 6 pairs that all refresh at the same 5-minute close are spread out
+        _EXMD_G["next"] = max(now, _EXMD_G["next"]) + 0.35
     _exmd_stat()
     return True
+
+
+def _exmd_retry_once(fn, *args):
+    """Price reads only: if Exness answers 429 (too many requests), wait one second and try once more."""
+    try:
+        return fn(*args)
+    except Exception as e:
+        if "429" not in str(e):
+            raise
+        _exmd_stat(True)
+        time.sleep(1.0)
+        _exmd_stat()
+        return fn(*args)
 
 
 def _exmd_429():
@@ -23981,13 +23995,19 @@ def get_candles_exness(mt5_symbol, interval, outputsize):
         ttl = min(ttl, (now % 300) + 3)   # a copy from before the latest 5-minute close is never reused
     if hit and now - hit[0] < ttl:
         return [dict(r) for r in hit[1]]
+    if tf in ("H1", "H4", "D1"):
+        # Slower candles: a recent copy of the same pair and timeframe with enough rows is reused,
+        # whatever row count the caller asked for (before, each different count was a separate request).
+        for (_s, _t, _n), (_ct, _rows) in list(_EXC.items()):
+            if _s == mt5_symbol and _t == tf and _n >= n and len(_rows) >= n and now - _ct < ttl:
+                return [dict(r) for r in _rows[-n:]]
     if now < _EXC_BLOCK.get(mt5_symbol, 0) or not _exmd_gate():
         return [dict(r) for r in hit[1]] if hit and now - hit[0] < 240 else None
     try:
         inst = _exness_md_instrument(broker, mt5_symbol)
         if not inst:
             return None
-        rows = broker.candles(inst, tf, n)
+        rows = _exmd_retry_once(broker.candles, inst, tf, n)
         out = [{"time": r.get("time"), "open": float(r["open"]), "high": float(r["high"]),
                 "low": float(r["low"]), "close": float(r["close"]),
                 "volume": float(r.get("volume") or 0)} for r in rows]
@@ -24034,7 +24054,7 @@ def get_quote_exness(mt5_symbol):
         return None
     try:
         inst = _exness_md_instrument(broker, mt5_symbol)
-        q = broker.quote(inst) if inst else None
+        q = _exmd_retry_once(broker.quote, inst) if inst else None
         if q:
             _EXQ[mt5_symbol] = (time.time(), q)
             _exmd_ok()

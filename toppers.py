@@ -167,6 +167,7 @@ def _pxt_data(now):
 
 
 _pxt_cache = {}
+_tried = {}
 
 
 def _fill_forex(best, now, store):
@@ -220,7 +221,8 @@ def _forex_sync(best, now, save_cb=None):
     for ref in list(store):
         if ref not in live:
             store.pop(ref, None)              # no longer an active auto-trading account
-    order = sorted(live, key=lambda k: (store.get(k) or {}).get("at") or "")
+    import random
+    order = sorted(live, key=lambda k: (_tried.get(k, ""), (store.get(k) or {}).get("at") or "", random.random()))   # least recently tried first: refused accounts no longer block the rest
     _fill_forex(best, now, store)               # show what is already known (and PrimeXBT) right away, before the slow reading
     if save_cb:
         save_cb()
@@ -235,6 +237,7 @@ def _forex_sync(best, now, save_cb=None):
     done = busy = streak = 0
     for ref in order:
         r = live[ref]
+        _tried[ref] = now.isoformat()
         try:
             if _d["demo"](ref) is not False:
                 store.pop(ref, None)          # demo or unknown: never on the board
@@ -285,7 +288,7 @@ def _forex_sync(best, now, save_cb=None):
             busy += 1
             streak += 1
             print(f"[TOP] Forex account {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
-            if streak >= 4:
+            if streak >= 10:
                 print("[TOP] Forex: broker keeps refusing, stopping this round (stored results are kept)")
                 break
         if (done + busy) % 5 == 0:

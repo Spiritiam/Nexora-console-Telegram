@@ -62,7 +62,7 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <div id="sk"><span class="sk"></span><span class="sk" style="height:90px"></span></div>
 <div id="out" class="hide"></div>
 <script>var IN_APP=/[?&]app=1/.test(location.search);</script>
-<p class="fine">Ranked by profit made from closed trades in the period. Growth is that profit divided by the account balance at the start of the period. For Forex, deposits and withdrawals are taken out; for Deriv, the starting balance is worked out from the current balance and the period's results. Accounts newer than the period count from the day they started. Only live accounts that are in profit are ranked. Past results are not a promise of future results, and trading carries risk.</p>
+<p class="fine">Ranked by profit made from closed trades on live accounts in the period. Past results are not a promise of future results, and trading carries risk.</p>
 <div class="upd" id="upd"></div>
 </div>
 <script>
@@ -81,7 +81,7 @@ function render(){
  const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='1d'?'day':per==='7d'?'7 days':per==='30d'?'month':'3 months';
  let h='';
  if(lst.length){const t=lst[0];
-  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+$0</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span>'+pl(t)+'<span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won &middot; +'+t.pct+'% growth</span></div></div>';
+  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+$0</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span>'+pl(t)+'</div></div>';
  }else{
   if(!(st&&st.trades))h+='<div class="glass note"><div><span>Results are on their way. Check back in a few minutes.</span></div></div>';
  }
@@ -90,7 +90,7 @@ function render(){
   const top=lst.slice(0,3),mx=lst[0].pnl||1;
   if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+money(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
   const rest=top.length===3?lst.slice(3):lst.slice(1);
-  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+money(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span><span>+'+e.pct+'% growth &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
+  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+money(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span></div></div>').join('');
  }
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});

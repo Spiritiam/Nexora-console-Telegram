@@ -24587,7 +24587,8 @@ def _contest_name(user):
 
 def _contest_markup(st=None, uid=None):
     import contest as _c
-    return InlineKeyboardMarkup([[InlineKeyboardButton("Open the contest", url=f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}")]])
+    import journal as _jm
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Open the contest", url=f"{(_jm.SHORT_URL or _c.SITE_URL)}/contest?t={_contest_tg_sign(uid)}")]])
 
 
 async def contest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -24707,7 +24708,7 @@ async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "\U0001F4D2 <b>Your Trading Journal</b>\nSee your trading days, your monthly profit and your goal in one place.",
         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")]]))
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=f"{journal.SHORT_URL or journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")]]))
 
 
 async def journal_recap_tick(context):
@@ -24725,7 +24726,7 @@ async def journal_recap_tick(context):
             return True   # blocked or gone: do not retry the same day
 
     await journal.recap_job(context, tg_send, _napp_push_send_sync,
-                            lambda uid: f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")
+                            lambda uid: f"{journal.SHORT_URL or journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")
 
 
 async def fliptest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

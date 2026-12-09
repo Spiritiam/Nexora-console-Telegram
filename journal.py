@@ -23,6 +23,8 @@ RECAP_ENABLED = os.getenv("JOURNAL_RECAP_ENABLED", "1") != "0"
 RECAP_HOUR = int(os.getenv("JOURNAL_RECAP_HOUR", "20"))          # user's local hour the recap goes out
 DEFAULT_OFFSET_MIN = int(os.getenv("JOURNAL_DEFAULT_OFFSET_MIN", "60"))   # Lagos, when a user has no saved timezone
 SITE_URL = os.getenv("CONTEST_SITE_URL", "https://nexora-console-telegram-production.up.railway.app")
+# Short links shown to people (forward to SITE_URL pages); set to "" to use the long address
+SHORT_URL = os.getenv("JOURNAL_SHORT_URL", "https://spiritfxtradingacademy.com").rstrip("/")
 APP_USER_MIN = 9000000000000
 
 _d = {}
@@ -288,18 +290,21 @@ def month_sync(user_id, ym=None, name=""):
     ttl = 300 if ym == now_local.strftime("%Y-%m") else 3600
     plats = []
     combined = 0.0
-    for key in connected_platforms_sync(user_id):
-        label = dict(PLATFORMS)[key]
+    have = connected_platforms_sync(user_id)
+    for key, label in PLATFORMS:
+        if key not in have:
+            plats.append({"key": key, "label": label, "connected": False, "supported": key != "pxt", "days": [], "total": 0, "trades": 0, "wins": 0})
+            continue
         if key == "pxt":
-            plats.append({"key": key, "label": label, "supported": False, "days": [], "total": 0, "trades": 0, "wins": 0})
+            plats.append({"key": key, "label": label, "connected": True, "supported": False, "days": [], "total": 0, "trades": 0, "wins": 0})
             continue
         try:
             sm = _summarise(_platform_trades_sync(user_id, key, s_utc, e_utc, ttl), off)
             combined += sm["total"]
-            plats.append({"key": key, "label": label, "supported": True, **sm})
+            plats.append({"key": key, "label": label, "connected": True, "supported": True, **sm})
         except Exception as e:
             print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
-            plats.append({"key": key, "label": label, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})
+            plats.append({"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})
     n_all, _w, first = _lifetime_sync(user_id)
     lv = level_key(n_all, first)
     g = _goal_row(user_id) or {}

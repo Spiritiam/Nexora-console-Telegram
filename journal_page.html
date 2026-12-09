@@ -101,22 +101,24 @@ function curve(j,isNow){
  $('chart').innerHTML=s}
 function pick(k){plat=k;sel=null;render()}
 function render(){const pl=data.platforms||[];
- if(!pl.find(x=>x.key===plat)){const w=pl.find(x=>x.trades>0)||pl[0];plat=w?w.key:null}
+ if(!pl.find(x=>x.key===plat)){const w=pl.find(x=>x.trades>0)||pl.find(x=>x.connected)||pl[0];plat=w?w.key:null}
  const P=pl.find(x=>x.key===plat)||{days:[],total:0,trades:0,wins:0};
  const j=Object.assign({},data,P),isNow=j.month===j.today.slice(0,7);
- $('tabs').classList.toggle('hide',pl.length<2);
+ $('tabs').classList.toggle('hide',!pl.length);
  $('tabs').innerHTML=pl.map(x=>`<button class="tab${x.key===plat?' on':''}" data-k="${x.key}">${esc(x.label)}</button>`).join('');
  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>pick(b.dataset.k));
  const nt=$('note');let msg='';
  if(!pl.length)msg='Connect your Exness or Deriv account to see your trading days here.';
+ else if(P.connected===false)msg='Connect your '+esc(P.label)+' account to see your trading days here.';
  else if(P.error)msg=esc(P.label)+' is busy right now. Try again in a minute.';
  else if(P.supported===false)msg='PrimeXBT results will show here once PrimeXBT shares trade history with us. Your trades are not affected.';
  nt.innerHTML=msg;nt.classList.toggle('hide',!msg);
  $('logout').classList.remove('hide');$('lv').textContent=j.level;$('lv').classList.remove('hide');
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening',nm=j.name?', '+esc(j.name):'';
  const mname=MN[+j.month.slice(5,7)-1]+' '+j.month.slice(0,4);
- if(P.supported===false)$('hi').innerHTML=`${greet}${nm}. Your ${esc(P.label)} journal is on its way.`;
- else if(!j.trades)$('hi').innerHTML=isNow?`${greet}${nm}. No finished trades yet ${pl.length>1?'on '+esc(P.label)+' ':''}this month.`:`No finished trades in ${mname}.`;
+ if(P.connected===false)$('hi').innerHTML=`${greet}${nm}. ${esc(P.label)} is not connected yet.`;
+ else if(P.supported===false)$('hi').innerHTML=`${greet}${nm}. Your ${esc(P.label)} journal is on its way.`;
+ else if(!j.trades)$('hi').innerHTML=isNow?`${greet}${nm}. No finished trades yet ${'on '+esc(P.label)+' '}this month.`:`No finished trades in ${mname}.`;
  else if(isNow)$('hi').innerHTML=`${greet}${nm}. You are ${j.total<0?'down':'up'} <em class="${j.total<0?'r':'g'}">${abs(j.total)}</em> on ${pl.length>1?esc(P.label)+' ':''}this month.`;
  else $('hi').innerHTML=`${mname}: you finished ${j.total<0?'down':'up'} <em class="${j.total<0?'r':'g'}">${abs(j.total)}</em>.`;
  $('chartp').classList.toggle('hide',!j.trades);if(j.trades)curve(j,isNow);
@@ -136,7 +138,7 @@ function render(){const pl=data.platforms||[];
  for(let d=1;d<=dim;d++){const k=j.month+'-'+String(d).padStart(2,'0'),x=by[k],t=k===j.today?' today':'';
   if(x){const col=x.pnl>=0?'#2fe07a':'#ff5a52';h+=`<button class="c d${t}${k===sel?' sel':''}" data-d="${k}"><i>${d}</i><b style="color:${col}">${short(x.pnl)}</b><u style="background:${col}"></u></button>`}
   else h+=`<div class="c e${t}"><i>${d}</i></div>`}
- $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0||!pl.length||P.error||P.supported===false);
+ $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0||!pl.length||P.error||P.supported===false||P.connected===false);
  document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=sel===b.dataset.d?null:b.dataset.d;render()});
  if(sel&&by[sel])day(by[sel]);else $('dd').classList.add('hide')}
 function day(x){const e=$('dd');e.classList.remove('hide');

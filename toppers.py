@@ -200,12 +200,20 @@ def _fill_forex(best, now, store):
     try:
         if _pxt_cache.get("at") is None or (now - _pxt_cache["at"]) > timedelta(minutes=30):
             _pxt_cache.update(at=now, data=_pxt_data(now))
+        try:                                   # figures the owner read from PrimeXBT's own screen for his own account (top_board row 'owner_override')
+            ov = _get("top_board?key=eq.owner_override&select=value&limit=1")
+            ov = (ov[0]["value"] if ov else None) or {}
+        except Exception:
+            ov = {}
         for uid, e in (_pxt_cache.get("data") or {}).items():
             for key, days in PERIODS:
                 since = _ep(_since(now, days))
                 win = [x for x in e["tr"] if x[0] >= since]
                 pnl = sum(x[1] for x in win)
                 n, w = len(win), sum(1 for x in win if x[1] > 0)
+                o = (ov.get(uid) or {}).get(key)
+                if o is not None:
+                    pnl, n, w = float(o), max(n, 1), max(w, 1)
                 _add(best, "forex", key, uid, pnl, n, w, e["bal"] - pnl, e["bot"], "PrimeXBT")
                 _stat(("forex", key), uid, n, w)
     except Exception as ex:

@@ -9821,7 +9821,7 @@ async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket
     auth = request.headers.get("Authorization", "")
     token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     tg_uid = None
-    if token.startswith("tgc.") and (request.path.startswith("/api/nexora/contest") or request.path.startswith("/api/nexora/exness/")):
+    if token.startswith("tgc.") and (request.path.startswith("/api/nexora/contest") or request.path.startswith("/api/nexora/exness/") or request.path.startswith("/api/nexora/journal")):
         tg_uid = _contest_tg_verify(token)   # website link from the Telegram bot
     user_key = tg_uid or await asyncio.to_thread(_napp_validate_token_sync, token)
     if not user_key:
@@ -13709,6 +13709,10 @@ def run_korapay_webhook_server():
                          lambda ref: bool(_is_exness_ref(ref)) and not _is_pxt_ref(ref))
         webhook_app.router.add_get("/api/nexora/contest", nexora_app_contest_handler)
         webhook_app.router.add_post("/api/nexora/contest/join", nexora_app_contest_join_handler)
+        import journal as _journal_mod
+        _journal_mod.register(webhook_app, sb_headers, SUPABASE_URL)
+        webhook_app.router.add_get("/api/nexora/journal", nexora_app_journal_handler)
+        webhook_app.router.add_post("/api/nexora/journal/goal", nexora_app_journal_goal_handler)
     except Exception as _ce:
         print(f"[CONTEST] could not register: {type(_ce).__name__}: {_ce}")
     try:
@@ -24644,6 +24648,74 @@ async def nexora_app_contest_join_handler(request):
     name = str((body or {}).get("name") or "Trader")[:40]
     ok, code, msg = await asyncio.to_thread(contest.join_sync, synth, name)
     return _napp_json({"ok": ok, "code": code, "message": msg}, 200 if ok else 400)
+
+
+_journal_name_cache = {}
+
+
+def _journal_tg_name_sync(uid):
+    """First name of a Telegram user (plain HTTP so it is safe from the web server thread)."""
+    if uid in _journal_name_cache:
+        return _journal_name_cache[uid]
+    nm = ""
+    try:
+        if int(uid) < 9000000000000 and TELEGRAM_TOKEN:
+            r = requests.get(f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/getChat", params={"chat_id": int(uid)}, timeout=8)
+            if r.status_code == 200:
+                nm = str((r.json().get("result") or {}).get("first_name") or "").strip()[:30]
+    except Exception:
+        nm = ""
+    if len(_journal_name_cache) > 5000:
+        _journal_name_cache.clear()
+    _journal_name_cache[uid] = nm
+    return nm
+
+
+async def nexora_app_journal_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
+    if err:
+        return err
+    import journal
+    try:
+        nm = await asyncio.to_thread(_journal_tg_name_sync, synth)
+        return _napp_json(await asyncio.to_thread(journal.month_sync, synth, request.query.get("month"), nm))
+    except Exception as e:
+        print(f"[JOURNAL] state error {type(e).__name__}: {e}")
+        return _napp_json({"error": "server", "message": "Could not load your journal. Try again."}, 503)
+
+
+async def nexora_app_journal_goal_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=15, allow_killed=True)
+    if err:
+        return err
+    import journal
+    try:
+        body = await request.json()
+        amount = float((body or {}).get("amount"))
+    except Exception:
+        return _napp_json({"ok": False, "message": "Enter an amount above zero."}, 400)
+    if not (amount > 0):
+        return _napp_json({"ok": False, "message": "Enter an amount above zero."}, 400)
+    ok = await asyncio.to_thread(journal.set_goal_sync, synth, amount)
+    return _napp_json({"ok": bool(ok)}, 200 if ok else 503)
+
+
+async def journal_recap_tick(context):
+    """Hourly: the once-a-day journal recap (see journal.py). Telegram users get a DM, app users a push."""
+    import journal
+
+    async def tg_send(uid, text, url):
+        try:
+            await context.bot.send_message(
+                chat_id=uid, text=text, parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=url)]]))
+            return True
+        except Exception as e:
+            print(f"[JOURNAL] DM to {uid} failed: {type(e).__name__}")
+            return True   # blocked or gone: do not retry the same day
+
+    await journal.recap_job(context, tg_send, _napp_push_send_sync,
+                            lambda uid: f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")
 
 
 async def fliptest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -44025,6 +44097,15 @@ def main():
         first=180,
         name="metaapi_selfheal"
     )
+
+    # Trading journal: ONE recap message per user per day (see journal.py).
+    try:
+        job_queue.run_repeating(
+            journal_recap_tick, interval=3600, first=300, name="journal_recap",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 600},
+        )
+    except Exception as _je:
+        print(f"[JOURNAL] could not schedule: {type(_je).__name__}: {_je}")
 
     # Weekly trading contest: refresh the leaderboard, close finished weeks (see contest.py).
     try:

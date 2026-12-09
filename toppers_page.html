@@ -89,13 +89,13 @@ function render(){
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){
   const top=lst.slice(0,3),mx=lst[0].pnl||1;
-  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p"'+(e.pnl<0?' style="color:#ff7a7a"':'')+'>'+sm(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
+  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p"'+''+'>'+sm(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
   const rest=top.length===3?lst.slice(3):lst.slice(1);
-  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p"'+(e.pnl<0?' style="color:#ff7a7a"':'')+'>'+sm(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span></div></div>').join('');
+  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p"'+''+'>'+sm(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span></div></div>').join('');
  }
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});
- if(lst.length&&lst[0].pnl>0)count($('bg'),lst[0].pnl);else if(lst.length){$('bg').textContent=sm(lst[0].pnl);$('bg').style.color='#ff7a7a'};
+ if(lst.length&&lst[0].pnl>0)count($('bg'),lst[0].pnl);else if(lst.length){$('bg').textContent=sm(lst[0].pnl)};
  $('upd').textContent=ago(DATA.updated);
 }
 async function load(){$('sk').classList.remove('hide');$('out').classList.add('hide');

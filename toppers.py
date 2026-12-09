@@ -422,7 +422,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             for e in lst:
                 nm = _name_for(e["uid"])
                 if not nm:
-                    nm = "SpiritFX Trader"      # no username or first name on file: still listed, never hidden
+                    continue                    # no real username or first name on file: never listed under an invented name
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"], 2),
                               "bot": e["bot"].replace("Channel Signals Only", "SpiritFX Signals Only"), "plat": e.get("plat", ""), "trades": e["trades"], "wins": e["wins"]})
                 if len(board) >= 20:

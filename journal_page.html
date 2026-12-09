@@ -38,6 +38,9 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 .tabs{display:flex;gap:8px;margin:0 0 14px;overflow-x:auto}.tab{background:var(--gl);border:1px solid var(--gb);color:var(--mu);font:600 14px Geist,sans-serif;padding:9px 18px;border-radius:99px;cursor:pointer;white-space:nowrap}.tab.on{background:#fff;color:#06140b;border-color:#fff}
 .note{padding:16px 18px;margin-bottom:12px;display:flex;gap:14px;align-items:flex-start}.note b{display:block;font-size:16px;color:#fff;margin-bottom:3px}.note span{color:var(--mu);font-size:14.5px;line-height:1.5}.dot{flex:none;width:12px;height:12px;border-radius:50%;margin-top:5px;background:var(--mu);position:relative}.dot.amber{background:#ffb02e}.dot.red{background:#ff5a52}.dot.green{background:#2fe07a}.dot.amber::after,.dot.red::after{content:'';position:absolute;inset:0;border-radius:50%;background:inherit;animation:pg 1.6s ease-out infinite}@keyframes pg{0%{transform:scale(1);opacity:.7}100%{transform:scale(3);opacity:0}}@media(prefers-reduced-motion:reduce){.dot::after{animation:none!important}}.note.warn{border-color:rgba(255,176,46,.45)}.note.bad{border-color:rgba(255,90,82,.5)}
 .hide{display:none!important}
+.plan h4{font-size:15px;margin:0 0 6px}.plan p{font-size:14px;color:var(--mu);line-height:1.5;margin:6px 0}.plan b{color:#fff}
+.tag{display:inline-block;font-size:12.5px;font-weight:700;border-radius:99px;padding:4px 11px;margin:4px 0 2px}.tag.ok{background:rgba(47,224,122,.16);color:#2fe07a}.tag.mid{background:rgba(255,190,60,.16);color:#ffbe3c}.tag.hard{background:rgba(255,90,82,.16);color:#ff6a62}
+.lots{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:14px;margin:8px 0;padding:10px 12px;background:rgba(0,0,0,.25);border-radius:14px}.lots span:nth-child(even){text-align:right;font-weight:700}
 </style></head><body>
 
 <div id="loginv"><div class="glass"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
@@ -56,12 +59,13 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
  <div class="glass hide" id="chartp"><svg class="chart" id="chart" viewBox="0 0 340 130" role="img" aria-label="Your profit through the month"></svg></div>
 
  <div class="glass hide" id="goalp">
-  <div class="row"><b>Monthly goal</b><span class="mu" id="gtxt"></span></div>
+  <div class="row"><b id="gttl">Monthly goal</b><span class="mu" id="gtxt"></span></div>
   <div class="seg" id="seg"></div>
   <div class="row"><span class="mu" id="gsub" style="font-size:13.5px"></span><button class="link" id="gedit">Set goal</button></div>
   <div id="gform" class="hide"><input id="gin" inputmode="decimal" autocomplete="off" placeholder="Amount in dollars, for example 100"><button class="btn" id="gsave">Save goal</button></div>
   <div class="msg" id="gmsg"></div>
  </div>
+ <div class="glass hide" id="planp"></div>
 
  <div class="st"><div><small>Best day</small><b id="best">-</b><small id="bestd">&nbsp;</small></div><div><small>Trades won</small><b id="won">0 of 0</b><small id="rate">&nbsp;</small></div></div>
 
@@ -125,11 +129,13 @@ function render(){const pl=data.platforms||[];
  else $('hi').innerHTML=`${mname}: you finished ${j.total<0?'down':'up'} <em class="${j.total<0?'r':'g'}">${abs(j.total)}</em>.`;
  $('chartp').classList.toggle('hide',!j.trades);if(j.trades)curve(j,isNow);
  $('goalp').classList.toggle('hide',!isNow);
- if(isNow){const ct=data.combined_total,has=j.goal>0,p=has?Math.min(100,Math.max(0,ct)/j.goal*100):0,on=Math.floor(p/10);
-  $('seg').innerHTML=Array.from({length:10},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('');
-  $('gtxt').textContent=has?'$'+nf(Math.max(0,ct))+' of $'+nf(j.goal):'';
-  $('gsub').textContent=!has?'Pick a target for this month. It counts all your accounts together.':p>=100?'Goal reached. Well done.':p>=50?'More than halfway there':p>=25?'Over a quarter of the way there':p>0?'A good start':'Your goal is set. Your first green day starts the bar.';
-  $('gedit').textContent=has?'Change goal':'Set goal'}
+ const gOn=isNow&&P.connected!==false&&!!pl.length;$('goalp').classList.toggle('hide',!gOn);
+ if(gOn){const ct=P.supported===false?0:(P.total||0),has=j.goal>0,p=has?Math.min(100,Math.max(0,ct)/j.goal*100):0,on=Math.floor(p/10);
+  $('gttl').textContent=P.label+' goal';
+  $('seg').innerHTML=P.supported===false?'':Array.from({length:10},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('');
+  $('gtxt').textContent=has&&P.supported!==false?'$'+nf(Math.max(0,ct))+' of $'+nf(j.goal):has?'$'+nf(j.goal):'';
+  $('gsub').textContent=!has?'Pick a target for this month on '+P.label+'.':P.supported===false?'Goal saved. Your progress will show here once the PrimeXBT journal is live.':p>=100?'Goal reached. Well done.':p>=50?'More than halfway there':p>=25?'Over a quarter of the way there':p>0?'A good start':'Your goal is set. Your first green day starts the bar.';
+  $('gedit').textContent=has?'Change goal':'Set goal';planCard(P,j,ct)}else $('planp').classList.add('hide');
  const pos=j.days.filter(d=>d.pnl>0).sort((a,b)=>b.pnl-a.pnl)[0];
  $('best').textContent=pos?sg(pos.pnl):'-';$('best').className=pos?'g':'';$('bestd').innerHTML=pos?(+pos.d.slice(8,10))+' '+MN[+pos.d.slice(5,7)-1]:'&nbsp;';
  $('won').textContent=j.wins+' of '+j.trades;$('rate').innerHTML=j.trades?Math.round(j.wins/j.trades*100)+'%':'&nbsp;';
@@ -143,6 +149,22 @@ function render(){const pl=data.platforms||[];
  $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0||!pl.length||P.error||P.supported===false||P.connected===false);
  document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=sel===b.dataset.d?null:b.dataset.d;render()});
  if(sel&&by[sel])day(by[sel]);else $('dd').classList.add('hide')}
+function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hide');return}
+ const rem=j.goal-ct;if(rem<=0){e.classList.add('hide');return}
+ const t=new Date(j.today+'T00:00:00'),dim=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();let n=0;
+ for(let d=t.getDate();d<=dim;d++){const w=new Date(t.getFullYear(),t.getMonth(),d).getDay();if(P.key!=='exness'||(w!==0&&w!==6))n++}
+ if(n<1){e.classList.add('hide');return}
+ const D=rem/n,B=P.balance,m=x=>'$'+nf(x);
+ let h='<div class="plan"><h4>What it takes to reach your goal</h4><p>You need about <b>'+m(D)+' a day</b> over the next <b>'+n+' trading day'+(n>1?'s':'')+'</b> to reach '+m(j.goal)+'.</p>';
+ if(B>0){const g=D/B*100;const c=g<=1?['ok','A modest daily target']:g<=3?['mid','An ambitious daily target']:['hard','A very hard daily target'];
+  h+='<p>Your '+esc(P.label)+' balance is <b>'+m(B)+'</b>, so that is <b>'+(g>=10?Math.round(g):g.toFixed(1))+'%</b> of your account every single day.</p><span class="tag '+c[0]+'">'+c[1]+'</span>';
+  if(g>3)h+='<p>Chasing a big goal with a small account usually means taking big risks. A smaller goal is easier to keep up and safer for your account.</p>'}
+ else if(B===0)h+='<p>Your '+esc(P.label)+' balance is $0.00. Add funds to your account first, then your plan will show here.</p>';
+ if(P.key==='exness'&&B>0){const L=pp=>Math.max(0.01,Math.ceil(D/(pp*10)*100)/100).toFixed(2);
+  h+='<p>On <b>Gold</b>, here is the lot size you would need each day:</p><div class="lots"><span>If you catch 50 pips</span><span>'+L(50)+' lot</span><span>If you catch 100 pips</span><span>'+L(100)+' lot</span><span>If you catch 200 pips</span><span>'+L(200)+' lot</span></div>'+
+  '<p>Or stay on 0.01 lot: a 100-pip win earns $10, so that is about <b>'+Math.ceil(D/10)+' win'+(Math.ceil(D/10)>1?'s':'')+' a day</b>.</p><p>Bigger lots need more margin and make losses bigger too, so a small account may not be able to carry them.</p>'}
+ h+='<p style="font-size:12.5px;opacity:.8">This is a planning guide, not a promise. Markets can go either way.</p></div>';
+ e.innerHTML=h;e.classList.remove('hide')}
 function day(x){const e=$('dd');e.classList.remove('hide');
  e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'r':'g')+'">'+sg(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span class="mu">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'r':'g')+'">'+sg(t.p)+'</span></div>').join('')}
 async function load(ym){const r=await api('/api/nexora/journal'+(ym?'?month='+ym:''));
@@ -157,7 +179,7 @@ $('prev').onclick=()=>{sel=null;load(shift(cur,-1))};$('next').onclick=()=>{sel=
 $('gin').addEventListener('input',e=>{let t=e.target.value.replace(/[^0-9.]/g,'');const i=t.indexOf('.');if(i>=0)t=t.slice(0,i+1)+t.slice(i+1).replace(/\./g,'').slice(0,2);const a=i>=0?t.slice(0,i):t,b=i>=0?t.slice(i):'';e.target.value=a.replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')+b});
 $('gedit').onclick=()=>{$('gform').classList.toggle('hide');$('gin').focus()};
 $('gsave').onclick=async()=>{const v=parseFloat($('gin').value.replace(/,/g,''));if(!(v>0)){$('gmsg').className='msg err';$('gmsg').textContent='Enter an amount above zero.';return}
- $('gsave').disabled=true;const r=await api('/api/nexora/journal/goal',{amount:v});$('gsave').disabled=false;
+ $('gsave').disabled=true;const r=await api('/api/nexora/journal/goal',{amount:v,platform:plat});$('gsave').disabled=false;
  if(r.j&&r.j.ok){$('gmsg').className='msg';$('gform').classList.add('hide');$('gin').value='';load(cur)}else{$('gmsg').className='msg err';$('gmsg').textContent='Could not save. Try again.'}};
 $('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('dologin').click()});
 $('dologin').onclick=async()=>{const a=$('alias').value.trim(),p=$('pwd').value;if(!a||!p){$('lmsg').className='msg err';$('lmsg').textContent='Enter your email and password.';return}

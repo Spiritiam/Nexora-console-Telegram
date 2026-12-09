@@ -349,21 +349,33 @@ def month_sync(user_id, ym=None, name="", extra=None):
             p["balance"] = extra["deriv"]
     n_all, _w, first = _lifetime_sync(user_id)
     lv = level_key(n_all, first)
-    g = _goal_row(user_id) or {}
-    target = _num(g.get("goal_target"), 0) if g.get("goal_month") == ym else 0
+    gl = {}
+    try:
+        for r in _get(f"journal_goals?user_id=eq.{user_id}&select=platform,goal_month,goal_target&limit=10"):
+            if r.get("goal_month") == ym:
+                gl[r["platform"]] = _num(r.get("goal_target"), 0)
+    except Exception as e:
+        print(f"[JOURNAL] goals read error {type(e).__name__}: {str(e)[:100]}")
+    for p in plats:
+        p["goal"] = gl.get(p["key"], 0)
+    target = round(sum(p["goal"] for p in plats), 2)
+    progress = round(sum(p.get("total", 0) for p in plats if p["goal"] > 0), 2)
     return {
         "month": ym, "name": name or display_name_sync(user_id), "level": level_label(lv), "level_key": lv,
-        "platforms": plats, "combined_total": round(combined, 2), "goal": target, "today": now_local.strftime("%Y-%m-%d"),
+        "platforms": plats, "combined_total": round(combined, 2), "goal": target, "goal_progress": progress, "today": now_local.strftime("%Y-%m-%d"),
         "first_day": first.strftime("%Y-%m-%d") if first else None,
     }
 
 
-def set_goal_sync(user_id, amount):
+def set_goal_sync(user_id, amount, platform="exness"):
+    if platform not in ("exness", "deriv", "pxt"):
+        return False
     off = offset_minutes(user_id)
     ym = (datetime.now(timezone.utc) + timedelta(minutes=off)).strftime("%Y-%m")
     amount = max(0.0, min(float(amount), 1000000.0))
-    row = {"user_id": str(user_id), "goal_month": ym, "goal_target": amount, "updated_at": _iso(datetime.now(timezone.utc))}
-    r = _rest("POST", "journal_users?on_conflict=user_id", json=row,
+    row = {"user_id": str(user_id), "platform": platform, "goal_month": ym, "goal_target": amount,
+           "updated_at": _iso(datetime.now(timezone.utc))}
+    r = _rest("POST", "journal_goals?on_conflict=user_id,platform", json=row,
               headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
     return r.status_code in (200, 201, 204)
 
@@ -455,7 +467,7 @@ def _recap_for_sync(user_id):
     n_all, w_all, first = _lifetime_sync(user_id)
     m = month_sync(user_id, local.strftime("%Y-%m"))
     lines, first_win_now = build_recap(user_id, m["name"], todays, max(n_all, len(todays)), w_all, first,
-                                       bool(g.get("first_win_done")), m["combined_total"], m["goal"])
+                                       bool(g.get("first_win_done")), m["goal_progress"], m["goal"])
     return lines, first_win_now, today
 
 

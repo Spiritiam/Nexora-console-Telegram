@@ -24728,7 +24728,8 @@ async def nexora_app_journal_goal_handler(request):
         return _napp_json({"ok": False, "message": "Enter an amount above zero."}, 400)
     if not (amount > 0):
         return _napp_json({"ok": False, "message": "Enter an amount above zero."}, 400)
-    ok = await asyncio.to_thread(journal.set_goal_sync, synth, amount)
+    plat = str((body or {}).get("platform") or "exness")
+    ok = await asyncio.to_thread(journal.set_goal_sync, synth, amount, plat)
     return _napp_json({"ok": bool(ok)}, 200 if ok else 503)
 
 

@@ -140,7 +140,7 @@ def _deal_time(x):
     return None
 
 
-def _exness_account_trades_sync(ref, start_utc, end_utc):
+def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None):
     """One Exness account: each position that CLOSED in the window, its total result (profit + commission + swap)."""
     global _deal_keys_logged
     from urllib.parse import urlencode
@@ -169,6 +169,8 @@ def _exness_account_trades_sync(ref, start_utc, end_utc):
                 continue
             seen.add(k)
             items.append(x)
+            if deposits_out is not None and str(x.get("type")).lower() == "balance":
+                deposits_out.append((_deal_time(x), _num(x.get("profit"))))
         cs = ce
     tr = next((x for x in items if str(x.get("type")).lower() != "balance"), None)
     if tr is not None and not _trade_sample_logged[0]:

@@ -13715,6 +13715,9 @@ def run_korapay_webhook_server():
         webhook_app.router.add_get("/j/{code}", _short_link_handler("journal"))
         webhook_app.router.add_get("/c/{code}", _short_link_handler("contest"))
         webhook_app.router.add_post("/api/nexora/journal/goal", nexora_app_journal_goal_handler)
+        import toppers as _toppers_mod
+        _toppers_mod.init(sb_headers, SUPABASE_URL, _exness_broker_sync, _exness_is_demo_sync, lambda u: _journal_tg_name_sync(u))
+        _toppers_mod.register(webhook_app)
     except Exception as _ce:
         print(f"[CONTEST] could not register: {type(_ce).__name__}: {_ce}")
     try:
@@ -24789,6 +24792,44 @@ async def journal_pxt_tick(context):
         await asyncio.to_thread(journal.pxt_record_sync)
     except Exception as e:
         print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
+
+
+async def toppers_refresh_tick(context):
+    """Every few hours: work out the Top Performers board (read-only toward the brokers, see toppers.py)."""
+    import toppers
+    try:
+        await asyncio.to_thread(toppers.refresh_sync)
+    except Exception as e:
+        print(f"[TOP] refresh error {type(e).__name__}: {str(e)[:120]}")
+
+
+async def toppers_post_tick(context):
+    """Hourly: on Saturday from 10:00 (Lagos) post the weekly Top Performers message to the 3 channels, once."""
+    import toppers
+    try:
+        lagos = datetime.now(timezone.utc) + timedelta(hours=1)
+        day = lagos.strftime("%Y-%m-%d")
+        if lagos.weekday() != 5 or lagos.hour < 10:
+            return
+        if await asyncio.to_thread(toppers.last_post_day) == day:
+            return
+        board = (await asyncio.to_thread(toppers.read_board)).get("periods", {}).get("7d", [])
+        if not board:
+            return
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("See the full board", url=f"{toppers.SITE_URL}/top")]])
+        text = toppers.channel_text(board)
+        sent = 0
+        for cid in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
+            try:
+                await context.bot.send_message(chat_id=cid, text=text, reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                sent += 1
+            except Exception as e:
+                print(f"[TOP] post to {cid} failed: {type(e).__name__}")
+        if sent:
+            await asyncio.to_thread(toppers.mark_posted, day)
+        print(f"[TOP] weekly post sent to {sent} channel(s)")
+    except Exception as e:
+        print(f"[TOP] post tick error {type(e).__name__}: {str(e)[:120]}")
 
 
 async def journal_recap_tick(context):
@@ -44189,6 +44230,18 @@ def main():
         first=180,
         name="metaapi_selfheal"
     )
+
+    try:
+        job_queue.run_repeating(
+            toppers_refresh_tick, interval=3 * 3600, first=240, name="toppers_refresh",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 900},
+        )
+        job_queue.run_repeating(
+            toppers_post_tick, interval=3600, first=600, name="toppers_post",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 900},
+        )
+    except Exception as _je:
+        print(f"[TOP] could not schedule: {type(_je).__name__}: {_je}")
 
     try:
         job_queue.run_repeating(

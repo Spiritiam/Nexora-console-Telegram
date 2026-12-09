@@ -311,10 +311,21 @@ def _fill_exness_watched(best, now, store):
                     snaps[ref] = mine
                     _rest("POST", "top_board?on_conflict=key", json={"key": "bal_snap", "value": snaps, "updated_at": now.isoformat()},
                           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
-                if (datetime.fromisoformat(mine["at"]) - day0) <= timedelta(hours=2):
-                    tp = c[1] - float(mine["bal"])
-                    if tp > 0:
-                        _add(best, "forex", "1d", str(row[0]["user_id"]), tp, 1, 1, float(mine["bal"]), bot, "Exness")
+                tp, tb = None, None
+                try:                               # 1) the broker's own history for today, if it answers
+                    import journal
+                    deps, cov = [], []
+                    tr = journal._exness_account_trades_sync(ref, day0, now, deposits_out=deps, covered_out=cov)
+                    if cov and tr:
+                        tp, tb = sum(x[1] for x in tr), c[1]
+                except Exception:
+                    pass
+                if tp is None and (datetime.fromisoformat(mine["at"]) - day0) <= timedelta(hours=2):
+                    tp, tb = c[1] - float(mine["bal"]), float(mine["bal"])      # 2) first balance after midnight
+                if tp is None and cfg.get("today_base") and cfg.get("today_day") == day0.strftime("%Y-%m-%d"):
+                    tp, tb = c[1] - float(cfg["today_base"]), float(cfg["today_base"])   # 3) balance the owner gave for today
+                if tp is not None and tp > 0:
+                    _add(best, "forex", "1d", str(row[0]["user_id"]), tp, 1, 1, tb, bot, "Exness")
             except Exception as ex:
                 print(f"[TOP] today snapshot {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
             for key, days in PERIODS:

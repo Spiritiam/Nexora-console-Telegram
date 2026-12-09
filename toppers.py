@@ -302,6 +302,21 @@ def _fill_exness_watched(best, now, store):
             pnl = c[1] - float(cfg["start"])
             since_ep = _ep(datetime.fromisoformat(cfg["from"]))
             bot = BOT_LABELS.get(row[0].get("bot_choice"), "Auto trading")
+            try:                                   # Today: balance now minus the first balance we saw after Lagos midnight (only when that reading is from the first 2 hours of the day)
+                day0 = _since(now, 1)
+                snaps = (_get("top_board?key=eq.bal_snap&select=value&limit=1") or [{}])[0].get("value") or {}
+                mine = snaps.get(ref) or {}
+                if mine.get("d") != day0.strftime("%Y-%m-%d"):
+                    mine = {"d": day0.strftime("%Y-%m-%d"), "bal": c[1], "at": now.isoformat()}
+                    snaps[ref] = mine
+                    _rest("POST", "top_board?on_conflict=key", json={"key": "bal_snap", "value": snaps, "updated_at": now.isoformat()},
+                          headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+                if (datetime.fromisoformat(mine["at"]) - day0) <= timedelta(hours=2):
+                    tp = c[1] - float(mine["bal"])
+                    if tp > 0:
+                        _add(best, "forex", "1d", str(row[0]["user_id"]), tp, 1, 1, float(mine["bal"]), bot, "Exness")
+            except Exception as ex:
+                print(f"[TOP] today snapshot {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
             for key, days in PERIODS:
                 if _ep(_since(now, days)) > since_ep or days < 7:
                     continue                       # only periods that include the whole time the account has traded

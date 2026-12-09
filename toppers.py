@@ -62,6 +62,20 @@ def _name_for(uid):
         return ""
 
 
+_stats = {}
+_stat_done = {}
+
+
+def _stat(gk, uid, n, w):
+    """Plain community figures for the board: accounts with closed trades, trades closed, how many won."""
+    if n <= 0:
+        return
+    d = _stats.setdefault(gk, {"accounts": set(), "trades": 0, "wins": 0})
+    d["accounts"].add(str(uid))
+    d["trades"] += n
+    d["wins"] += w
+
+
 def _num(v):
     try:
         if isinstance(v, dict):
@@ -80,27 +94,64 @@ def _add(best, group, key, uid, pnl, trades, wins, start, bot):
         best[group][key][e["uid"]] = e
 
 
-def _forex_sync(best, now):
-    """Exness live accounts (PrimeXBT joins once its own history has built up). One request per 7 days of history per account,
-    spaced out, and an account that is busy is simply skipped this round."""
+def _store_get():
+    r = _get("top_board?key=eq.forex_accts&select=value&limit=1")
+    return (r[0]["value"] if r else None) or {}
+
+
+def _store_put(store, now):
+    _rest("POST", "top_board?on_conflict=key", json={"key": "forex_accts", "value": store, "updated_at": now.isoformat()},
+          headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+
+
+def _read_account(ref, now):
+    """One account's last 14 days. A 'too many requests' answer is retried once after a pause; a second one raises."""
     import journal
-    rows = _get("mt5_auto_trade_accounts?select=user_id,metaapi_account_id,bot_choice,is_active&is_active=eq.true&limit=1000")
-    done = busy = 0
-    for r in rows:
-        ref = str(r.get("metaapi_account_id") or "")
-        if not ref.startswith("exness:") or not r.get("bot_choice"):
-            continue
+    last = None
+    for attempt in (0, 1):
         try:
-            if _d["demo"](ref) is not False:
-                continue                      # demo or unknown: never on the board
             deps, cov = [], []
             tr = journal._exness_account_trades_sync(ref, now - timedelta(days=14), now + timedelta(minutes=1),
                                                      deposits_out=deps, covered_out=cov)
+            return tr, deps, cov
+        except Exception as ex:
+            last = ex
+            if "429" in str(ex) and attempt == 0:
+                time.sleep(25)
+                continue
+            raise
+    raise last
+
+
+def _forex_sync(best, now):
+    """Exness live accounts (PrimeXBT joins once its own history has built up). Gentle on purpose: one account at a time, spaced out,
+    never-read accounts first. Each account's figures are stored as soon as they are read, so a busy broker only slows the board down,
+    it never empties it. The round stops early if the broker keeps refusing."""
+    rows = _get("mt5_auto_trade_accounts?select=user_id,metaapi_account_id,bot_choice,is_active&is_active=eq.true&limit=1000")
+    store = _store_get()
+    live = {}
+    for r in rows:
+        ref = str(r.get("metaapi_account_id") or "")
+        if ref.startswith("exness:") and r.get("bot_choice"):
+            live[ref] = r
+    for ref in list(store):
+        if ref not in live:
+            store.pop(ref, None)              # no longer an active auto-trading account
+    order = sorted(live, key=lambda k: (store.get(k) or {}).get("at") or "")
+    done = busy = streak = 0
+    for ref in order:
+        r = live[ref]
+        try:
+            if _d["demo"](ref) is not False:
+                store.pop(ref, None)          # demo or unknown: never on the board
+                continue
+            tr, deps, cov = _read_account(ref, now)
             reach = (now - min(cov)).days + 1 if cov else 0
             b = _d["broker"](ref)
             bal = (b.account_info() or {}).get("balance") if b else None
             if bal is None:
-                continue
+                raise RuntimeError("balance 429")
+            per = {}
             for key, days in PERIODS:
                 if reach < days:
                     continue                  # not fully covered: never show a partial period
@@ -108,13 +159,36 @@ def _forex_sync(best, now):
                 win = [x for x in tr if x[0] and x[0] >= since]
                 pnl = sum(x[1] for x in win)
                 dep = sum(a for t, a in deps if t and t >= since)
-                _add(best, "forex", key, r["user_id"], pnl, len(win), sum(1 for x in win if x[1] > 0),
-                     float(bal) - pnl - dep, BOT_LABELS.get(r["bot_choice"], "Auto trading"))
+                per[key] = {"pnl": round(pnl, 2), "n": len(win), "w": sum(1 for x in win if x[1] > 0),
+                            "start": round(float(bal) - pnl - dep, 2)}
+            store[ref] = {"uid": str(r["user_id"]), "bot": BOT_LABELS.get(r["bot_choice"], "Auto trading"),
+                          "at": now.isoformat(), "p": per}
             done += 1
+            streak = 0
         except Exception as ex:
             busy += 1
+            streak += 1
             print(f"[TOP] Forex account {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
-        time.sleep(4)
+            if streak >= 4:
+                print("[TOP] Forex: broker keeps refusing, stopping this round (stored results are kept)")
+                break
+        if (done + busy) % 5 == 0:
+            _store_put(store, now)
+        time.sleep(6)
+    _store_put(store, now)
+    fresh = 0
+    for ref, e in store.items():
+        try:
+            at = datetime.fromisoformat(e["at"])
+        except Exception:
+            continue
+        if (now - at) > timedelta(hours=60):
+            continue
+        fresh += 1
+        for key, v in (e.get("p") or {}).items():
+            _add(best, "forex", key, e["uid"], v["pnl"], v["n"], v["w"], v["start"], e["bot"])
+            _stat(("forex", key), e["uid"], v["n"], v["w"])
+    _stat_done[("forex",)] = fresh
     return done, busy
 
 
@@ -137,6 +211,7 @@ def _deriv_sync(best, now):
             since = now - timedelta(days=days)
             win = [p for t, p in tr if t >= since]
             wins_by[key] = (sum(win), len(win), sum(1 for p in win if p > 0))
+            _stat(("deriv", key), uid, len(win), sum(1 for p in win if p > 0))
         if not any(v[0] > 0 and v[1] >= MIN_TRADES for v in wins_by.values()):
             continue
         bal = _d["derivbal"](uid) if _d.get("derivbal") else None
@@ -153,7 +228,7 @@ def _deriv_sync(best, now):
     return done, 0
 
 
-def _build_and_save(best, now, counts, prev):
+def _build_and_save(best, now, counts, prev, prev_stats=None):
     groups = {}
     for g in best:
         if g not in counts:
@@ -172,7 +247,15 @@ def _build_and_save(best, now, counts, prev):
                 if len(board) >= 20:
                     break
             groups[g][key] = board
-    value = {"updated": now.isoformat(), "groups": groups}
+    stats = dict((prev_stats or {}))
+    for g in best:
+        if g in counts:
+            stats[g] = {}
+            for key, _ in PERIODS:
+                d = _stats.get((g, key)) or {"accounts": set(), "trades": 0, "wins": 0}
+                stats[g][key] = {"accounts": len(d["accounts"]), "trades": d["trades"],
+                                 "win_pct": round(d["wins"] / d["trades"] * 100) if d["trades"] else None}
+    value = {"updated": now.isoformat(), "groups": groups, "stats": stats}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},
           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
     return value
@@ -182,7 +265,10 @@ def refresh_sync():
     now = datetime.now(timezone.utc)
     best = {g: {k: {} for k, _ in PERIODS} for g in ("forex", "deriv")}
     counts = {}
-    prev = (read_board() or {}).get("groups")
+    pb = read_board() or {}
+    prev = pb.get("groups")
+    prev_stats = pb.get("stats")
+    _stats.clear()
     value = None
     for g, fn in (("deriv", _deriv_sync), ("forex", _forex_sync)):
         try:
@@ -190,7 +276,7 @@ def refresh_sync():
         except Exception as ex:
             counts[g] = (0, 0)
             print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
-        value = _build_and_save(best, now, counts, prev)      # saved after each group, so Deriv shows up without waiting for Forex
+        value = _build_and_save(best, now, counts, prev, prev_stats)      # saved after each group, so Deriv shows up without waiting for Forex
         gg = value["groups"][g]
         print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 7d={len(gg['7d'])} 14d={len(gg['14d'])}")
     return value

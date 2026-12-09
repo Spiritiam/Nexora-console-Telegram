@@ -90,7 +90,7 @@ def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
         return
     e = {"uid": str(uid), "pct": pnl / start * 100.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
     cur = best[group][key].get(e["uid"])
-    if not cur or e["pct"] > cur["pct"]:
+    if not cur or e["pnl"] > cur["pnl"]:
         best[group][key][e["uid"]] = e
 
 
@@ -350,13 +350,13 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             continue
         groups[g] = {}
         for key, _ in PERIODS:
-            lst = sorted(best[g][key].values(), key=lambda e: e["pct"], reverse=True)
+            lst = sorted(best[g][key].values(), key=lambda e: e["pnl"], reverse=True)
             board = []
             for e in lst:
                 nm = _name_for(e["uid"])
                 if not nm:
                     nm = "SpiritFX Trader"      # no username or first name on file: still listed, never hidden
-                board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"]),
+                board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"], 2),
                               "bot": e["bot"].replace("Channel Signals Only", "SpiritFX Signals Only"), "plat": e.get("plat", ""), "trades": e["trades"], "wins": e["wins"]})
                 if len(board) >= 20:
                     break
@@ -425,7 +425,7 @@ def channel_text(groups):
         if lst:
             lines += ["", f"<b>{title}</b>"]
             for e in lst[:3]:
-                lines.append(f"{e['rank']}. <b>{e['name']}</b>  +{e['pct']}%  ({e['bot']})")
+                lines.append(f"{e['rank']}. <b>{e['name']}</b>  +${e['pnl']:,.0f}  ({e['bot']})")
     lines += ["", "Past results are not a promise of future results."]
     return "\n".join(lines)
 

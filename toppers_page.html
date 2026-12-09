@@ -56,13 +56,13 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 </style></head><body><div class="w">
 <div class="top"><div class="logo">SPIRIT<i>F</i><u>X</u></div><div class="live"><b></b>Live accounts</div></div>
 <h1>Top performers</h1>
-<p class="sub">Live accounts with the biggest growth using SpiritFX auto-trading, and the bot behind each result.</p>
+<p class="sub">Live accounts that made the most profit using SpiritFX auto-trading, and the bot behind each result.</p>
 <div class="tabs" id="gt"><button class="tab on" data-g="forex">Forex</button><button class="tab" data-g="deriv">Deriv</button></div>
 <div class="chips" id="pt"><button class="tab" data-p="1d">Today</button><button class="tab on" data-p="7d">7 days</button><button class="tab" data-p="30d">1 month</button><button class="tab" data-p="90d">3 months</button></div>
 <div id="sk"><span class="sk"></span><span class="sk" style="height:90px"></span></div>
 <div id="out" class="hide"></div>
 <script>var IN_APP=/[?&]app=1/.test(location.search);</script>
-<p class="fine">Growth is the result of closed trades divided by the account balance at the start of the period. For Forex, deposits and withdrawals are taken out; for Deriv, the starting balance is worked out from the current balance and the period's results. Accounts newer than the period count from the day they started. Only live accounts that are in profit are ranked. Past results are not a promise of future results, and trading carries risk.</p>
+<p class="fine">Ranked by profit made from closed trades in the period. Growth is that profit divided by the account balance at the start of the period. For Forex, deposits and withdrawals are taken out; for Deriv, the starting balance is worked out from the current balance and the period's results. Accounts newer than the period count from the day they started. Only live accounts that are in profit are ranked. Past results are not a promise of future results, and trading carries risk.</p>
 <div class="upd" id="upd"></div>
 </div>
 <script>
@@ -70,28 +70,28 @@ const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';
-const money=n=>'$'+Math.round(n).toLocaleString('en-US');
-function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.textContent='+'+to.toFixed(1)+'%';return}
- const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+(to*e).toFixed(1)+'%';if(k<1)requestAnimationFrame(f)})(t0)}
+const money=n=>'$'+(Math.abs(n)<100?n.toFixed(2):Math.round(n).toLocaleString('en-US'));
+function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.textContent='+'+money(to);return}
+ const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+money(to*e);if(k<1)requestAnimationFrame(f)})(t0)}
 function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<2?'Updated just now':m<60?'Updated '+m+' min ago':m<1440?'Updated '+Math.round(m/60)+' h ago':'Updated '+Math.round(m/1440)+' d ago'}
 function render(){
  const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='1d'?'day':per==='7d'?'7 days':per==='30d'?'month':'3 months';
  let h='';
  if(lst.length){const t=lst[0];
-  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span>'+pl(t)+'<span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
+  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+$0</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span>'+pl(t)+'<span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won &middot; +'+t.pct+'% growth</span></div></div>';
  }else{
   if(!(st&&st.trades))h+='<div class="glass note"><div><span>Results are on their way. Check back in a few minutes.</span></div></div>';
  }
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){
-  const top=lst.slice(0,3),mx=lst[0].pct||1;
-  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+e.pct+'%</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
+  const top=lst.slice(0,3),mx=lst[0].pnl||1;
+  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+money(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
   const rest=top.length===3?lst.slice(3):lst.slice(1);
-  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+e.pct+'%</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pct/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span><span>Made '+money(e.pnl)+' &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
+  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+money(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span><span>+'+e.pct+'% growth &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
  }
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});
- if(lst.length)count($('bg'),lst[0].pct);
+ if(lst.length)count($('bg'),lst[0].pnl);
  $('upd').textContent=ago(DATA.updated);
 }
 async function load(){$('sk').classList.remove('hide');$('out').classList.add('hide');

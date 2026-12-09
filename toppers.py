@@ -86,9 +86,9 @@ def _num(v):
 
 
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
-    if trades < MIN_TRADES or pnl <= 0 or start < MIN_START_BALANCE:
+    if trades < MIN_TRADES or pnl <= 0:
         return
-    e = {"uid": str(uid), "pct": pnl / start * 100.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
+    e = {"uid": str(uid), "pct": (pnl / start * 100.0) if start > 0 else 0.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
     cur = best[group][key].get(e["uid"])
     if not cur or e["pnl"] > cur["pnl"]:
         best[group][key][e["uid"]] = e

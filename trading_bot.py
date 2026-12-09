@@ -24700,6 +24700,16 @@ async def nexora_app_journal_goal_handler(request):
     return _napp_json({"ok": bool(ok)}, 200 if ok else 503)
 
 
+async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Sends the button that opens the user's Trading Journal page (see journal.py)."""
+    import journal
+    uid = update.effective_user.id
+    await update.message.reply_text(
+        "\U0001F4D2 <b>Your Trading Journal</b>\nSee your trading days, your monthly profit and your goal in one place.",
+        parse_mode=ParseMode.HTML, disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")]]))
+
+
 async def journal_recap_tick(context):
     """Hourly: the once-a-day journal recap (see journal.py). Telegram users get a DM, app users a push."""
     import journal
@@ -43947,6 +43957,7 @@ def main():
     app.add_handler(CommandHandler("welcome", welcome_command))
     app.add_handler(CommandHandler("purgedigests", purgedigests_command))
     app.add_handler(CommandHandler("contest", contest_command))
+    app.add_handler(CommandHandler("journal", journal_command))
     app.add_handler(CommandHandler("contestprobe", contestprobe_command))
     app.add_handler(CallbackQueryHandler(contest_callback, pattern=r"^contest_"))
     app.add_handler(CallbackQueryHandler(handle_callback))

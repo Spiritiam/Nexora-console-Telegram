@@ -41,6 +41,12 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 .plan h4{font-size:15px;margin:0 0 6px}.plan p{font-size:14px;color:var(--mu);line-height:1.5;margin:6px 0}.plan b{color:#fff}
 .tag{display:inline-block;font-size:12.5px;font-weight:700;border-radius:99px;padding:4px 11px;margin:4px 0 2px}.tag.ok{background:rgba(47,224,122,.16);color:#2fe07a}.tag.mid{background:rgba(255,190,60,.16);color:#ffbe3c}.tag.hard{background:rgba(255,90,82,.16);color:#ff6a62}
 .lots{display:grid;grid-template-columns:1fr auto;gap:6px 12px;font-size:14px;margin:8px 0;padding:10px 12px;background:rgba(0,0,0,.25);border-radius:14px}.lots span:nth-child(even){text-align:right;font-weight:700}
+#skel{display:none}#main.loading #skel{display:block}
+#main.loading>:not(.top):not(#skel){display:none!important}
+.sk{display:block;border-radius:20px;background:linear-gradient(100deg,rgba(255,255,255,.05) 30%,rgba(255,255,255,.13) 50%,rgba(255,255,255,.05) 70%);background-size:300% 100%;animation:skm 1.4s ease-in-out infinite}
+.sk2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.sk2 .sk{height:96px}
+@keyframes skm{from{background-position:100% 0}to{background-position:0 0}}
+@media(prefers-reduced-motion:reduce){.sk{animation:none}}
 </style></head><body>
 
 <div id="loginv"><div class="glass"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
@@ -49,8 +55,9 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
  <input id="pwd" type="password" placeholder="Password" autocomplete="current-password">
  <button class="btn" id="dologin">Log in</button><div class="msg" id="lmsg"></div></div></div>
 
-<div id="main" class="w">
+<div id="main" class="w loading">
  <div class="top"><div class="logo">SPIRIT<i>F</i><u>X</u></div><div style="display:flex;gap:8px;align-items:center"><span class="pill hide" id="lv"></span><button class="navbtn hide" id="logout">Log out</button></div></div>
+ <div id="skel" aria-hidden="true"><i class="sk" style="height:34px;width:78%;margin:6px 0 20px"></i><i class="sk" style="height:38px;width:60%;border-radius:99px;margin-bottom:16px"></i><div class="sk2"><i class="sk"></i><i class="sk"></i></div><i class="sk" style="height:300px;border-radius:26px"></i></div>
  <h1 id="hi">Your trading journal</h1>
  <div class="tabs hide" id="tabs"></div>
  <div class="glass note hide" id="note"></div>
@@ -167,9 +174,9 @@ function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hi
  e.innerHTML=h;e.classList.remove('hide')}
 function day(x){const e=$('dd');e.classList.remove('hide');
  e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'r':'g')+'">'+sg(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span class="mu">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'r':'g')+'">'+sg(t.p)+'</span></div>').join('')}
-async function load(ym){const r=await api('/api/nexora/journal'+(ym?'?month='+ym:''));
- if(r.s===401){logout();return}if(r.s!==200){$('hi').textContent='Could not load your journal. Try again in a minute.';showLogin(false);return}
- data=r.j;cur=data.month;showLogin(false);render()}
+async function load(ym){if(!data)$('main').classList.add('loading');const r=await api('/api/nexora/journal'+(ym?'?month='+ym:''));
+ if(r.s===401){$('main').classList.remove('loading');logout();return}if(r.s!==200){$('main').classList.remove('loading');$('hi').textContent='Could not load your journal. Try again in a minute.';showLogin(false);return}
+ data=r.j;cur=data.month;$('main').classList.remove('loading');showLogin(false);render()}
 (function(){let x0=null,y0=null;const el=$('swipe');
  el.addEventListener('touchstart',e=>{x0=e.touches[0].clientX;y0=e.touches[0].clientY},{passive:true});
  el.addEventListener('touchend',e=>{if(x0===null||!data)return;const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0;x0=null;

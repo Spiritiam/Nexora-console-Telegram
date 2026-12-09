@@ -13716,7 +13716,7 @@ def run_korapay_webhook_server():
         webhook_app.router.add_get("/c/{code}", _short_link_handler("contest"))
         webhook_app.router.add_post("/api/nexora/journal/goal", nexora_app_journal_goal_handler)
         import toppers as _toppers_mod
-        _toppers_mod.init(sb_headers, SUPABASE_URL, _exness_broker_sync, _exness_is_demo_sync, lambda u: _journal_tg_name_sync(u))
+        _toppers_mod.init(sb_headers, SUPABASE_URL, _exness_broker_sync, _exness_is_demo_sync, lambda u: _journal_tg_name_sync(u), _toppers_deriv_balance_sync)
         _toppers_mod.register(webhook_app)
     except Exception as _ce:
         print(f"[CONTEST] could not register: {type(_ce).__name__}: {_ce}")
@@ -24814,6 +24814,19 @@ async def journal_pxt_tick(context):
         print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
 
 
+def _toppers_deriv_balance_sync(uid):
+    """Live USD balance of a live Deriv account for the Top Performers board (None = demo, not connected or Deriv busy)."""
+    loop = _main_loop
+    if loop is None or not loop.is_running():
+        return None
+    fut = asyncio.run_coroutine_threadsafe(_journal_deriv_balance(str(uid)), loop)
+    try:
+        return fut.result(timeout=25)
+    except Exception:
+        fut.cancel()
+        return None
+
+
 async def toppers_refresh_tick(context):
     """Every few hours: work out the Top Performers board (read-only toward the brokers, see toppers.py)."""
     import toppers
@@ -24833,8 +24846,8 @@ async def toppers_post_tick(context):
             return
         if await asyncio.to_thread(toppers.last_post_day) == day:
             return
-        board = (await asyncio.to_thread(toppers.read_board)).get("periods", {}).get("7d", [])
-        if not board:
+        board = (await asyncio.to_thread(toppers.read_board)).get("groups", {})
+        if not any((board.get(g) or {}).get("7d") for g in ("forex", "deriv")):
             return
         kb = InlineKeyboardMarkup([[InlineKeyboardButton("See the full board", url=f"{toppers.SITE_URL}/top")]])
         text = toppers.channel_text(board)

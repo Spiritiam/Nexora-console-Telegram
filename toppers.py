@@ -153,18 +153,12 @@ def _deriv_sync(best, now):
     return done, 0
 
 
-def refresh_sync():
-    now = datetime.now(timezone.utc)
-    best = {g: {k: {} for k, _ in PERIODS} for g in ("forex", "deriv")}
-    counts = {}
-    for g, fn in (("deriv", _deriv_sync), ("forex", _forex_sync)):
-        try:
-            counts[g] = fn(best, now)
-        except Exception as ex:
-            counts[g] = (0, 0)
-            print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
+def _build_and_save(best, now, counts, prev):
     groups = {}
     for g in best:
+        if g not in counts:
+            groups[g] = (prev or {}).get(g) or {k: [] for k, _ in PERIODS}   # not read yet this round: keep the last result
+            continue
         groups[g] = {}
         for key, _ in PERIODS:
             lst = sorted(best[g][key].values(), key=lambda e: e["pct"], reverse=True)
@@ -181,8 +175,24 @@ def refresh_sync():
     value = {"updated": now.isoformat(), "groups": groups}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},
           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
-    print(f"[TOP] board refreshed: forex {counts['forex'][0]} read/{counts['forex'][1]} skipped, deriv {counts['deriv'][0]} checked; "
-          f"forex 7d={len(groups['forex']['7d'])} 14d={len(groups['forex']['14d'])}, deriv 7d={len(groups['deriv']['7d'])} 14d={len(groups['deriv']['14d'])}")
+    return value
+
+
+def refresh_sync():
+    now = datetime.now(timezone.utc)
+    best = {g: {k: {} for k, _ in PERIODS} for g in ("forex", "deriv")}
+    counts = {}
+    prev = (read_board() or {}).get("groups")
+    value = None
+    for g, fn in (("deriv", _deriv_sync), ("forex", _forex_sync)):
+        try:
+            counts[g] = fn(best, now)
+        except Exception as ex:
+            counts[g] = (0, 0)
+            print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
+        value = _build_and_save(best, now, counts, prev)      # saved after each group, so Deriv shows up without waiting for Forex
+        gg = value["groups"][g]
+        print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 7d={len(gg['7d'])} 14d={len(gg['14d'])}")
     return value
 
 

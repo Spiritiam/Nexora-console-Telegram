@@ -63,6 +63,8 @@ def _get(path):
 
 def _num(v, default=0.0):
     try:
+        if isinstance(v, dict):          # Exness sends money as {"amount": "12.5", "currency": "USD"}
+            v = v.get("amount")
         return float(v)
     except (TypeError, ValueError):
         return default
@@ -117,6 +119,7 @@ def _deriv_trades_sync(user_id, start_utc, end_utc):
     return out
 
 
+_trade_sample_logged = [False]
 _deal_keys_logged = False  # logs one sample deal per restart
 
 
@@ -167,6 +170,10 @@ def _exness_account_trades_sync(ref, start_utc, end_utc):
             seen.add(k)
             items.append(x)
         cs = ce
+    tr = next((x for x in items if str(x.get("type")).lower() != "balance"), None)
+    if tr is not None and not _trade_sample_logged[0]:
+        _trade_sample_logged[0] = True
+        print(f"[JOURNAL] Exness trade deal sample: {str(tr)[:500]}")
     if items and not _deal_keys_logged:
         _deal_keys_logged = True
         print(f"[JOURNAL] Exness deal fields: {sorted(items[0].keys())} sample={str(items[0])[:400]}")

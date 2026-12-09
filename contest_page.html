@@ -57,6 +57,10 @@ footer{padding:28px 0 52px;color:var(--mu);font-size:13px;text-align:center}
 @media(max-width:760px){.steps{grid-template-columns:1fr 1fr}.prizes{grid-template-columns:1fr 1fr}.hero{padding-top:36px}.clock{gap:22px}.pz{padding:20px}}
 @media(max-width:440px){.steps{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+.btn.busy{position:relative;color:transparent!important;pointer-events:none}
+.btn.busy::after{content:"";position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border:3px solid rgba(0,0,0,.25);border-top-color:#04170a;border-radius:50%;animation:spn .7s linear infinite}
+@keyframes spn{to{transform:rotate(360deg)}}.ld{opacity:.35;pointer-events:none;transition:opacity .15s}
+@media(prefers-reduced-motion:reduce){.btn.busy::after{animation-duration:1.6s}}
 </style></head><body>
 
 <div id="loginv">
@@ -122,6 +126,7 @@ function tick(){if(!ends)return;let s=Math.max(0,Math.floor((ends-Date.now())/10
 $('d').textContent=p(Math.floor(s/86400));$('h').textContent=p(Math.floor(s%86400/3600));$('m').textContent=p(Math.floor(s%3600/60));$('s').textContent=p(s%60)}
 function msg(id,text,kind,link){const e=$(id);e.className='msg '+kind;e.style.display='block';e.textContent=text;
  if(link){const a=document.createElement('a');a.href=link.url;a.target='_blank';a.rel='noopener';a.textContent=' '+link.label;e.appendChild(a)}}
+function bz(b,on){b.disabled=on;b.classList.toggle('busy',on)}
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:Object.assign({'Authorization':'Bearer '+tok},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});
  let j={};try{j=await r.json()}catch(e){}return {s:r.status,j}}
 function showLogin(on){$('loginv').style.display=on?'flex':'none';$('main').classList.toggle('hide',on);if(on){window.scrollTo(0,0);$('alias').focus()}}
@@ -157,16 +162,16 @@ async function load(){
 $('tologin').onclick=()=>showLogin(true);$('back').onclick=()=>showLogin(false);$('join1').onclick=goJoin;$('logout').onclick=logout;
 $('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('dologin').click()});
 $('dologin').onclick=async()=>{const a=$('alias').value.trim(),p=$('pwd').value;if(!a||!p){msg('lmsg','Enter your email and password.','err');return}
- $('dologin').disabled=true;try{const r=await fetch('/api/contest/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:a,pwd:p})});const j=await r.json();
+ bz($('dologin'),true);try{const r=await fetch('/api/contest/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({alias:a,pwd:p})});const j=await r.json();
  if(r.ok&&j.token){tok=j.token;localStorage.setItem('sfxc_tok',tok);$('pwd').value='';$('lmsg').style.display='none';showLogin(false);await load();goJoin()}else msg('lmsg',j.message||'Wrong email or password.','err')}
- catch(e){msg('lmsg','Could not log in. Try again.','err')}$('dologin').disabled=false};
-async function step(btn,mid,path,body,after){btn.disabled=true;msg(mid,'Working…','');const r=await api(path,body);btn.disabled=false;
+ catch(e){msg('lmsg','Could not log in. Try again.','err')}bz($('dologin'),false)};
+async function step(btn,mid,path,body,after){bz(btn,true);msg(mid,'Working…','');const r=await api(path,body);bz(btn,false);
  const j=r.j||{};const link=j.ref_url&&!j.ok?{url:j.ref_url,label:'Open'}:null;if(r.s===401){logout();return}
  const text=(j.title?j.title+'. ':'')+(j.message||(r.s>=400?'Something went wrong. Try again.':'Done.'));
  if(j.ok===false||r.s>=400)msg(mid,text,'err',link);else{msg(mid,text,'ok');after&&after()}}
 $('dov').onclick=()=>step($('dov'),'m1','/api/nexora/exness/verify',{email:$('exemail').value.trim()},load);
 $('doc').onclick=()=>step($('doc'),'m2','/api/nexora/exness/connect_api',{account_number:$('acct').value.trim(),api_key:$('akey').value.trim(),secret_key:$('asec').value.trim()},()=>{$('asec').value='';load()});
-$('doj').onclick=async()=>{$('doj').disabled=true;msg('m3','Joining…','');const r=await api('/api/nexora/contest/join',{name:$('dname').value.trim()||'Trader'});$('doj').disabled=false;
+$('doj').onclick=async()=>{bz($('doj'),true);msg('m3','Joining…','');const r=await api('/api/nexora/contest/join',{name:$('dname').value.trim()||'Trader'});bz($('doj'),false);
  if(r.s===401){logout();return}const j=r.j||{};if(j.ok)load();else msg('m3',j.message||'Could not join. Try again.','err')};
 load().then(tick);setInterval(load,60000);setInterval(tick,1000);
 </script></body></html>

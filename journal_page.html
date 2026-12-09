@@ -156,7 +156,7 @@ function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hi
  if(n<1){e.classList.add('hide');return}
  const D=rem/n,B=P.balance,m=x=>'$'+nf(x);
  let h='<div class="plan"><h4>What it takes to reach your goal</h4><p>You need about <b>'+m(D)+' a day</b> over the next <b>'+n+' trading day'+(n>1?'s':'')+'</b> to reach '+m(j.goal)+'.</p>';
- if(B>0){const g=D/B*100;const c=g<=1?['ok','A modest daily target']:g<=3?['mid','An ambitious daily target']:['hard','A very hard daily target'];
+ if(B>0){const g=D/B*100;const c=g<=1?['ok','A modest daily target']:g<=3?['mid','An ambitious daily target']:g<=20?['hard','A very hard daily target']:['hard','Not realistic for this account size'];
   h+='<p>Your '+esc(P.label)+' balance is <b>'+m(B)+'</b>, so that is <b>'+(g>=10?Math.round(g):g.toFixed(1))+'%</b> of your account every single day.</p><span class="tag '+c[0]+'">'+c[1]+'</span>';
   if(g>3)h+='<p>Chasing a big goal with a small account usually means taking big risks. A smaller goal is easier to keep up and safer for your account.</p>'}
  else if(B===0)h+='<p>Your '+esc(P.label)+' balance is $0.00. Add funds to your account first, then your plan will show here.</p>';

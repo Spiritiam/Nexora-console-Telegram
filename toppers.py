@@ -59,6 +59,12 @@ def _name_for(uid):
     """App users: their app username. Telegram users: first name only (never a full name)."""
     uid = str(uid)
     try:
+        ov = (_get("top_board?key=eq.name_override&select=value&limit=1") or [{}])[0].get("value") or {}
+        if str(ov.get(uid) or "").strip():
+            return str(ov[uid]).strip()[:20]                    # a name the owner confirmed for this user
+    except Exception:
+        pass
+    try:
         if int(uid) >= APP_USER_MIN:
             ident = _get(f"app_deriv_identity?synthetic_id=eq.{uid}&select=user_key&limit=1")
             if ident:
@@ -252,6 +258,7 @@ def _fill_forex(best, now, store):
 
 
 _demo_seen = {}
+_sb_bal_cache = {}
 
 
 def _fill_exness_watched(best, now, store):
@@ -272,6 +279,35 @@ def _fill_exness_watched(best, now, store):
             per.setdefault(str(x["account_id"]), {"uid": str(x["user_id"]), "tr": []})["tr"].append((_ep(t), _num(x["pnl"])))
         except Exception:
             continue
+    try:                                           # accounts the owner knows the starting balance of: profit = balance now - that start (periods that cover the whole time since it started)
+        sb = (_get("top_board?key=eq.start_balance&select=value&limit=1") or [{}])[0].get("value") or {}
+    except Exception:
+        sb = {}
+    for ref, cfg in sb.items():
+        try:
+            st = store.get(ref) or {}
+            shown = st.get("bal") is not None and st.get("at") and (now - datetime.fromisoformat(st["at"])) <= timedelta(hours=60)
+            if shown:
+                continue
+            row = _get(f"mt5_auto_trade_accounts?metaapi_account_id=eq.{ref}&is_active=eq.true&select=user_id,bot_choice&limit=1")
+            if not row or _d["demo"](ref) is not False:
+                continue
+            c = _sb_bal_cache.get(ref)
+            if not c or (now - c[0]) > timedelta(minutes=10):
+                b = _d["broker"](ref)
+                v = (b.account_info() or {}).get("balance") if b else None
+                if v is None:
+                    continue
+                c = _sb_bal_cache[ref] = (now, float(v))
+            pnl = c[1] - float(cfg["start"])
+            since_ep = _ep(datetime.fromisoformat(cfg["from"]))
+            bot = BOT_LABELS.get(row[0].get("bot_choice"), "Auto trading")
+            for key, days in PERIODS:
+                if _ep(_since(now, days)) > since_ep or days < 7:
+                    continue                       # only periods that include the whole time the account has traded
+                _add(best, "forex", key, str(row[0]["user_id"]), pnl, 1, 1 if pnl > 0 else 0, float(cfg["start"]), bot, "Exness")
+        except Exception as ex:
+            print(f"[TOP] start-balance entry {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
     for acct, e in per.items():
         ref = "exness:" + acct
         if _demo_seen.get(ref) is None:

@@ -68,6 +68,7 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <script>
 const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';
 const money=n=>'$'+Math.round(n).toLocaleString('en-US');
 function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.textContent='+'+to.toFixed(1)+'%';return}
@@ -84,9 +85,9 @@ function render(){
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){
   const top=lst.slice(0,3),mx=lst[0].pct||1;
-  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+e.pct+'%</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span></div>').join('')+'</div>'}
+  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+e.pct+'%</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
   const rest=top.length===3?lst.slice(3):lst.slice(1);
-  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+e.pct+'%</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pct/mx*100))+'"></i></div><div class="l2"><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span><span>Made '+money(e.pnl)+' &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
+  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+e.pct+'%</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pct/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span><span>Made '+money(e.pnl)+' &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
  }
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});

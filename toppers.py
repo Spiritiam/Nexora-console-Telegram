@@ -85,10 +85,10 @@ def _num(v):
         return 0.0
 
 
-def _add(best, group, key, uid, pnl, trades, wins, start, bot):
+def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
     if trades < MIN_TRADES or pnl <= 0 or start < MIN_START_BALANCE:
         return
-    e = {"uid": str(uid), "pct": pnl / start * 100.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot}
+    e = {"uid": str(uid), "pct": pnl / start * 100.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
     cur = best[group][key].get(e["uid"])
     if not cur or e["pct"] > cur["pct"]:
         best[group][key][e["uid"]] = e
@@ -158,7 +158,7 @@ def _pxt_data(now):
         if bal is None:
             continue
         try:
-            acct = _get(f"mt5_auto_trade_accounts?user_id=eq.{uid}&metaapi_account_id=like.pxt:*&select=bot_choice&limit=1")
+            acct = _get(f"mt5_auto_trade_accounts?user_id=in.({uid},2{uid})&metaapi_account_id=like.pxt:*&select=bot_choice&limit=1")
             bot = BOT_LABELS.get((acct[0] if acct else {}).get("bot_choice"), "Auto trading")
         except Exception:
             bot = "Auto trading"
@@ -189,7 +189,7 @@ def _fill_forex(best, now, store):
             pnl = sum(x[1] for x in win)
             dep = sum(x[1] for x in st["dp"] if x[0] >= since)
             n, w = len(win), sum(1 for x in win if x[1] > 0)
-            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"])
+            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"], "Exness")
             _stat(("forex", key), st["uid"], n, w)
     try:
         if _pxt_cache.get("at") is None or (now - _pxt_cache["at"]) > timedelta(minutes=30):
@@ -200,7 +200,7 @@ def _fill_forex(best, now, store):
                 win = [x for x in e["tr"] if x[0] >= since]
                 pnl = sum(x[1] for x in win)
                 n, w = len(win), sum(1 for x in win if x[1] > 0)
-                _add(best, "forex", key, uid, pnl, n, w, e["bal"] - pnl, e["bot"])
+                _add(best, "forex", key, uid, pnl, n, w, e["bal"] - pnl, e["bot"], "PrimeXBT")
                 _stat(("forex", key), uid, n, w)
     except Exception as ex:
         print(f"[TOP] PrimeXBT part skipped: {type(ex).__name__}: {str(ex)[:100]}")
@@ -334,7 +334,7 @@ def _deriv_sync(best, now):
         except Exception:
             bot = "Auto trading"
         for key, (pnl, n, w) in wins_by.items():
-            _add(best, "deriv", key, uid, pnl, n, w, float(bal) - pnl, bot)
+            _add(best, "deriv", key, uid, pnl, n, w, float(bal) - pnl, bot, "Deriv")
         done += 1
     return done, 0
 
@@ -354,7 +354,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                 if not nm:
                     nm = "SpiritFX Trader"      # no username or first name on file: still listed, never hidden
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"]),
-                              "bot": e["bot"], "trades": e["trades"], "wins": e["wins"]})
+                              "bot": e["bot"], "plat": e.get("plat", ""), "trades": e["trades"], "wins": e["wins"]})
                 if len(board) >= 20:
                     break
             groups[g][key] = board

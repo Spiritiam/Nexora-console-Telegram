@@ -73,7 +73,19 @@ def _name_for(uid):
                         return fw
                 return _masked_email(ident[0].get("user_key"))
             return ""
-        return _first_word(_d["tgname"](uid))
+        nm = _first_word(_d["tgname"](uid))
+        if nm:
+            return nm
+        for tbl in ("verified_users", "pxt_verified_users"):          # no Telegram name: the first letters of the email they verified with
+            try:
+                em = _get(f"{tbl}?user_id=eq.{uid}&select=email&limit=1")
+                if em and em[0].get("email"):
+                    m = _masked_email("email:" + str(em[0]["email"]).strip().lower())
+                    if m:
+                        return m
+            except Exception:
+                continue
+        return ""
     except Exception:
         return ""
 

@@ -36,7 +36,7 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 .none{padding:18px 20px;color:var(--mu);font-size:14.5px;line-height:1.5}
 #loginv{display:none;min-height:100vh;align-items:center;justify-content:center;padding:20px}#loginv .glass{width:100%;max-width:420px;margin:0;padding:28px}
 .tabs{display:flex;gap:8px;margin:0 0 14px;overflow-x:auto}.tab{background:var(--gl);border:1px solid var(--gb);color:var(--mu);font:600 14px Geist,sans-serif;padding:9px 18px;border-radius:99px;cursor:pointer;white-space:nowrap}.tab.on{background:#fff;color:#06140b;border-color:#fff}
-.note{padding:14px 16px;color:var(--mu);font-size:14.5px;line-height:1.5;margin-bottom:12px}
+.note{padding:16px 18px;margin-bottom:12px;display:flex;gap:14px;align-items:flex-start}.note b{display:block;font-size:16px;color:#fff;margin-bottom:3px}.note span{color:var(--mu);font-size:14.5px;line-height:1.5}.dot{flex:none;width:12px;height:12px;border-radius:50%;margin-top:5px;background:var(--mu);position:relative}.dot.amber{background:#ffb02e}.dot.red{background:#ff5a52}.dot.green{background:#2fe07a}.dot.amber::after,.dot.red::after{content:'';position:absolute;inset:0;border-radius:50%;background:inherit;animation:pg 1.6s ease-out infinite}@keyframes pg{0%{transform:scale(1);opacity:.7}100%{transform:scale(3);opacity:0}}@media(prefers-reduced-motion:reduce){.dot::after{animation:none!important}}.note.warn{border-color:rgba(255,176,46,.45)}.note.bad{border-color:rgba(255,90,82,.5)}
 .hide{display:none!important}
 </style></head><body>
 
@@ -59,7 +59,7 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
   <div class="row"><b>Monthly goal</b><span class="mu" id="gtxt"></span></div>
   <div class="seg" id="seg"></div>
   <div class="row"><span class="mu" id="gsub" style="font-size:13.5px"></span><button class="link" id="gedit">Set goal</button></div>
-  <div id="gform" class="hide"><input id="gin" inputmode="decimal" placeholder="Amount in dollars, for example 100"><button class="btn" id="gsave">Save goal</button></div>
+  <div id="gform" class="hide"><input id="gin" inputmode="decimal" autocomplete="off" placeholder="Amount in dollars, for example 100"><button class="btn" id="gsave">Save goal</button></div>
   <div class="msg" id="gmsg"></div>
  </div>
 
@@ -79,7 +79,7 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 const $=i=>document.getElementById(i);let tok=localStorage.getItem('sfxc_tok')||'',cur=null,data=null,sel=null,plat=null;
 try{const q=new URLSearchParams(location.search).get('t');if(q){tok=q;localStorage.setItem('sfxc_tok',q);history.replaceState(null,'','/journal')}}catch(e){}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const abs=v=>'$'+Math.abs(v).toFixed(2);const sg=v=>(v<0?'-':'+')+abs(v);
+const nf=v=>Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const abs=v=>'$'+nf(Math.abs(v));const sg=v=>(v<0?'-':'+')+abs(v);
 const short=v=>(v<0?'-':'+')+Math.abs(v).toFixed(Math.abs(v)>=100?0:1);
 const MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:Object.assign({'Authorization':'Bearer '+tok},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});let j={};try{j=await r.json()}catch(e){}return{s:r.status,j}}
@@ -107,12 +107,14 @@ function render(){const pl=data.platforms||[];
  $('tabs').classList.toggle('hide',!pl.length);
  $('tabs').innerHTML=pl.map(x=>`<button class="tab${x.key===plat?' on':''}" data-k="${x.key}">${esc(x.label)}</button>`).join('');
  document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>pick(b.dataset.k));
- const nt=$('note');let msg='';
- if(!pl.length)msg='Connect your Exness or Deriv account to see your trading days here.';
- else if(P.connected===false)msg='Connect your '+esc(P.label)+' account to see your trading days here.';
- else if(P.error)msg=esc(P.label)+' is busy right now. Try again in a minute.';
- else if(P.supported===false)msg='PrimeXBT results will show here once PrimeXBT shares trade history with us. Your trades are not affected.';
- nt.innerHTML=msg;nt.classList.toggle('hide',!msg);
+ const nt=$('note');let card=null;const bal=P.balance,lab=esc(P.label);
+ if(!pl.length)card=['','Nothing connected yet','Connect your Exness or Deriv account to see your trading days here.'];
+ else if(P.connected===false)card=['','Your '+lab+' account is not connected','Connect it to see your trading days, your profit and your goal here.'];
+ else if(P.error)card=['amber',lab+' is busy right now','We could not load your trades. Try again in a minute.'];
+ else if(P.supported===false)card=['amber','Your '+lab+' journal is on its way','Your account is connected, but '+lab+' does not send us your trade history yet. Your trades are safe and not affected. They will appear here as soon as '+lab+' shares them.'+(bal!=null?' Balance: <strong>'+abs(bal)+'</strong>.':'')];
+ else if(bal!=null&&bal<=0)card=['red','Your '+lab+' balance is '+abs(bal),'Add funds to your account to start trading again.'+(j.trades?' Your past trades are shown below.':'')];
+ else if(bal!=null)card=['green','Account balance '+abs(bal),'Live from your '+lab+' account.'];
+ nt.innerHTML=card?`<i class="dot ${card[0]}"></i><div><b>${card[1]}</b><span>${card[2]}</span></div>`:'';nt.className='glass note'+(card?'':' hide')+(card&&card[0]==='amber'?' warn':card&&card[0]==='red'?' bad':'');
  $('logout').classList.remove('hide');$('lv').textContent=j.level;$('lv').classList.remove('hide');
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening',nm=j.name?', '+esc(j.name):'';
  const mname=MN[+j.month.slice(5,7)-1]+' '+j.month.slice(0,4);
@@ -125,7 +127,7 @@ function render(){const pl=data.platforms||[];
  $('goalp').classList.toggle('hide',!isNow);
  if(isNow){const ct=data.combined_total,has=j.goal>0,p=has?Math.min(100,Math.max(0,ct)/j.goal*100):0,on=Math.floor(p/10);
   $('seg').innerHTML=Array.from({length:10},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('');
-  $('gtxt').textContent=has?'$'+Math.max(0,ct).toFixed(2)+' of $'+j.goal.toFixed(2):'';
+  $('gtxt').textContent=has?'$'+nf(Math.max(0,ct))+' of $'+nf(j.goal):'';
   $('gsub').textContent=!has?'Pick a target for this month. It counts all your accounts together.':p>=100?'Goal reached. Well done.':p>=50?'More than halfway there':p>=25?'Over a quarter of the way there':p>0?'A good start':'Your goal is set. Your first green day starts the bar.';
   $('gedit').textContent=has?'Change goal':'Set goal'}
  const pos=j.days.filter(d=>d.pnl>0).sort((a,b)=>b.pnl-a.pnl)[0];
@@ -152,8 +154,9 @@ async function load(ym){const r=await api('/api/nexora/journal'+(ym?'?month='+ym
   if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.5)return;const pl=data.platforms||[],i=pl.findIndex(x=>x.key===plat),n=i+(dx<0?1:-1);
   if(pl.length>1&&n>=0&&n<pl.length)pick(pl[n].key)},{passive:true})})();
 $('prev').onclick=()=>{sel=null;load(shift(cur,-1))};$('next').onclick=()=>{sel=null;load(shift(cur,1))};$('logout').onclick=logout;
+$('gin').addEventListener('input',e=>{let t=e.target.value.replace(/[^0-9.]/g,'');const i=t.indexOf('.');if(i>=0)t=t.slice(0,i+1)+t.slice(i+1).replace(/\./g,'').slice(0,2);const a=i>=0?t.slice(0,i):t,b=i>=0?t.slice(i):'';e.target.value=a.replace(/^0+(?=\d)/,'').replace(/\B(?=(\d{3})+(?!\d))/g,',')+b});
 $('gedit').onclick=()=>{$('gform').classList.toggle('hide');$('gin').focus()};
-$('gsave').onclick=async()=>{const v=parseFloat($('gin').value.replace(',','.'));if(!(v>0)){$('gmsg').className='msg err';$('gmsg').textContent='Enter an amount above zero.';return}
+$('gsave').onclick=async()=>{const v=parseFloat($('gin').value.replace(/,/g,''));if(!(v>0)){$('gmsg').className='msg err';$('gmsg').textContent='Enter an amount above zero.';return}
  $('gsave').disabled=true;const r=await api('/api/nexora/journal/goal',{amount:v});$('gsave').disabled=false;
  if(r.j&&r.j.ok){$('gmsg').className='msg';$('gform').classList.add('hide');$('gin').value='';load(cur)}else{$('gmsg').className='msg err';$('gmsg').textContent='Could not save. Try again.'}};
 $('pwd').addEventListener('keydown',e=>{if(e.key==='Enter')$('dologin').click()});

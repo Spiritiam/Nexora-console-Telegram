@@ -196,6 +196,31 @@ def connected_platforms_sync(user_id):
     return [k for k, _ in PLATFORMS if k in have]
 
 
+def _balance_sync(user_id, key):
+    """Live balance for Exness or PrimeXBT (sum of the user's accounts), or None when it cannot be read."""
+    try:
+        if key == "exness":
+            refs = ["exness:" + str(r["account_number"]) for r in _get(f"exness_api_accounts?user_id=eq.{user_id}&select=account_number&limit=5")]
+        elif key == "pxt":
+            refs = ["pxt:" + str(r["account_id"]) for r in _get(f"pxt_api_accounts?user_id=eq.{user_id}&select=account_id&limit=5")]
+        else:
+            return None
+        total, got = 0.0, False
+        for ref in refs:
+            def one(ref=ref):
+                b = _d["broker"](ref)
+                v = (b.account_info() or {}).get("balance") if b else None
+                return v
+            v = _cached(f"bal:{ref}", 60, one)
+            if v is not None:
+                total += float(v)
+                got = True
+        return round(total, 2) if got else None
+    except Exception as e:
+        print(f"[JOURNAL] balance {key} error for {user_id}: {type(e).__name__}: {str(e)[:100]}")
+        return None
+
+
 def _platform_trades_sync(user_id, key, start_utc, end_utc, ttl=300):
     if key == "deriv":
         return _deriv_trades_sync(user_id, start_utc, end_utc)
@@ -296,12 +321,12 @@ def month_sync(user_id, ym=None, name=""):
             plats.append({"key": key, "label": label, "connected": False, "supported": key != "pxt", "days": [], "total": 0, "trades": 0, "wins": 0})
             continue
         if key == "pxt":
-            plats.append({"key": key, "label": label, "connected": True, "supported": False, "days": [], "total": 0, "trades": 0, "wins": 0})
+            plats.append({"key": key, "label": label, "connected": True, "supported": False, "balance": _balance_sync(user_id, key), "days": [], "total": 0, "trades": 0, "wins": 0})
             continue
         try:
             sm = _summarise(_platform_trades_sync(user_id, key, s_utc, e_utc, ttl), off)
             combined += sm["total"]
-            plats.append({"key": key, "label": label, "connected": True, "supported": True, **sm})
+            plats.append({"key": key, "label": label, "connected": True, "supported": True, "balance": _balance_sync(user_id, key), **sm})
         except Exception as e:
             print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
             plats.append({"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})

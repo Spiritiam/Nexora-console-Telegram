@@ -35,6 +35,7 @@ h1{font-size:32px;line-height:1.08;letter-spacing:-.03em;margin:22px 0 6px;font-
 <div class="tabs" role="tablist" aria-label="Period" style="margin-top:-6px"><button class="tab on" data-p="7d" role="tab">Last 7 days</button><button class="tab" data-p="14d" role="tab">Last 14 days</button></div>
 <div id="sk"><div class="sk"></div><div class="sk" style="height:150px"></div><div class="sk"></div><div class="sk"></div></div>
 <div id="out" class="hide"></div>
+<script>var IN_APP=/[?&]app=1/.test(location.search);</script>
 <a class="cta hide" id="cta" href="/app">Get the SpiritFX app</a>
 <p class="fine">Growth is the result of closed trades divided by the account balance at the start of the period. For Forex, deposits and withdrawals are taken out; for Deriv, the starting balance is worked out from the current balance and the period's results. Only live accounts that finished the period in profit are listed. Past results are not a promise of future results, and trading carries risk.</p>
 </div><script>
@@ -44,7 +45,7 @@ const cls=b=>/Coverage/.test(b)?'b':/Scalper/.test(b)?'':/Flip/.test(b)?'o':'p';
 const money=n=>'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:0});
 function render(){
  const L=(DATA&&DATA.groups&&DATA.groups[grp]&&DATA.groups[grp][per])||[],o=$('out');
- $('sk').classList.add('hide');o.classList.remove('hide');$('cta').classList.remove('hide');
+ $('sk').classList.add('hide');o.classList.remove('hide');if(!IN_APP)$('cta').classList.remove('hide');
  if(!L.length){o.innerHTML='<div class="empty"><b>No results to show yet</b>The board fills as live accounts finish a period in profit. Check back soon.</div>';return}
  const top=L[0].pct||1,P=(e,f)=>`<div class="pc${f?' f':''}"><div class="r">${['','1st','2nd','3rd'][e.rank]}</div><div class="n">${esc(e.name)}</div><div class="p g">+${e.pct}%</div><div class="d">${money(e.pnl)}</div><span class="chip ${cls(e.bot)}">${esc(e.bot)}</span></div>`;
  let html='';

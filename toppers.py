@@ -326,6 +326,7 @@ def _deriv_sync(best, now):
             continue
         bal = _d["derivbal"](uid) if _d.get("derivbal") else None
         if bal is None:
+            print(f"[TOP] Deriv user {uid} left out: balance not readable (demo, not USD, or Deriv busy)")
             continue                          # not connected, demo, or Deriv busy
         try:
             acct = _get(f"deriv_accounts?user_id=eq.{uid}&select=deriv_bot_choice&limit=1")
@@ -351,6 +352,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             for e in lst:
                 nm = _name_for(e["uid"])
                 if not nm:
+                    print(f"[TOP] {g} user {e['uid']} left out: no username or first name found")
                     continue
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"]),
                               "bot": e["bot"], "trades": e["trades"], "wins": e["wins"]})

@@ -79,7 +79,7 @@ function render(){
  if(lst.length){const t=lst[0];
   h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span><span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
  }else{
-  h+='<div class="glass note"><span class="dot"></span><div><b>No one is in profit on the '+gname+' board right now</b><span>The board is live: it ranks every account that is in profit '+(per==='1d'?'today':'over the last '+pname)+', and a name appears here as soon as an account gets there.</span></div></div>';
+  h+='<div class="glass note"><span class="dot"></span><div><b>No one on the board for this period yet</b><span>Accounts in profit appear here automatically.</span></div></div>';
  }
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){
@@ -88,7 +88,6 @@ function render(){
   const rest=top.length===3?lst.slice(3):lst.slice(1);
   h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+e.pct+'%</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pct/mx*100))+'"></i></div><div class="l2"><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span><span>Made '+money(e.pnl)+' &middot; '+e.wins+'/'+e.trades+' won</span></div></div>').join('');
  }
- if(!lst.length){h+='<div class="glass how"><p><b>How a place on the board works</b></p><p>Every live Forex and Deriv account trading with a SpiritFX bot is counted from its first trade, so a new account can lead too. Demo accounts are never listed.</p><p>You are ranked by growth: what your closed trades made, divided by your balance at the start of the period.</p></div>'}
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});
  if(lst.length)count($('bg'),lst[0].pct);

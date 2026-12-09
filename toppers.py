@@ -86,7 +86,7 @@ def _num(v):
 
 
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
-    if trades < MIN_TRADES or pnl <= 0:
+    if trades < MIN_TRADES:
         return
     e = {"uid": str(uid), "pct": (pnl / start * 100.0) if start > 0 else 0.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
     cur = best[group][key].get(e["uid"])
@@ -152,8 +152,6 @@ def _pxt_data(now):
             continue
     out = {}
     for uid, tr in per.items():
-        if not any(p > 0 for _, p in tr):
-            continue                           # nobody in profit: no need to look up a balance
         try:                                   # PrimeXBT numbers its accounts D... (demo) and L... (live): demo never goes on the board
             ac = _get(f"pxt_api_accounts?user_id=eq.{uid}&select=account_id&limit=1")
             if not ac or not str(ac[0].get("account_id", "")).upper().startswith("L"):
@@ -409,7 +407,12 @@ def read_board():
     r = _get("top_board?key=eq.board&select=value&limit=1")
     v = r[0]["value"] if r else None
     if not v or "groups" not in v:
-        return {"updated": (v or {}).get("updated"), "groups": {g: {k: [] for k, _ in PERIODS} for g in ("forex", "deriv")}}
+        v = {"updated": (v or {}).get("updated"), "groups": {g: {k: [] for k, _ in PERIODS} for g in ("forex", "deriv")}}
+    try:                                       # groups hidden from the page for now (app_push_state row 'top_hidden', default deriv; empty text shows all)
+        h = _get("app_push_state?key=eq.top_hidden&select=value&limit=1")
+        v["hidden"] = [x.strip() for x in str(h[0]["value"]).split(",") if x.strip()] if h else ["deriv"]
+    except Exception:
+        v["hidden"] = ["deriv"]
     return v
 
 
@@ -430,7 +433,7 @@ def channel_text(groups):
         lst = (groups.get(g) or {}).get("7d") or []
         if lst:
             lines += ["", f"<b>{title}</b>"]
-            for e in lst[:3]:
+            for e in [x for x in lst if x["pnl"] > 0][:3]:
                 lines.append(f"{e['rank']}. <b>{e['name']}</b>  +${e['pnl']:,.0f}  ({e['bot']})")
     lines += ["", "Past results are not a promise of future results."]
     return "\n".join(lines)

@@ -73,6 +73,7 @@ const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per}))
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';
+const sm=n=>(n<0?'-':'+')+money(Math.abs(n));
 const money=n=>'$'+(Math.abs(n)<100?n.toFixed(2):Math.round(n).toLocaleString('en-US'));
 function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.textContent='+'+money(to);return}
  const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+money(to*e);if(k<1)requestAnimationFrame(f)})(t0)}
@@ -88,17 +89,17 @@ function render(){
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){
   const top=lst.slice(0,3),mx=lst[0].pnl||1;
-  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p">+'+money(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
+  if(top.length===3){const o=[top[1],top[0],top[2]];h+='<div class="pod">'+o.map(e=>'<div class="pc'+(e.rank===1?' f':'')+'"><div class="rk">'+(e.rank===1?'1st':e.rank===2?'2nd':'3rd')+'</div><div class="n">'+esc(e.name)+'</div><div class="p"'+(e.pnl<0?' style="color:#ff7a7a"':'')+'>'+sm(e.pnl)+'</div><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span>'+pl(e)+'</div>').join('')+'</div>'}
   const rest=top.length===3?lst.slice(3):lst.slice(1);
-  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p">+'+money(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span></div></div>').join('');
+  h+=rest.map(e=>'<div class="glass rw"><div class="l1"><span class="rk">'+e.rank+'</span><span class="n">'+esc(e.name)+'</span><span class="p"'+(e.pnl<0?' style="color:#ff7a7a"':'')+'>'+sm(e.pnl)+'</span></div><div class="bar"><i data-w="'+Math.max(6,Math.round(e.pnl/mx*100))+'"></i></div><div class="l2"><span><span class="tag '+tagc(e.bot)+'">'+esc(e.bot)+'</span> '+pl(e)+'</span></div></div>').join('');
  }
  const o=$('out');o.innerHTML=h;
  requestAnimationFrame(()=>{o.querySelectorAll('.bar i').forEach(i=>i.style.width=i.dataset.w+'%')});
- if(lst.length)count($('bg'),lst[0].pnl);
+ if(lst.length&&lst[0].pnl>0)count($('bg'),lst[0].pnl);else if(lst.length){$('bg').textContent=sm(lst[0].pnl);$('bg').style.color='#ff7a7a'};
  $('upd').textContent=ago(DATA.updated);
 }
 async function load(){$('sk').classList.remove('hide');$('out').classList.add('hide');
- try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
+ try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();(DATA.hidden||[]).forEach(g=>{const b=document.querySelector('#gt [data-g="'+g+'"]');if(b)b.style.display='none';if(grp===g){grp='forex';document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp))}});$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
  catch(e){$('sk').classList.add('hide');const o=$('out');o.classList.remove('hide');o.innerHTML='<div class="glass err"><b>Could not load the board</b><span style="color:var(--mu)">Check your connection and try again.</span><br><button class="btn" id="rt">Try again</button></div>';$('rt').onclick=load}}
 $('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;keep();document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 $('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;keep();document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};

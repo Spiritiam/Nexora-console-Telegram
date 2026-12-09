@@ -15,9 +15,9 @@ SITE_URL = os.getenv("SITE_URL", "https://spiritfxtradingacademy.com")
 BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "Channel Signals Only",
               "aggressive_scalper": "Aggressive Scalper", "aggressive": "Aggressive Scalper",
               "flip_sr": "Account Flip", "account_flip": "Account Flip"}
-PERIODS = (("7d", 7), ("14d", 14))
-MIN_START_BALANCE = 20.0
-MIN_TRADES = 3
+PERIODS = (("7d", 7), ("30d", 30), ("90d", 90))
+MIN_START_BALANCE = 10.0
+MIN_TRADES = 2
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toppers_page.html")
 
 
@@ -104,29 +104,29 @@ def _store_put(store, now):
           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
 
 
-def _read_account(ref, now):
-    """One account's last 14 days. A 'too many requests' answer is retried once after a pause; a second one raises."""
+def _read_range(ref, start, end):
+    """One slice of an account's history. A 'too many requests' answer is retried once after a pause; a second one raises."""
     import journal
-    last = None
     for attempt in (0, 1):
         try:
             deps, cov = [], []
-            tr = journal._exness_account_trades_sync(ref, now - timedelta(days=14), now + timedelta(minutes=1),
-                                                     deposits_out=deps, covered_out=cov)
+            tr = journal._exness_account_trades_sync(ref, start, end, deposits_out=deps, covered_out=cov)
             return tr, deps, cov
         except Exception as ex:
-            last = ex
             if "429" in str(ex) and attempt == 0:
                 time.sleep(25)
                 continue
             raise
-    raise last
+
+
+def _ep(t):
+    return int(t.timestamp())
 
 
 def _forex_sync(best, now):
-    """Exness live accounts (PrimeXBT joins once its own history has built up). Gentle on purpose: one account at a time, spaced out,
-    never-read accounts first. Each account's figures are stored as soon as they are read, so a busy broker only slows the board down,
-    it never empties it. The round stops early if the broker keeps refusing."""
+    """Exness live accounts (PrimeXBT joins once its own history has built up). Gentle on purpose: one account at a time, spaced out.
+    Each account keeps its own stored history (up to 90 days). A round only reads what is new, plus one older slice of at most 4 weeks
+    until the 90 days are filled, so a busy broker only slows the board down, it never empties it."""
     rows = _get("mt5_auto_trade_accounts?select=user_id,metaapi_account_id,bot_choice,is_active&is_active=eq.true&limit=1000")
     store = _store_get()
     live = {}
@@ -138,6 +138,7 @@ def _forex_sync(best, now):
         if ref not in live:
             store.pop(ref, None)              # no longer an active auto-trading account
     order = sorted(live, key=lambda k: (store.get(k) or {}).get("at") or "")
+    floor = now - timedelta(days=90)
     done = busy = streak = 0
     for ref in order:
         r = live[ref]
@@ -145,24 +146,46 @@ def _forex_sync(best, now):
             if _d["demo"](ref) is not False:
                 store.pop(ref, None)          # demo or unknown: never on the board
                 continue
-            tr, deps, cov = _read_account(ref, now)
-            reach = (now - min(cov)).days + 1 if cov else 0
+            st = store.get(ref) or {"tr": [], "dp": [], "from": None, "to": None, "ex": False}
+            newtr, newdp, cov = [], [], []
+            if st["to"] is None:              # first time: the newest 4 weeks
+                lo = now - timedelta(days=28)
+                t, d, c = _read_range(ref, lo, now + timedelta(minutes=1))
+                newtr += t; newdp += d
+                st["from"], st["to"] = _ep(min(c)) if c else _ep(lo), _ep(now)
+                st["ex"] = bool(c) and min(c) > lo + timedelta(days=1)
+            else:
+                lo = datetime.fromtimestamp(st["to"], timezone.utc) - timedelta(days=1)
+                t, d, c = _read_range(ref, lo, now + timedelta(minutes=1))
+                newtr += t; newdp += d
+                st["to"] = _ep(now)
+                if not st["ex"] and datetime.fromtimestamp(st["from"], timezone.utc) > floor:
+                    frm = datetime.fromtimestamp(st["from"], timezone.utc)
+                    lo2 = max(floor, frm - timedelta(days=28))
+                    time.sleep(3)
+                    t, d, c2 = _read_range(ref, lo2, frm)
+                    newtr += t; newdp += d
+                    st["from"] = _ep(min(c2)) if c2 else st["from"]
+                    st["ex"] = (bool(c2) and min(c2) > lo2 + timedelta(days=1)) or lo2 <= floor
+            seen = {(x[0], x[1]) for x in st["tr"]}
+            for x in newtr:
+                k = (_ep(x[0]), x[1])
+                if k not in seen:
+                    seen.add(k); st["tr"].append([k[0], k[1]])
+            sd = {(x[0], x[1]) for x in st["dp"]}
+            for t_, a_ in newdp:
+                k = (_ep(t_) if t_ else 0, a_)
+                if k not in sd and k[0]:
+                    sd.add(k); st["dp"].append([k[0], k[1]])
+            cut = _ep(floor)
+            st["tr"] = [x for x in st["tr"] if x[0] >= cut]
+            st["dp"] = [x for x in st["dp"] if x[0] >= cut]
             b = _d["broker"](ref)
             bal = (b.account_info() or {}).get("balance") if b else None
             if bal is None:
                 raise RuntimeError("balance 429")
-            per = {}
-            for key, days in PERIODS:
-                if reach < days:
-                    continue                  # not fully covered: never show a partial period
-                since = now - timedelta(days=days)
-                win = [x for x in tr if x[0] and x[0] >= since]
-                pnl = sum(x[1] for x in win)
-                dep = sum(a for t, a in deps if t and t >= since)
-                per[key] = {"pnl": round(pnl, 2), "n": len(win), "w": sum(1 for x in win if x[1] > 0),
-                            "start": round(float(bal) - pnl - dep, 2)}
-            store[ref] = {"uid": str(r["user_id"]), "bot": BOT_LABELS.get(r["bot_choice"], "Auto trading"),
-                          "at": now.isoformat(), "p": per}
+            st.update(uid=str(r["user_id"]), bot=BOT_LABELS.get(r["bot_choice"], "Auto trading"), at=now.isoformat(), bal=float(bal))
+            store[ref] = st
             done += 1
             streak = 0
         except Exception as ex:
@@ -177,26 +200,38 @@ def _forex_sync(best, now):
         time.sleep(6)
     _store_put(store, now)
     fresh = 0
-    for ref, e in store.items():
+    for ref, st in store.items():
         try:
-            at = datetime.fromisoformat(e["at"])
+            at = datetime.fromisoformat(st["at"])
         except Exception:
             continue
-        if (now - at) > timedelta(hours=60):
+        if (now - at) > timedelta(hours=60) or st.get("bal") is None:
             continue
         fresh += 1
-        for key, v in (e.get("p") or {}).items():
-            _add(best, "forex", key, e["uid"], v["pnl"], v["n"], v["w"], v["start"], e["bot"])
-            _stat(("forex", key), e["uid"], v["n"], v["w"])
-    _stat_done[("forex",)] = fresh
+        for key, days in PERIODS:
+            since = _ep(now - timedelta(days=days))
+            if not st.get("ex") and (st.get("from") or 0) > since + 86400:
+                continue                      # this stretch is not read in full yet: never show a partial figure
+            win = [x for x in st["tr"] if x[0] >= since]
+            pnl = sum(x[1] for x in win)
+            dep = sum(x[1] for x in st["dp"] if x[0] >= since)
+            n, w = len(win), sum(1 for x in win if x[1] > 0)
+            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"])
+            _stat(("forex", key), st["uid"], n, w)
     return done, busy
 
 
 def _deriv_sync(best, now):
     """Deriv: results come from our own trade records (auto_copy_trades), no broker history needed.
     Only users who finished the period in profit get a balance lookup."""
-    since14 = (now - timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = _get(f"auto_copy_trades?status=eq.CLOSED&profit=not.is.null&closed_at=gte.{since14}&select=user_id,profit,closed_at&limit=10000")
+    since14 = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, off = [], 0
+    while True:
+        part = _get(f"auto_copy_trades?status=eq.CLOSED&profit=not.is.null&closed_at=gte.{since14}&select=user_id,profit,closed_at&order=closed_at.asc&limit=1000&offset={off}")
+        rows += part
+        if len(part) < 1000 or off > 50000:
+            break
+        off += 1000
     per = {}
     for x in rows:
         try:
@@ -278,7 +313,7 @@ def refresh_sync():
             print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
         value = _build_and_save(best, now, counts, prev, prev_stats)      # saved after each group, so Deriv shows up without waiting for Forex
         gg = value["groups"][g]
-        print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 7d={len(gg['7d'])} 14d={len(gg['14d'])}")
+        print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 7d={len(gg['7d'])} 30d={len(gg['30d'])} 90d={len(gg['90d'])}")
     return value
 
 
@@ -286,7 +321,7 @@ def read_board():
     r = _get("top_board?key=eq.board&select=value&limit=1")
     v = r[0]["value"] if r else None
     if not v or "groups" not in v:
-        return {"updated": (v or {}).get("updated"), "groups": {"forex": {"7d": [], "14d": []}, "deriv": {"7d": [], "14d": []}}}
+        return {"updated": (v or {}).get("updated"), "groups": {g: {k: [] for k, _ in PERIODS} for g in ("forex", "deriv")}}
     return v
 
 

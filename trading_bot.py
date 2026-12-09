@@ -44278,7 +44278,7 @@ def main():
 
     try:
         job_queue.run_repeating(
-            toppers_refresh_tick, interval=6 * 3600, first=240, name="toppers_refresh",
+            toppers_refresh_tick, interval=2 * 3600, first=240, name="toppers_refresh",
             job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 900},
         )
         job_queue.run_repeating(

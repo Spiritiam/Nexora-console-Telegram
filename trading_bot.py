@@ -3996,7 +3996,7 @@ async def run_editsig(context):
         done = 0
         for _cid, _mid in cms:
             try:
-                markup = get_channel_button() if str(_cid) in (str(CHANNEL_1_ID), str(CHANNEL_3_ID)) else None
+                markup = get_channel_button()
                 await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_html,
                                                parse_mode=ParseMode.HTML, reply_markup=markup)
                 done += 1
@@ -14461,6 +14461,8 @@ def styled_button(text, style="primary", **kwargs):
         return InlineKeyboardButton(text, **kwargs)
 
 
+SIGNAL_APP_URL = os.getenv("SIGNAL_APP_URL", "https://spiritfxtradingacademy.com/app")
+
 def get_channel_button():
     # CONFIRMED REAL BUG, same class already fixed once before for
     # the "Trade This Signal" button (see start()'s chantrade_
@@ -14476,11 +14478,10 @@ def get_channel_button():
     # payload branch needed in start() either - falling through to
     # plain /start already runs the exact same follow-gate/welcome
     # logic the old callback handler was duplicating by hand.
+    # Dec 9 (Henry): two link buttons under every channel signal.
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            "🤖 Get Your Own Signal",
-            url=f"https://t.me/{BOT_USERNAME}?start=channelcta"
-        )]
+        [InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta"),
+         InlineKeyboardButton("📲 Get Signal App", url=SIGNAL_APP_URL)]
     ])
 
 # ============================================
@@ -39125,11 +39126,7 @@ async def _post_signal_for_pair(bot, pair_keyword):
         ic_signal_message_id = None
         for channel_id in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
             try:
-                markup = (
-                    get_channel_button()
-                    if channel_id in (CHANNEL_1_ID, CHANNEL_3_ID)
-                    else None
-                )
+                markup = get_channel_button()
 
                 sent_msg = await bot.send_photo(
                     chat_id=channel_id,
@@ -39296,6 +39293,9 @@ async def _post_synthetic_signal_for_index(bot, index_key):
                         "🎯 Trade This Signal",
                         url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{signal_key}"
                     )
+                ], [
+                    InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta"),
+                    InlineKeyboardButton("📲 Get Signal App", url=SIGNAL_APP_URL)
                 ]])
             )
             if str(channel_id) == str(CHANNEL_2_ID):
@@ -41844,7 +41844,7 @@ async def _replace_signal_photo_once(app, spec):
             await app.bot.edit_message_media(
                 chat_id=chat_id, message_id=msg_id,
                 media=InputMediaPhoto(fh, caption=caption, caption_entities=ents),
-                reply_markup=(get_channel_button() if chat_id in (int(CHANNEL_1_ID), int(CHANNEL_3_ID)) else None))
+                reply_markup=get_channel_button())
         print(f"[REPLACE] swapped picture in {chat_id}/{msg_id}", flush=True)
     except Exception as e:
         print(f"[REPLACE] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)

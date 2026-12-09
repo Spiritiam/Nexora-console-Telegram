@@ -18,6 +18,7 @@ BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "SpiritF
 PERIODS = (("1d", 1), ("7d", 7), ("30d", 30), ("90d", 90))
 MIN_START_BALANCE = 10.0
 MIN_TRADES = 1
+OWNER_PXT_DEMO = {"9000000000025"}   # the owner's own PrimeXBT account D1426267, kept on the board at his request (other demo accounts stay off)
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toppers_page.html")
 
 
@@ -154,7 +155,7 @@ def _pxt_data(now):
     for uid, tr in per.items():
         try:                                   # PrimeXBT numbers its accounts D... (demo) and L... (live): demo never goes on the board
             ac = _get(f"pxt_api_accounts?user_id=eq.{uid}&select=account_id&limit=1")
-            if not ac or not str(ac[0].get("account_id", "")).upper().startswith("L"):
+            if not ac or not (str(ac[0].get("account_id", "")).upper().startswith("L") or str(uid) in OWNER_PXT_DEMO):
                 continue
         except Exception:
             continue

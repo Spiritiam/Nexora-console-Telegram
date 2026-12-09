@@ -15,7 +15,7 @@ SITE_URL = os.getenv("SITE_URL", "https://spiritfxtradingacademy.com")
 BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "Channel Signals Only",
               "aggressive_scalper": "Aggressive Scalper", "aggressive": "Aggressive Scalper",
               "flip_sr": "Account Flip", "account_flip": "Account Flip"}
-PERIODS = (("7d", 7), ("30d", 30), ("90d", 90))
+PERIODS = (("1d", 1), ("7d", 7), ("30d", 30), ("90d", 90))
 MIN_START_BALANCE = 10.0
 MIN_TRADES = 2
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toppers_page.html")
@@ -119,6 +119,14 @@ def _read_range(ref, start, end):
             raise
 
 
+def _since(now, days):
+    """'Today' starts at midnight Lagos time (UTC+1); the other periods are a plain number of days back."""
+    if days == 1:
+        lagos = now + timedelta(hours=1)
+        return lagos.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    return now - timedelta(days=days)
+
+
 def _ep(t):
     return int(t.timestamp())
 
@@ -209,7 +217,7 @@ def _forex_sync(best, now):
             continue
         fresh += 1
         for key, days in PERIODS:
-            since = _ep(now - timedelta(days=days))
+            since = _ep(_since(now, days))
             if not st.get("ex") and (st.get("from") or 0) > since + 86400:
                 continue                      # this stretch is not read in full yet: never show a partial figure
             win = [x for x in st["tr"] if x[0] >= since]
@@ -243,7 +251,7 @@ def _deriv_sync(best, now):
     for uid, tr in per.items():
         wins_by = {}
         for key, days in PERIODS:
-            since = now - timedelta(days=days)
+            since = _since(now, days)
             win = [p for t, p in tr if t >= since]
             wins_by[key] = (sum(win), len(win), sum(1 for p in win if p > 0))
             _stat(("deriv", key), uid, len(win), sum(1 for p in win if p > 0))
@@ -313,7 +321,7 @@ def refresh_sync():
             print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
         value = _build_and_save(best, now, counts, prev, prev_stats)      # saved after each group, so Deriv shows up without waiting for Forex
         gg = value["groups"][g]
-        print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 7d={len(gg['7d'])} 30d={len(gg['30d'])} 90d={len(gg['90d'])}")
+        print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 1d={len(gg['1d'])} 7d={len(gg['7d'])} 30d={len(gg['30d'])} 90d={len(gg['90d'])}")
     return value
 
 

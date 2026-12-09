@@ -58,7 +58,7 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <h1>Top performers</h1>
 <p class="sub">Live accounts with the biggest growth using SpiritFX auto-trading, and the bot behind each result.</p>
 <div class="tabs" id="gt"><button class="tab on" data-g="forex">Forex</button><button class="tab" data-g="deriv">Deriv</button></div>
-<div class="chips" id="pt"><button class="tab on" data-p="7d">7 days</button><button class="tab" data-p="30d">1 month</button><button class="tab" data-p="90d">3 months</button></div>
+<div class="chips" id="pt"><button class="tab" data-p="1d">Today</button><button class="tab on" data-p="7d">7 days</button><button class="tab" data-p="30d">1 month</button><button class="tab" data-p="90d">3 months</button></div>
 <div id="sk"><span class="sk"></span><span class="sk" style="height:90px"></span></div>
 <div id="out" class="hide"></div>
 <script>var IN_APP=/[?&]app=1/.test(location.search);</script>
@@ -74,12 +74,12 @@ function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){
  const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+(to*e).toFixed(1)+'%';if(k<1)requestAnimationFrame(f)})(t0)}
 function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<2?'Updated just now':m<60?'Updated '+m+' min ago':m<1440?'Updated '+Math.round(m/60)+' h ago':'Updated '+Math.round(m/1440)+' d ago'}
 function render(){
- const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='7d'?'7 days':per==='30d'?'month':'3 months';
+ const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='1d'?'day':per==='7d'?'7 days':per==='30d'?'month':'3 months';
  let h='';
  if(lst.length){const t=lst[0];
-  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading over the last '+pname+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span><span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
+  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span><span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
  }else{
-  h+='<div class="glass note"><span class="dot"></span><div><b>No one is in profit on the '+gname+' board right now</b><span>The board is live: it ranks every account that is in profit over the last '+pname+', and a name appears here as soon as an account gets there.</span></div></div>';
+  h+='<div class="glass note"><span class="dot"></span><div><b>No one is in profit on the '+gname+' board right now</b><span>The board is live: it ranks every account that is in profit '+(per==='1d'?'today':'over the last '+pname)+', and a name appears here as soon as an account gets there.</span></div></div>';
  }
  if(st&&st.trades){h+='<div class="st"><div><small>Accounts trading</small><b>'+st.accounts+'</b></div><div><small>Trades closed</small><b>'+st.trades.toLocaleString('en-US')+'</b></div><div><small>Trades won</small><b>'+(st.win_pct==null?'-':st.win_pct+'%')+'</b></div></div>'}
  if(lst.length>1){

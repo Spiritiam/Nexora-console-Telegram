@@ -24674,6 +24674,28 @@ def _journal_tg_name_sync(uid):
     return nm
 
 
+_JRN_DERIV_BAL = {}  # user -> (time, balance); Deriv is only asked once every 2 minutes per user
+
+
+async def _journal_deriv_balance(uid):
+    """Live USD balance of the user's Deriv account for the Journal, or None (not connected, not USD, or Deriv busy)."""
+    hit = _JRN_DERIV_BAL.get(uid)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    acct = await asyncio.to_thread(get_deriv_account, uid)
+    if not acct or not acct.get("api_token"):
+        return None
+    snap = await _napp_run_on_main(deriv_fetch_account_snapshot(acct["api_token"]), 15)
+    bal = None
+    if snap and not snap.get("is_virtual") and str(snap.get("currency") or "").upper() == "USD":
+        try:
+            bal = round(float(snap.get("balance")), 2)
+        except (TypeError, ValueError):
+            bal = None
+    _JRN_DERIV_BAL[uid] = (time.time(), bal)
+    return bal
+
+
 async def nexora_app_journal_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
     if err:
@@ -24681,7 +24703,14 @@ async def nexora_app_journal_handler(request):
     import journal
     try:
         nm = await asyncio.to_thread(_journal_tg_name_sync, synth)
-        return _napp_json(await asyncio.to_thread(journal.month_sync, synth, request.query.get("month"), nm))
+        extra = {}
+        try:
+            db = await _journal_deriv_balance(synth)
+            if db is not None:
+                extra["deriv"] = db
+        except Exception as e:
+            print(f"[JOURNAL] deriv balance error for {synth}: {type(e).__name__}: {str(e)[:100]}")
+        return _napp_json(await asyncio.to_thread(journal.month_sync, synth, request.query.get("month"), nm, extra))
     except Exception as e:
         print(f"[JOURNAL] state error {type(e).__name__}: {e}")
         return _napp_json({"error": "server", "message": "Could not load your journal. Try again."}, 503)

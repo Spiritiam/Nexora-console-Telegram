@@ -307,7 +307,7 @@ def _summarise(trades, off):
             "wins": sum(d["wins"] for d in dl)}
 
 
-def month_sync(user_id, ym=None, name=""):
+def month_sync(user_id, ym=None, name="", extra=None):
     off = offset_minutes(user_id)
     now_local = datetime.now(timezone.utc) + timedelta(minutes=off)
     ym = ym if (ym and len(ym) == 7 and ym[4] == "-") else now_local.strftime("%Y-%m")
@@ -330,6 +330,9 @@ def month_sync(user_id, ym=None, name=""):
         except Exception as e:
             print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
             plats.append({"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})
+    for p in plats:
+        if p["key"] == "deriv" and p.get("connected") and extra and extra.get("deriv") is not None:
+            p["balance"] = extra["deriv"]
     n_all, _w, first = _lifetime_sync(user_id)
     lv = level_key(n_all, first)
     g = _goal_row(user_id) or {}

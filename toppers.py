@@ -17,7 +17,7 @@ BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "Channel
               "flip_sr": "Account Flip", "account_flip": "Account Flip"}
 PERIODS = (("1d", 1), ("7d", 7), ("30d", 30), ("90d", 90))
 MIN_START_BALANCE = 10.0
-MIN_TRADES = 2
+MIN_TRADES = 1
 _PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toppers_page.html")
 
 
@@ -352,8 +352,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             for e in lst:
                 nm = _name_for(e["uid"])
                 if not nm:
-                    print(f"[TOP] {g} user {e['uid']} left out: no username or first name found")
-                    continue
+                    nm = "SpiritFX Trader"      # no username or first name on file: still listed, never hidden
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"]),
                               "bot": e["bot"], "trades": e["trades"], "wins": e["wins"]})
                 if len(board) >= 20:

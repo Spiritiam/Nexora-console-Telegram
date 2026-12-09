@@ -144,16 +144,30 @@ def _exness_account_trades_sync(ref, start_utc, end_utc):
     b = _d["broker"](ref)
     if b is None:
         raise RuntimeError("Exness connection not found")
-    q = urlencode({"from": _iso(start_utc), "to": _iso(min(end_utc, datetime.now(timezone.utc) + timedelta(minutes=1))), "limit": 500})
-    code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
-    if code != 200 or not isinstance(d, dict):
-        raise RuntimeError(f"deals HTTP {code}")
-    items = d.get("items") or d.get("deals") or []
+    end_q = min(end_utc, datetime.now(timezone.utc) + timedelta(minutes=1))
+    # Exness answers at most 200 deals per request, so a month is read in 7-day pieces and joined (no double counting).
+    seen, items = set(), []
+    cs = start_utc
+    while cs < end_q:
+        ce = min(cs + timedelta(days=7), end_q)
+        q = urlencode({"from": _iso(cs), "to": _iso(ce), "limit": 200})
+        code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
+        if code != 200 or not isinstance(d, dict):
+            print(f"[JOURNAL] deals HTTP {code} for {ref} {_iso(cs)}..{_iso(ce)}: {str(d)[:200]}")
+            raise RuntimeError(f"deals HTTP {code}")
+        part = d.get("items") or d.get("deals") or []
+        if len(part) >= 200:
+            print(f"[JOURNAL] warning: 200 deals in one week for {ref}, some may be cut")
+        for x in part:
+            k = str(x.get("id") or x.get("deal_id") or x.get("ticket") or id(x))
+            if k in seen:
+                continue
+            seen.add(k)
+            items.append(x)
+        cs = ce
     if items and not _deal_keys_logged:
         _deal_keys_logged = True
         print(f"[JOURNAL] Exness deal fields: {sorted(items[0].keys())}")
-    if len(items) >= 500:
-        print(f"[JOURNAL] warning: 500 deals returned for {ref}, the oldest days of the window may be cut")
     pos = {}
     for x in items:
         pid = str(x.get("position_id") or "").strip()

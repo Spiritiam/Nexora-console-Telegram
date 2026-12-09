@@ -28,8 +28,8 @@ APP_USER_MIN = 9000000000000
 _d = {}
 
 
-def init(sb_headers, supabase_url):
-    _d.update(sb_headers=sb_headers, url=supabase_url)
+def init(sb_headers, supabase_url, broker_fn=None):
+    _d.update(sb_headers=sb_headers, url=supabase_url, broker=broker_fn)
 
 
 # Wording (plain, no strategy details, no promises of profit)
@@ -87,39 +87,139 @@ def offset_minutes(user_id):
     return DEFAULT_OFFSET_MIN
 
 
-def _closed_trades_sync(user_id, start_utc, end_utc):
-    """[(closed_at_utc, profit, label)] for finished trades of one user in [start, end)."""
-    out = []
+PLATFORMS = (("exness", "Exness"), ("deriv", "Deriv"), ("pxt", "PrimeXBT"))
+_cache = {}
+
+
+def _cached(key, ttl, fn):
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    val = fn()
+    if len(_cache) > 3000:
+        _cache.clear()
+    _cache[key] = (time.time(), val)
+    return val
+
+
+def _deriv_trades_sync(user_id, start_utc, end_utc):
+    """Deriv: finished trades with their profit (auto_copy_trades is the one place Deriv results live)."""
     rng = f"closed_at=gte.{_iso(start_utc)}&closed_at=lt.{_iso(end_utc)}"
-    rows = _get(f"acct_trade_results?user_id=eq.{user_id}&status=eq.CLOSED&profit=not.is.null&{rng}"
-                f"&select=pair,profit,closed_at&order=closed_at.asc&limit=2000")
-    for r in rows:
-        t = _parse(r.get("closed_at"))
-        if t:
-            out.append((t, _num(r.get("profit")), str(r.get("pair") or "")[:14]))
     rows = _get(f"auto_copy_trades?user_id=eq.{user_id}&status=eq.CLOSED&profit=not.is.null&{rng}"
-                f"&select=symbol,profit,closed_at&order=closed_at.asc&limit=2000")
+                f"&select=symbol,profit,closed_at&order=closed_at.asc&limit=1000")
+    out = []
     for r in rows:
         t = _parse(r.get("closed_at"))
         if t:
             out.append((t, _num(r.get("profit")), str(r.get("symbol") or "")[:14]))
-    out.sort(key=lambda x: x[0])
     return out
 
 
+_deal_keys_logged = False
+
+
+def _deal_time(x):
+    for k in ("time", "close_time", "executed_at", "created_at", "time_msc", "timestamp"):
+        v = x.get(k)
+        if v in (None, ""):
+            continue
+        try:
+            f = float(v)
+            if f > 1e12:
+                f /= 1000.0
+            return datetime.fromtimestamp(f, tz=timezone.utc)
+        except (TypeError, ValueError):
+            t = _parse(v)
+            if t:
+                return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    return None
+
+
+def _exness_account_trades_sync(ref, start_utc, end_utc):
+    """One Exness account: each position that CLOSED in the window, its total result (profit + commission + swap)."""
+    global _deal_keys_logged
+    from urllib.parse import urlencode
+    b = _d["broker"](ref)
+    if b is None:
+        raise RuntimeError("Exness connection not found")
+    q = urlencode({"from": _iso(start_utc), "to": _iso(min(end_utc, datetime.now(timezone.utc) + timedelta(minutes=1))), "limit": 500})
+    code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
+    if code != 200 or not isinstance(d, dict):
+        raise RuntimeError(f"deals HTTP {code}")
+    items = d.get("items") or d.get("deals") or []
+    if items and not _deal_keys_logged:
+        _deal_keys_logged = True
+        print(f"[JOURNAL] Exness deal fields: {sorted(items[0].keys())}")
+    if len(items) >= 500:
+        print(f"[JOURNAL] warning: 500 deals returned for {ref}, the oldest days of the window may be cut")
+    pos = {}
+    for x in items:
+        pid = str(x.get("position_id") or "").strip()
+        if not pid or pid in ("0", "None"):
+            continue          # deposits, withdrawals and balance entries are never trading results
+        p = pos.setdefault(pid, {"pnl": 0.0, "close": None, "sym": ""})
+        p["pnl"] += _num(x.get("profit")) + _num(x.get("commission")) + _num(x.get("swap"))
+        p["sym"] = str(x.get("symbol") or x.get("instrument") or p["sym"])[:14]
+        if str(x.get("type")).lower() == "close":
+            p["close"] = _deal_time(x) or p["close"]
+    return [(v["close"], round(v["pnl"], 2), v["sym"]) for v in pos.values()
+            if v["close"] and start_utc <= v["close"] < end_utc]
+
+
+def _exness_trades_sync(user_id, start_utc, end_utc, ttl):
+    rows = _get(f"exness_api_accounts?user_id=eq.{user_id}&select=account_number&limit=5")
+    out = []
+    for r in rows:
+        ref = "exness:" + str(r["account_number"])
+        key = ("ex", ref, start_utc.strftime("%Y%m%d"), end_utc.strftime("%Y%m%d"))
+        out += _cached(key, ttl, lambda ref=ref: _exness_account_trades_sync(ref, start_utc, end_utc))
+    return out
+
+
+def connected_platforms_sync(user_id):
+    """Which of Exness / Deriv / PrimeXBT this user has connected (only those get a tab)."""
+    have = []
+    for key, tbl in (("exness", "exness_api_accounts"), ("deriv", "deriv_accounts"), ("pxt", "pxt_api_accounts")):
+        try:
+            if _get(f"{tbl}?user_id=eq.{user_id}&select=user_id&limit=1"):
+                have.append(key)
+        except Exception:
+            pass
+    if "deriv" not in have:
+        try:
+            if _get(f"auto_copy_trades?user_id=eq.{user_id}&select=id&limit=1"):
+                have.append("deriv")
+        except Exception:
+            pass
+    return [k for k, _ in PLATFORMS if k in have]
+
+
+def _platform_trades_sync(user_id, key, start_utc, end_utc, ttl=300):
+    if key == "deriv":
+        return _deriv_trades_sync(user_id, start_utc, end_utc)
+    if key == "exness":
+        return _exness_trades_sync(user_id, start_utc, end_utc, ttl)
+    return []   # PrimeXBT: our connection cannot read closed trades yet
+
+
 def _lifetime_sync(user_id):
-    """(total closed trades, total wins, first trade datetime)."""
+    """(total finished trades, total wins, first trade datetime) for the level badge."""
     n = w = 0
     first = None
-    for tbl, col in (("acct_trade_results", "closed_at"), ("auto_copy_trades", "closed_at")):
-        rows = _get(f"{tbl}?user_id=eq.{user_id}&status=eq.CLOSED&profit=not.is.null&select=profit,{col}&limit=5000")
-        for r in rows:
-            n += 1
-            if _num(r.get("profit")) > 0:
-                w += 1
-            t = _parse(r.get(col))
-            if t and (first is None or t < first):
-                first = t
+    rows = _get(f"auto_copy_trades?user_id=eq.{user_id}&status=eq.CLOSED&profit=not.is.null&select=profit,closed_at&limit=1000")
+    for r in rows:
+        n += 1
+        w += 1 if _num(r.get("profit")) > 0 else 0
+        t = _parse(r.get("closed_at"))
+        if t and (first is None or t < first):
+            first = t
+    rows = _get(f"acct_trade_results?user_id=eq.{user_id}&status=eq.CLOSED&profit=is.null&select=won,closed_at&limit=1000")
+    for r in rows:
+        n += 1
+        w += 1 if r.get("won") else 0
+        t = _parse(r.get("closed_at"))
+        if t and (first is None or t < first):
+            first = t
     return n, w, first
 
 
@@ -163,36 +263,51 @@ def _month_bounds(ym, off):
     return start_local, end_local, (start_local - delta).replace(tzinfo=timezone.utc), (end_local - delta).replace(tzinfo=timezone.utc)
 
 
-def month_sync(user_id, ym=None, name=""):
-    off = offset_minutes(user_id)
-    now_local = datetime.now(timezone.utc) + timedelta(minutes=off)
-    ym = ym if (ym and len(ym) == 7 and ym[4] == "-") else now_local.strftime("%Y-%m")
-    s_local, e_local, s_utc, e_utc = _month_bounds(ym, off)
-    trades = _closed_trades_sync(user_id, s_utc, e_utc)
+def _summarise(trades, off):
     days = {}
     for t, p, lab in trades:
-        key = (t + timedelta(minutes=off)).strftime("%Y-%m-%d")
-        d = days.setdefault(key, {"d": key, "pnl": 0.0, "n": 0, "wins": 0, "trades": []})
+        loc = t + timedelta(minutes=off)
+        d = days.setdefault(loc.strftime("%Y-%m-%d"), {"d": loc.strftime("%Y-%m-%d"), "pnl": 0.0, "n": 0, "wins": 0, "trades": []})
         d["pnl"] += p
         d["n"] += 1
         d["wins"] += 1 if p > 0 else 0
         if len(d["trades"]) < 40:
-            d["trades"].append({"t": (t + timedelta(minutes=off)).strftime("%H:%M"), "s": lab, "p": round(p, 2)})
+            d["trades"].append({"t": loc.strftime("%H:%M"), "s": lab, "p": round(p, 2)})
     for d in days.values():
         d["pnl"] = round(d["pnl"], 2)
-    total = round(sum(d["pnl"] for d in days.values()), 2)
-    n_all, _w_all, first = _lifetime_sync(user_id)
+    dl = sorted(days.values(), key=lambda x: x["d"])
+    return {"days": dl, "total": round(sum(d["pnl"] for d in dl), 2), "trades": sum(d["n"] for d in dl),
+            "wins": sum(d["wins"] for d in dl)}
+
+
+def month_sync(user_id, ym=None, name=""):
+    off = offset_minutes(user_id)
+    now_local = datetime.now(timezone.utc) + timedelta(minutes=off)
+    ym = ym if (ym and len(ym) == 7 and ym[4] == "-") else now_local.strftime("%Y-%m")
+    _s, _e, s_utc, e_utc = _month_bounds(ym, off)
+    ttl = 300 if ym == now_local.strftime("%Y-%m") else 3600
+    plats = []
+    combined = 0.0
+    for key in connected_platforms_sync(user_id):
+        label = dict(PLATFORMS)[key]
+        if key == "pxt":
+            plats.append({"key": key, "label": label, "supported": False, "days": [], "total": 0, "trades": 0, "wins": 0})
+            continue
+        try:
+            sm = _summarise(_platform_trades_sync(user_id, key, s_utc, e_utc, ttl), off)
+            combined += sm["total"]
+            plats.append({"key": key, "label": label, "supported": True, **sm})
+        except Exception as e:
+            print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
+            plats.append({"key": key, "label": label, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})
+    n_all, _w, first = _lifetime_sync(user_id)
     lv = level_key(n_all, first)
     g = _goal_row(user_id) or {}
     target = _num(g.get("goal_target"), 0) if g.get("goal_month") == ym else 0
-    nm = name or display_name_sync(user_id)
     return {
-        "month": ym, "name": nm, "level": level_label(lv), "level_key": lv,
-        "days": sorted(days.values(), key=lambda x: x["d"]),
-        "total": total, "trades": sum(d["n"] for d in days.values()), "wins": sum(d["wins"] for d in days.values()),
-        "green_days": sum(1 for d in days.values() if d["pnl"] > 0), "red_days": sum(1 for d in days.values() if d["pnl"] < 0),
-        "goal": target, "today": now_local.strftime("%Y-%m-%d"),
-        "has_any": n_all > 0, "first_day": first.strftime("%Y-%m-%d") if first else None,
+        "month": ym, "name": name or display_name_sync(user_id), "level": level_label(lv), "level_key": lv,
+        "platforms": plats, "combined_total": round(combined, 2), "goal": target, "today": now_local.strftime("%Y-%m-%d"),
+        "first_day": first.strftime("%Y-%m-%d") if first else None,
     }
 
 
@@ -218,8 +333,8 @@ async def page_handler(request):
     return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
-def register(app, sb_headers, supabase_url):
-    init(sb_headers, supabase_url)
+def register(app, sb_headers, supabase_url, broker_fn=None):
+    init(sb_headers, supabase_url, broker_fn)
     app.router.add_get("/journal", page_handler)
 
 
@@ -253,13 +368,27 @@ def build_recap(user_id, name, today_trades, lifetime_n, lifetime_wins, first_dt
 
 
 def _candidates_sync():
-    """Users with a finished trade in the last ~30 hours."""
+    """Users who may have had a finished trade in the last ~30 hours."""
     since = _iso(datetime.now(timezone.utc) - timedelta(hours=30))
     ids = set()
-    for tbl in ("acct_trade_results", "auto_copy_trades"):
-        rows = _get(f"{tbl}?status=eq.CLOSED&profit=not.is.null&closed_at=gte.{since}&select=user_id&limit=5000")
-        ids.update(str(r["user_id"]) for r in rows if r.get("user_id"))
+    rows = _get(f"auto_copy_trades?status=eq.CLOSED&closed_at=gte.{since}&select=user_id&limit=1000")
+    ids.update(str(r["user_id"]) for r in rows if r.get("user_id"))
+    # Forex auto-trade users: any activity row in the window (the Forex results themselves come from the broker)
+    rows = _get(f"acct_trade_results?opened_at=gte.{since}&select=user_id&limit=1000")
+    ids.update(str(r["user_id"]) for r in rows if r.get("user_id"))
     return ids
+
+
+def _today_trades_sync(user_id, day_start_utc):
+    out = []
+    for key in connected_platforms_sync(user_id):
+        if key == "pxt":
+            continue
+        try:
+            out += _platform_trades_sync(user_id, key, day_start_utc, day_start_utc + timedelta(days=1), ttl=60)
+        except Exception as e:
+            print(f"[JOURNAL] recap {key} read failed for {user_id}: {type(e).__name__}")
+    return out
 
 
 def _recap_for_sync(user_id):
@@ -273,13 +402,13 @@ def _recap_for_sync(user_id):
     if g.get("recap_off") or g.get("last_recap_date") == today:
         return None
     day_start_utc = datetime(local.year, local.month, local.day, tzinfo=timezone.utc) - timedelta(minutes=off)
-    todays = _closed_trades_sync(user_id, day_start_utc, day_start_utc + timedelta(days=1))
+    todays = _today_trades_sync(user_id, day_start_utc)
     if not todays:
         return None
     n_all, w_all, first = _lifetime_sync(user_id)
     m = month_sync(user_id, local.strftime("%Y-%m"))
-    lines, first_win_now = build_recap(user_id, m["name"], todays, n_all, w_all, first,
-                                       bool(g.get("first_win_done")), m["total"], m["goal"])
+    lines, first_win_now = build_recap(user_id, m["name"], todays, max(n_all, len(todays)), w_all, first,
+                                       bool(g.get("first_win_done")), m["combined_total"], m["goal"])
     return lines, first_win_now, today
 
 

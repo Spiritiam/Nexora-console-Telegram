@@ -13710,7 +13710,7 @@ def run_korapay_webhook_server():
         webhook_app.router.add_get("/api/nexora/contest", nexora_app_contest_handler)
         webhook_app.router.add_post("/api/nexora/contest/join", nexora_app_contest_join_handler)
         import journal as _journal_mod
-        _journal_mod.register(webhook_app, sb_headers, SUPABASE_URL)
+        _journal_mod.register(webhook_app, sb_headers, SUPABASE_URL, _exness_broker_sync)
         webhook_app.router.add_get("/api/nexora/journal", nexora_app_journal_handler)
         webhook_app.router.add_post("/api/nexora/journal/goal", nexora_app_journal_goal_handler)
     except Exception as _ce:

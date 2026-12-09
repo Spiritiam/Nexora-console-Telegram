@@ -3,109 +3,152 @@
 <meta name="description" content="Your trading days at a glance: profit by day, monthly goal and progress.">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/geist@1.3.1/dist/fonts/geist-sans/style.css">
 <style>
-:root{--bg:#05080a;--g:#2fbf5b;--g2:#5bf08a;--r:#ff6b60;--mu:rgba(255,255,255,.64);--gl:rgba(255,255,255,.07);--gb:rgba(255,255,255,.13);--tx:#fff}
+:root{--g:#2fe07a;--r:#ff5a52;--mu:rgba(255,255,255,.6);--gl:rgba(255,255,255,.06);--gb:rgba(255,255,255,.12)}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--bg);color:var(--tx);font-family:Geist,-apple-system,"Helvetica Neue",Arial,sans-serif;line-height:1.5;-webkit-font-smoothing:antialiased;min-height:100vh;
-background-image:radial-gradient(110% 50% at 18% -8%,rgba(47,191,91,.34),transparent 62%),radial-gradient(80% 40% at 100% 18%,rgba(30,120,255,.2),transparent 62%);background-repeat:no-repeat}
-.w{max-width:560px;margin:0 auto;padding:0 18px 48px}
-nav{display:flex;align-items:center;justify-content:space-between;height:64px}
-.logo{font-weight:800;letter-spacing:.5px;font-size:17px}.logo i{font-style:normal;color:var(--g)}.logo u{text-decoration:none;color:#e0443a}
-.navbtn{background:var(--gl);border:1px solid var(--gb);color:#fff;font:600 14px Geist,sans-serif;padding:9px 16px;border-radius:99px;cursor:pointer}
-.btn{display:inline-block;background:var(--g);color:#04170a;font:700 16px Geist,sans-serif;padding:14px 24px;border:0;border-radius:99px;cursor:pointer}.btn[disabled]{opacity:.5}.btn.full{width:100%}
-.panel{background:var(--gl);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--gb);border-radius:26px;padding:20px;margin-top:14px}
-h1{font-size:28px;letter-spacing:-.03em;line-height:1.15}
-.sub{color:var(--mu);font-size:15px;margin-top:2px}
-.badge{display:inline-block;font-size:12.5px;font-weight:600;background:rgba(30,120,255,.22);color:#b9d4ff;border-radius:99px;padding:4px 12px;margin-top:10px}
-.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
-.tile{background:var(--gl);border:1px solid var(--gb);border-radius:20px;padding:14px 16px}.tile span{font-size:13px;color:var(--mu)}.tile b{display:block;font-size:26px;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-.pos{color:var(--g2)}.neg{color:var(--r)}
-.bar{height:10px;background:rgba(255,255,255,.1);border-radius:6px;margin:10px 0 6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--g);border-radius:6px}
-.row{display:flex;justify-content:space-between;align-items:center;font-size:14.5px}
-.link{background:none;border:0;color:#9cc4ff;font:600 14px Geist,sans-serif;cursor:pointer;padding:6px 0}
+body{background:#04070a;color:#fff;font-family:Geist,-apple-system,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;min-height:100vh;
+background-image:radial-gradient(120% 45% at 20% -5%,rgba(47,224,122,.28),transparent 65%),radial-gradient(70% 35% at 100% 15%,rgba(60,120,255,.16),transparent 65%);background-repeat:no-repeat}
+.w{max-width:520px;margin:0 auto;padding:18px 18px 56px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:18px}
+.logo{font-weight:800;font-size:16px;letter-spacing:.5px}.logo i{font-style:normal;color:var(--g)}.logo u{text-decoration:none;color:#e0443a}
+.pill{font-size:12.5px;font-weight:600;background:rgba(255,255,255,.1);border-radius:99px;padding:6px 13px;white-space:nowrap}
+.navbtn{background:var(--gl);border:1px solid var(--gb);color:#fff;font:600 13px Geist,sans-serif;padding:7px 14px;border-radius:99px;cursor:pointer}
+.mu{color:var(--mu)}.g{color:var(--g)}.r{color:var(--r)}
+h1{font-size:clamp(28px,8vw,36px);line-height:1.1;letter-spacing:-.04em;font-weight:700;margin:6px 0 16px}h1 em{font-style:normal}
+.glass{background:var(--gl);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid var(--gb);border-radius:26px;padding:18px;margin-bottom:12px}
+.chart{display:block;width:100%;height:auto;overflow:visible}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14.5px}
+.seg{display:flex;gap:4px;margin:10px 0 8px}.seg i{flex:1;height:12px;border-radius:4px;background:rgba(255,255,255,.1)}.seg i.on{background:var(--g);box-shadow:0 0 10px rgba(47,224,122,.5)}
+.link{white-space:nowrap;background:none;border:0;color:#9cc4ff;font:600 14px Geist,sans-serif;cursor:pointer;padding:4px 0}
+.st{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}.st div{background:var(--gl);border:1px solid var(--gb);border-radius:20px;padding:14px 16px}
+.st small{font-size:12.5px;color:var(--mu);display:block}.st b{display:block;font-size:23px;letter-spacing:-.03em;margin:2px 0;font-variant-numeric:tabular-nums}
 input{width:100%;background:rgba(0,0,0,.35);border:1px solid var(--gb);color:#fff;border-radius:16px;padding:14px 16px;font:16px Geist,sans-serif;margin-top:10px}
 input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transparent}
-.msg{font-size:14px;margin-top:10px;padding:11px 13px;border-radius:14px;display:none}.msg.err{display:block;background:rgba(255,80,70,.18);color:#ffc2bd}.msg.ok{display:block;background:rgba(47,191,91,.2);color:#b9f5cd}
-.mh{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-weight:600;font-size:16px}
-.mh button{background:var(--gl);border:1px solid var(--gb);color:#fff;width:38px;height:38px;border-radius:50%;font-size:18px;cursor:pointer}.mh button[disabled]{opacity:.3}
-.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
-.dow{font-size:11.5px;color:var(--mu);text-align:center;padding-bottom:2px}
-.c{border-radius:10px;padding:5px 2px;text-align:center;font-size:11.5px;min-height:50px;color:var(--mu);border:1px solid transparent;background:none;font-family:inherit;cursor:default}
-.c b{display:block;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums}
-.c.g{background:rgba(47,191,91,.2);color:var(--g2);cursor:pointer}.c.r{background:rgba(255,107,96,.2);color:var(--r);cursor:pointer}
-.c.today{border-color:rgba(255,255,255,.5)}.c.sel{outline:2px solid #fff}
-.legend{font-size:12.5px;color:var(--mu);margin-top:12px}
-.dd{margin-top:12px;border-top:1px solid var(--gb);padding-top:12px}.dd .row{padding:5px 0}
-.empty{color:var(--mu);font-size:14.5px;padding:6px 0}
-#loginv{display:none;min-height:100vh;align-items:center;justify-content:center;padding:20px}
-#loginv .panel{width:100%;max-width:420px;margin:0}
+.btn{display:block;width:100%;background:var(--g);color:#04170a;font:700 16px Geist,sans-serif;padding:14px 24px;border:0;border-radius:99px;cursor:pointer;margin-top:12px}.btn[disabled]{opacity:.5}
+.msg{font-size:14px;margin-top:10px;padding:11px 13px;border-radius:14px;display:none}.msg.err{display:block;background:rgba(255,80,70,.18);color:#ffc2bd}
+.mh{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:16px;margin-bottom:12px}
+.mh button{background:rgba(255,255,255,.08);border:0;color:#fff;width:36px;height:36px;border-radius:50%;font-size:20px;cursor:pointer}.mh button[disabled]{opacity:.25;cursor:default}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}.dow{font-size:11.5px;color:rgba(255,255,255,.5);text-align:center;padding-bottom:2px}
+.c{border-radius:12px;text-align:center;min-height:54px;padding-top:6px;font-variant-numeric:tabular-nums;font-family:inherit;color:inherit;background:none;border:0}
+.c i{font-style:normal;font-size:11.5px;display:block;color:rgba(255,255,255,.75)}.c b{font-size:11.5px;font-weight:600;display:block;margin-top:3px}.c u{display:block;height:3px;border-radius:2px;margin:5px 8px 0}
+.c.e i{color:rgba(255,255,255,.3)}.c.d{cursor:pointer}.c.today{outline:1.5px solid #fff;outline-offset:1px}.c.sel{background:rgba(255,255,255,.1)}
+.lbl{font-size:12.5px;color:rgba(255,255,255,.55);text-align:center;margin-top:12px}
+.dd{margin-top:12px;border-top:1px solid var(--gb);padding-top:10px}.dd .row{padding:5px 0}
+.none{padding:18px 20px;color:var(--mu);font-size:14.5px;line-height:1.5}
+#loginv{display:none;min-height:100vh;align-items:center;justify-content:center;padding:20px}#loginv .glass{width:100%;max-width:420px;margin:0;padding:28px}
+.tabs{display:flex;gap:8px;margin:0 0 14px;overflow-x:auto}.tab{background:var(--gl);border:1px solid var(--gb);color:var(--mu);font:600 14px Geist,sans-serif;padding:9px 18px;border-radius:99px;cursor:pointer;white-space:nowrap}.tab.on{background:#fff;color:#06140b;border-color:#fff}
+.note{padding:14px 16px;color:var(--mu);font-size:14.5px;line-height:1.5;margin-bottom:12px}
 .hide{display:none!important}
 </style></head><body>
 
-<div id="loginv"><div class="panel"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
- <h1 style="font-size:26px">Log in to your journal</h1><p class="sub" style="margin-top:8px">Use the same email and password as the SpiritFX app. If you opened this page from the bot, you are logged in already.</p>
+<div id="loginv"><div class="glass"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
+ <h1 style="font-size:26px;margin:0 0 8px">Log in to your journal</h1><p class="mu" style="font-size:15px">Use the same email and password as the SpiritFX app. If you opened this page from the bot, you are logged in already.</p>
  <input id="alias" placeholder="Email or username" autocomplete="username" autocapitalize="none">
  <input id="pwd" type="password" placeholder="Password" autocomplete="current-password">
- <button class="btn full" id="dologin" style="margin-top:14px">Log in</button><div class="msg" id="lmsg"></div></div></div>
+ <button class="btn" id="dologin">Log in</button><div class="msg" id="lmsg"></div></div></div>
 
 <div id="main" class="w">
- <nav><div class="logo">SPIRIT<i>F</i><u>X</u></div><button class="navbtn hide" id="logout">Log out</button></nav>
- <div id="head"><h1 id="hi">My Trading Journal</h1><p class="sub" id="hs"></p><span class="badge hide" id="lv"></span></div>
+ <div class="top"><div class="logo">SPIRIT<i>F</i><u>X</u></div><div style="display:flex;gap:8px;align-items:center"><span class="pill hide" id="lv"></span><button class="navbtn hide" id="logout">Log out</button></div></div>
+ <h1 id="hi">Your trading journal</h1>
+ <div class="tabs hide" id="tabs"></div>
+ <div class="glass note hide" id="note"></div>
+ <div id="swipe">
 
- <div class="tiles"><div class="tile"><span>This month</span><b id="tot">$0.00</b></div><div class="tile"><span>Trades won</span><b id="won">0 of 0</b></div></div>
+ <div class="glass hide" id="chartp"><svg class="chart" id="chart" viewBox="0 0 340 130" role="img" aria-label="Your profit through the month"></svg></div>
 
- <div class="panel" id="goalp">
-  <div class="row"><b>Monthly goal</b><span id="gtxt" style="color:var(--mu)"></span></div>
-  <div class="bar"><i id="gbar" style="width:0"></i></div>
-  <div class="row"><span id="gsub" style="color:var(--mu);font-size:13.5px"></span><button class="link" id="gedit">Set goal</button></div>
-  <div id="gform" class="hide"><input id="gin" inputmode="decimal" placeholder="Amount in dollars, for example 100"><button class="btn full" id="gsave" style="margin-top:10px">Save goal</button></div>
+ <div class="glass hide" id="goalp">
+  <div class="row"><b>Monthly goal</b><span class="mu" id="gtxt"></span></div>
+  <div class="seg" id="seg"></div>
+  <div class="row"><span class="mu" id="gsub" style="font-size:13.5px"></span><button class="link" id="gedit">Set goal</button></div>
+  <div id="gform" class="hide"><input id="gin" inputmode="decimal" placeholder="Amount in dollars, for example 100"><button class="btn" id="gsave">Save goal</button></div>
   <div class="msg" id="gmsg"></div>
  </div>
 
- <div class="panel">
+ <div class="st"><div><small>Best day</small><b id="best">-</b><small id="bestd">&nbsp;</small></div><div><small>Trades won</small><b id="won">0 of 0</b><small id="rate">&nbsp;</small></div></div>
+
+ <div class="glass">
   <div class="mh"><button id="prev" aria-label="Previous month">&#8249;</button><span id="mname"></span><button id="next" aria-label="Next month">&#8250;</button></div>
   <div class="grid" id="dows"></div><div class="grid" id="cal"></div>
-  <p class="legend">Green is a day you ended in profit. Red is a day you ended with a loss. Tap a day to see its trades.</p>
+  <p class="lbl">Green is a day you ended in profit. Red is a day you ended with a loss. Tap a day to see its trades.</p>
   <div class="dd hide" id="dd"></div>
  </div>
- <div class="panel empty hide" id="none">No finished trades in this month yet. Your days will appear here as your trades close.</div>
+ <div class="glass none hide" id="none">No finished trades in this month yet. Your days will appear here as your trades close.</div>
+ </div>
 </div>
 
 <script>
-const $=i=>document.getElementById(i);let tok=localStorage.getItem('sfxc_tok')||'',cur=null,data=null,sel=null;
+const $=i=>document.getElementById(i);let tok=localStorage.getItem('sfxc_tok')||'',cur=null,data=null,sel=null,plat=null;
 try{const q=new URLSearchParams(location.search).get('t');if(q){tok=q;localStorage.setItem('sfxc_tok',q);history.replaceState(null,'','/journal')}}catch(e){}
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const money=v=>(v<0?'-':'+')+'$'+Math.abs(v).toFixed(2);
+const abs=v=>'$'+Math.abs(v).toFixed(2);const sg=v=>(v<0?'-':'+')+abs(v);
 const short=v=>(v<0?'-':'+')+Math.abs(v).toFixed(Math.abs(v)>=100?0:1);
 const MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
 async function api(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:Object.assign({'Authorization':'Bearer '+tok},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined});let j={};try{j=await r.json()}catch(e){}return{s:r.status,j}}
 function showLogin(on){$('loginv').style.display=on?'flex':'none';$('main').classList.toggle('hide',on)}
 function logout(){tok='';localStorage.removeItem('sfxc_tok');showLogin(true)}
 function shift(ym,n){let y=+ym.slice(0,4),m=+ym.slice(5,7)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+'-'+String(m+1).padStart(2,'0')}
-function render(){const j=data;$('logout').classList.remove('hide');
- const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening';
- $('hi').textContent=j.name?greet+', '+j.name:'My Trading Journal';$('hs').textContent=j.name?'Your trading journal':'Your trading days at a glance';
- $('lv').textContent=j.level;$('lv').classList.remove('hide');
- $('tot').textContent=money(j.total);$('tot').className=j.total<0?'neg':j.total>0?'pos':'';
- $('won').textContent=j.wins+' of '+j.trades;
- const isNow=j.month===j.today.slice(0,7);
+function curve(j,isNow){
+ const y=+j.month.slice(0,4),m=+j.month.slice(5,7)-1,dim=new Date(y,m+1,0).getDate(),last=isNow?+j.today.slice(8,10):dim,by={};j.days.forEach(d=>by[d.d]=d);
+ let cum=0,pts=[];for(let d=1;d<=last;d++){const k=j.month+'-'+String(d).padStart(2,'0');if(by[k])cum+=by[k].pnl;pts.push(cum)}
+ const mn=Math.min(0,...pts),mx=Math.max(0,...pts),rg=(mx-mn)||1,W=340,H=130,px=10,top=12,bot=104;
+ const X=i=>last===1?W/2:px+i*(W-2*px)/(last-1),Y=v=>bot-(v-mn)/rg*(bot-top);
+ const line=pts.map((v,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(v).toFixed(1)).join(' ');
+ const fin=pts[pts.length-1],col=fin<0?'#ff5a52':'#2fe07a',zy=Y(0).toFixed(1);
+ let s=`<defs><linearGradient id="cf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".38"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`;
+ if(mn<0)s+=`<line x1="${px}" x2="${W-px}" y1="${zy}" y2="${zy}" stroke="rgba(255,255,255,.18)" stroke-dasharray="3 4"/>`;
+ if(last>1)s+=`<path d="${line} L${X(last-1).toFixed(1)} ${bot+14} L${X(0).toFixed(1)} ${bot+14}Z" fill="url(#cf)"/><path d="${line}" fill="none" stroke="${col}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" style="filter:drop-shadow(0 0 6px ${col}aa)"/>`;
+ s+=`<circle cx="${X(last-1).toFixed(1)}" cy="${Y(fin).toFixed(1)}" r="6" fill="#fff"/>`;
+ s+=`<text x="${px}" y="${H-2}" fill="rgba(255,255,255,.5)" font-size="11">1 ${MN[m].slice(0,3)}</text><text x="${W-px}" y="${H-2}" fill="rgba(255,255,255,.5)" font-size="11" text-anchor="end">${last} ${MN[m].slice(0,3)}</text>`;
+ $('chart').innerHTML=s}
+function pick(k){plat=k;sel=null;render()}
+function render(){const pl=data.platforms||[];
+ if(!pl.find(x=>x.key===plat)){const w=pl.find(x=>x.trades>0)||pl[0];plat=w?w.key:null}
+ const P=pl.find(x=>x.key===plat)||{days:[],total:0,trades:0,wins:0};
+ const j=Object.assign({},data,P),isNow=j.month===j.today.slice(0,7);
+ $('tabs').classList.toggle('hide',pl.length<2);
+ $('tabs').innerHTML=pl.map(x=>`<button class="tab${x.key===plat?' on':''}" data-k="${x.key}">${esc(x.label)}</button>`).join('');
+ document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>pick(b.dataset.k));
+ const nt=$('note');let msg='';
+ if(!pl.length)msg='Connect your Exness or Deriv account to see your trading days here.';
+ else if(P.error)msg=esc(P.label)+' is busy right now. Try again in a minute.';
+ else if(P.supported===false)msg='PrimeXBT results will show here once PrimeXBT shares trade history with us. Your trades are not affected.';
+ nt.innerHTML=msg;nt.classList.toggle('hide',!msg);
+ $('logout').classList.remove('hide');$('lv').textContent=j.level;$('lv').classList.remove('hide');
+ const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening',nm=j.name?', '+esc(j.name):'';
+ const mname=MN[+j.month.slice(5,7)-1]+' '+j.month.slice(0,4);
+ if(P.supported===false)$('hi').innerHTML=`${greet}${nm}. Your ${esc(P.label)} journal is on its way.`;
+ else if(!j.trades)$('hi').innerHTML=isNow?`${greet}${nm}. No finished trades yet ${pl.length>1?'on '+esc(P.label)+' ':''}this month.`:`No finished trades in ${mname}.`;
+ else if(isNow)$('hi').innerHTML=`${greet}${nm}. You are ${j.total<0?'down':'up'} <em class="${j.total<0?'r':'g'}">${abs(j.total)}</em> on ${pl.length>1?esc(P.label)+' ':''}this month.`;
+ else $('hi').innerHTML=`${mname}: you finished ${j.total<0?'down':'up'} <em class="${j.total<0?'r':'g'}">${abs(j.total)}</em>.`;
+ $('chartp').classList.toggle('hide',!j.trades);if(j.trades)curve(j,isNow);
  $('goalp').classList.toggle('hide',!isNow);
- if(isNow){if(j.goal>0){const p=Math.min(100,Math.max(0,j.total)/j.goal*100);$('gtxt').textContent='$'+Math.max(0,j.total).toFixed(2)+' of $'+j.goal.toFixed(2);$('gbar').style.width=p+'%';$('gsub').textContent=Math.floor(p)+'% of your goal';$('gedit').textContent='Change goal'}
-  else{$('gtxt').textContent='';$('gbar').style.width='0';$('gsub').textContent='Pick a target for this month and watch your progress.';$('gedit').textContent='Set goal'}}
- $('mname').textContent=MN[+j.month.slice(5,7)-1]+' '+j.month.slice(0,4);$('next').disabled=isNow;
- $('prev').disabled=!!(j.first_day&&j.month<=j.first_day.slice(0,7));
+ if(isNow){const ct=data.combined_total,has=j.goal>0,p=has?Math.min(100,Math.max(0,ct)/j.goal*100):0,on=Math.floor(p/10);
+  $('seg').innerHTML=Array.from({length:10},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('');
+  $('gtxt').textContent=has?'$'+Math.max(0,ct).toFixed(2)+' of $'+j.goal.toFixed(2):'';
+  $('gsub').textContent=!has?'Pick a target for this month. It counts all your accounts together.':p>=100?'Goal reached. Well done.':p>=50?'More than halfway there':p>=25?'Over a quarter of the way there':p>0?'A good start':'Your goal is set. Your first green day starts the bar.';
+  $('gedit').textContent=has?'Change goal':'Set goal'}
+ const pos=j.days.filter(d=>d.pnl>0).sort((a,b)=>b.pnl-a.pnl)[0];
+ $('best').textContent=pos?sg(pos.pnl):'-';$('best').className=pos?'g':'';$('bestd').innerHTML=pos?(+pos.d.slice(8,10))+' '+MN[+pos.d.slice(5,7)-1]:'&nbsp;';
+ $('won').textContent=j.wins+' of '+j.trades;$('rate').innerHTML=j.trades?Math.round(j.wins/j.trades*100)+'%':'&nbsp;';
+ $('mname').textContent=mname;$('next').disabled=isNow;$('prev').disabled=!!(j.first_day&&j.month<=j.first_day.slice(0,7));
  const y=+j.month.slice(0,4),m=+j.month.slice(5,7)-1,first=(new Date(y,m,1).getDay()+6)%7,dim=new Date(y,m+1,0).getDate(),by={};j.days.forEach(d=>by[d.d]=d);
  $('dows').innerHTML=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>'<div class="dow">'+x+'</div>').join('');
  let h='';for(let i=0;i<first;i++)h+='<div></div>';
- for(let d=1;d<=dim;d++){const k=j.month+'-'+String(d).padStart(2,'0'),x=by[k];
-  h+=x?`<button class="c ${x.pnl>=0?'g':'r'} ${k===j.today?'today':''} ${k===sel?'sel':''}" data-d="${k}">${d}<b>${short(x.pnl)}</b></button>`:`<div class="c ${k===j.today?'today':''}">${d}</div>`}
- $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0);
- document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=b.dataset.d;render();day(by[sel])});
+ for(let d=1;d<=dim;d++){const k=j.month+'-'+String(d).padStart(2,'0'),x=by[k],t=k===j.today?' today':'';
+  if(x){const col=x.pnl>=0?'#2fe07a':'#ff5a52';h+=`<button class="c d${t}${k===sel?' sel':''}" data-d="${k}"><i>${d}</i><b style="color:${col}">${short(x.pnl)}</b><u style="background:${col}"></u></button>`}
+  else h+=`<div class="c e${t}"><i>${d}</i></div>`}
+ $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0||!pl.length||P.error||P.supported===false);
+ document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=sel===b.dataset.d?null:b.dataset.d;render()});
  if(sel&&by[sel])day(by[sel]);else $('dd').classList.add('hide')}
 function day(x){const e=$('dd');e.classList.remove('hide');
- e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'neg':'pos')+'">'+money(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span style="color:var(--mu)">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'neg':'pos')+'">'+money(t.p)+'</span></div>').join('')}
+ e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'r':'g')+'">'+sg(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span class="mu">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'r':'g')+'">'+sg(t.p)+'</span></div>').join('')}
 async function load(ym){const r=await api('/api/nexora/journal'+(ym?'?month='+ym:''));
- if(r.s===401){logout();return}if(r.s!==200){$('hs').textContent='Could not load your journal. Try again in a minute.';return}
+ if(r.s===401){logout();return}if(r.s!==200){$('hi').textContent='Could not load your journal. Try again in a minute.';showLogin(false);return}
  data=r.j;cur=data.month;showLogin(false);render()}
+(function(){let x0=null,y0=null;const el=$('swipe');
+ el.addEventListener('touchstart',e=>{x0=e.touches[0].clientX;y0=e.touches[0].clientY},{passive:true});
+ el.addEventListener('touchend',e=>{if(x0===null||!data)return;const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0;x0=null;
+  if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy)*1.5)return;const pl=data.platforms||[],i=pl.findIndex(x=>x.key===plat),n=i+(dx<0?1:-1);
+  if(pl.length>1&&n>=0&&n<pl.length)pick(pl[n].key)},{passive:true})})();
 $('prev').onclick=()=>{sel=null;load(shift(cur,-1))};$('next').onclick=()=>{sel=null;load(shift(cur,1))};$('logout').onclick=logout;
 $('gedit').onclick=()=>{$('gform').classList.toggle('hide');$('gin').focus()};
 $('gsave').onclick=async()=>{const v=parseFloat($('gin').value.replace(',','.'));if(!(v>0)){$('gmsg').className='msg err';$('gmsg').textContent='Enter an amount above zero.';return}

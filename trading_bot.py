@@ -40883,28 +40883,30 @@ def _inact_exempt_ids_sync():
 
 
 def _inact_warning_text(cat, detail, deadline, days):
+    # Dec 9 (Henry): plain-words version, "on or before" deadline.
     if cat == "inactive":
-        what = (f"Your Exness account linked to Nexora AI hasn't traded in the last "
-                f"<b>{days} days</b> ({_esc(detail)}).")
+        what = (f"We can't see any trades on your Exness account in the last <b>{days} days</b> "
+                f"({_esc(detail)}).")
     else:
-        what = ("We couldn't find any trading activity on the Exness account linked to "
-                "Nexora AI - either no trading account was created yet, or it has never traded.")
+        what = ("We can't see any trades on your Exness account yet. Either you haven't "
+                "opened an Exness account, or you haven't placed a trade on it.")
     return (
-        "⚠️ <b>Action needed to keep your Nexora AI access</b>\n\n"
+        "⚠️ <b>Quick reminder to keep your Nexora AI access</b>\n\n"
         f"{what}\n\n"
-        "Nexora AI is built for active traders, and verified access is reserved "
-        "for traders who actually use their Exness account.\n\n"
-        "━━━━━━━━━━━━━━━━━━━━━\n"
-        "✅ <b>HOW TO KEEP YOUR ACCESS:</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━━\n\n"
-        "1️⃣ Make sure you have a real <b>Exness trading account</b> "
-        f"(create one with our link if you haven't): {EXNESS_LINK}\n"
-        "2️⃣ Fund it and place a trade.\n\n"
-        f"⏳ <b>Do this by {deadline}.</b> If we don't see trading by then, your "
-        "account goes back to <b>unverified</b> and you'll be removed from the "
-        "<b>Inner Circle</b> channel.\n\n"
-        "<i>You can always get back in later: trade, then send your Exness email here to re-verify.</i>"
+        "To keep your access, do these 2 things:\n\n"
+        "1️⃣ Open a free Exness account with our link (skip this if you already have one):\n"
+        f"{EXNESS_LINK}\n\n"
+        "2️⃣ Add money to it and place a trade.\n\n"
+        f"⏳ <b>Please do this on or before {deadline}.</b> Earlier is better, so you don't lose anything.\n\n"
+        "If we don't see a trade by then, you will lose your access to signals, "
+        "Exness Auto-Trade and the Inner Circle channel.\n\n"
+        "Don't worry if that happens. You can come back any time: place a trade, then send "
+        "your Exness email here and we will turn your access back on."
     )
+
+
+def _inact_warning_markup():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Open Exness account", url=EXNESS_LINK)]])
 
 
 def _inact_removed_text(reverify_days):
@@ -41007,7 +41009,8 @@ async def run_inactivity_cycle(bot, dry=False, report_chat_id=None):
             ok = True
             try:
                 await bot.send_message(chat_id=int(uid), parse_mode=ParseMode.HTML,
-                                       text=_inact_warning_text(cat, detail, deadline, cfg["days"]))
+                                       text=_inact_warning_text(cat, detail, deadline, cfg["days"]),
+                                       reply_markup=_inact_warning_markup())
             except Exception as e:
                 ok = False
                 undeliverable += 1

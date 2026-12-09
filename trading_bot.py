@@ -13712,6 +13712,8 @@ def run_korapay_webhook_server():
         import journal as _journal_mod
         _journal_mod.register(webhook_app, sb_headers, SUPABASE_URL, _exness_broker_sync)
         webhook_app.router.add_get("/api/nexora/journal", nexora_app_journal_handler)
+        webhook_app.router.add_get("/j/{code}", _short_link_handler("journal"))
+        webhook_app.router.add_get("/c/{code}", _short_link_handler("contest"))
         webhook_app.router.add_post("/api/nexora/journal/goal", nexora_app_journal_goal_handler)
     except Exception as _ce:
         print(f"[CONTEST] could not register: {type(_ce).__name__}: {_ce}")
@@ -24588,7 +24590,7 @@ def _contest_name(user):
 def _contest_markup(st=None, uid=None):
     import contest as _c
     import journal as _jm
-    return InlineKeyboardMarkup([[InlineKeyboardButton("Open the contest", url=f"{(_jm.SHORT_URL or _c.SITE_URL)}/contest?t={_contest_tg_sign(uid)}")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Open the contest", url=(f"{_jm.SHORT_URL}/c/{_short_code(uid)}" if _jm.SHORT_URL else f"{_c.SITE_URL}/contest?t={_contest_tg_sign(uid)}"))]])
 
 
 async def contest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -24701,6 +24703,45 @@ async def nexora_app_journal_goal_handler(request):
     return _napp_json({"ok": bool(ok)}, 200 if ok else 503)
 
 
+_B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def _b36(n):
+    n = int(n)
+    s = ""
+    while True:
+        n, r = divmod(n, 36)
+        s = _B36[r] + s
+        if n == 0:
+            return s
+
+
+def _short_code(uid, ttl=7 * 86400):
+    """Short link code for the Journal/Contest buttons (about 20 characters, valid 7 days)."""
+    em = (int(time.time()) + ttl) // 60
+    sig = hmac.new((TELEGRAM_TOKEN or "x").encode(), f"sc.{int(uid)}.{em}".encode(), hashlib.sha256).hexdigest()[:8]
+    return f"{_b36(uid)}-{_b36(em)}-{sig}"
+
+
+def _short_code_uid(code):
+    try:
+        u36, e36, sig = code.split("-")
+        uid, em = int(u36, 36), int(e36, 36)
+        if em * 60 < time.time():
+            return None
+        good = hmac.new((TELEGRAM_TOKEN or "x").encode(), f"sc.{uid}.{em}".encode(), hashlib.sha256).hexdigest()[:8]
+        return uid if hmac.compare_digest(sig, good) else None
+    except Exception:
+        return None
+
+
+def _short_link_handler(page):
+    async def h(request):
+        uid = _short_code_uid(request.match_info.get("code", ""))
+        raise web.HTTPFound(f"/{page}?t={_contest_tg_sign(uid)}" if uid else f"/{page}")
+    return h
+
+
 async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Sends the button that opens the user's Trading Journal page (see journal.py)."""
     import journal
@@ -24708,7 +24749,7 @@ async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "\U0001F4D2 <b>Your Trading Journal</b>\nSee your trading days, your monthly profit and your goal in one place.",
         parse_mode=ParseMode.HTML, disable_web_page_preview=True,
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=f"{journal.SHORT_URL or journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")]]))
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=(f"{journal.SHORT_URL}/j/{_short_code(uid)}" if journal.SHORT_URL else f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}"))]]))
 
 
 async def journal_recap_tick(context):
@@ -24726,7 +24767,7 @@ async def journal_recap_tick(context):
             return True   # blocked or gone: do not retry the same day
 
     await journal.recap_job(context, tg_send, _napp_push_send_sync,
-                            lambda uid: f"{journal.SHORT_URL or journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}")
+                            lambda uid: (f"{journal.SHORT_URL}/j/{_short_code(uid)}" if journal.SHORT_URL else f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}"))
 
 
 async def fliptest_command(update: Update, context: ContextTypes.DEFAULT_TYPE):

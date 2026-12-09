@@ -24782,6 +24782,15 @@ async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=(f"{journal.SHORT_URL}/j/{_short_code(uid)}" if journal.SHORT_URL else f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}"))]]))
 
 
+async def journal_pxt_tick(context):
+    """Every minute: records PrimeXBT trades as they close (see journal.pxt_record_sync). Read-only."""
+    import journal
+    try:
+        await asyncio.to_thread(journal.pxt_record_sync)
+    except Exception as e:
+        print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
+
+
 async def journal_recap_tick(context):
     """Hourly: the once-a-day journal recap (see journal.py). Telegram users get a DM, app users a push."""
     import journal
@@ -44180,6 +44189,14 @@ def main():
         first=180,
         name="metaapi_selfheal"
     )
+
+    try:
+        job_queue.run_repeating(
+            journal_pxt_tick, interval=60, first=90, name="journal_pxt",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 120},
+        )
+    except Exception as _je:
+        print(f"[JOURNAL] could not schedule pxt recorder: {type(_je).__name__}: {_je}")
 
     # Trading journal: ONE recap message per user per day (see journal.py).
     try:

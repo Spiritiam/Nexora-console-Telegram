@@ -244,12 +244,63 @@ def _balance_sync(user_id, key):
         return None
 
 
+PXT_TRACK_NOTE = "PrimeXBT results are recorded here as your trades close, starting 9 Dec 2026, so they can differ slightly from PrimeXBT's own history."
+
+
+def _pxt_trades_sync(user_id, start_utc, end_utc):
+    rows = _get(f"pxt_closed_trades?user_id=eq.{user_id}&closed_at=gte.{_iso(start_utc)}&closed_at=lt.{_iso(end_utc)}"
+                f"&select=symbol,pnl,closed_at&order=closed_at.asc&limit=1000")
+    out = []
+    for r in rows:
+        t = _parse(r.get("closed_at"))
+        if t:
+            out.append((t if t.tzinfo else t.replace(tzinfo=timezone.utc), round(_num(r.get("pnl")), 2), str(r.get("symbol") or "")[:14]))
+    return out
+
+
+def pxt_record_sync():
+    """Every minute: remember the user's open PrimeXBT positions; when one has gone, store it as a closed trade
+    with its last seen result. Read-only toward PrimeXBT (one positions call per account)."""
+    try:
+        rows = _get("pxt_api_accounts?select=user_id,account_id&limit=500")
+    except Exception as e:
+        print(f"[JOURNAL] pxt record: accounts read error {type(e).__name__}: {str(e)[:100]}")
+        return
+    for r in rows:
+        acct = str(r.get("account_id"))
+        try:
+            b = _d["broker"]("pxt:" + acct)
+            if b is None:
+                continue
+            cur = {}
+            for p in b._positions_raw():
+                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("upl"))}
+            snap = _get(f"pxt_open_snapshot?account_id=eq.{acct}&select=positions")
+            old = (snap[0].get("positions") or {}) if snap else None
+            if old:
+                gone = [(pid, v) for pid, v in old.items() if pid not in cur]
+                for pid, v in gone:
+                    _rest("POST", "pxt_closed_trades?on_conflict=account_id,position_id",
+                          json={"user_id": str(r["user_id"]), "account_id": acct, "position_id": pid,
+                                "symbol": v.get("s"), "pnl": round(_num(v.get("p")), 2), "closed_at": _iso(datetime.now(timezone.utc))},
+                          headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
+                if gone:
+                    print(f"[JOURNAL] pxt recorded {len(gone)} closed trade(s) for {r['user_id']}")
+            _rest("POST", "pxt_open_snapshot?on_conflict=account_id",
+                  json={"account_id": acct, "positions": cur, "updated_at": _iso(datetime.now(timezone.utc))},
+                  headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+        except Exception as e:
+            print(f"[JOURNAL] pxt record error for {acct}: {type(e).__name__}: {str(e)[:100]}")
+
+
 def _platform_trades_sync(user_id, key, start_utc, end_utc, ttl=300):
     if key == "deriv":
         return _deriv_trades_sync(user_id, start_utc, end_utc)
     if key == "exness":
         return _exness_trades_sync(user_id, start_utc, end_utc, ttl)
-    return []   # PrimeXBT: our connection cannot read closed trades yet
+    if key == "pxt":
+        return _pxt_trades_sync(user_id, start_utc, end_utc)
+    return []
 
 
 def _lifetime_sync(user_id):
@@ -343,13 +394,11 @@ def month_sync(user_id, ym=None, name="", extra=None):
         if key not in have:
             plats.append({"key": key, "label": label, "connected": False, "supported": key != "pxt", "days": [], "total": 0, "trades": 0, "wins": 0})
             continue
-        if key == "pxt":
-            plats.append({"key": key, "label": label, "connected": True, "supported": False, "balance": _balance_sync(user_id, key), "days": [], "total": 0, "trades": 0, "wins": 0})
-            continue
         try:
             sm = _summarise(_platform_trades_sync(user_id, key, s_utc, e_utc, ttl), off)
             combined += sm["total"]
-            plats.append({"key": key, "label": label, "connected": True, "supported": True, "balance": _balance_sync(user_id, key), **sm})
+            plats.append({"key": key, "label": label, "connected": True, "supported": True, "balance": _balance_sync(user_id, key), **sm,
+                          **({"note": PXT_TRACK_NOTE} if key == "pxt" else {})})
         except Exception as e:
             print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
             plats.append({"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})

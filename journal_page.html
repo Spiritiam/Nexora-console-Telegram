@@ -135,7 +135,7 @@ function render(){const pl=data.platforms||[];
  else if(P.error)card=['amber',lab+' is busy right now','We could not load your trades. Try again in a minute.'];
  else if(P.supported===false)card=['amber','Your '+lab+' journal is on its way','Your account is connected, but '+lab+' does not send us your trade history yet. Your trades are safe and not affected. They will appear here as soon as '+lab+' shares them.'+(bal!=null?' Balance: <strong>'+abs(bal)+'</strong>.':'')];
  else if(bal!=null&&bal<=0)card=['red','Your '+lab+' balance is '+abs(bal),'Add funds to your account to start trading again.'+(j.trades?' Your past trades are shown below.':'')];
- else if(bal!=null)card=['green','Account balance '+abs(bal),'Live from your '+lab+' account.'];
+ else if(bal!=null)card=['green','Account balance '+abs(bal),P.note?esc(P.note):'Live from your '+lab+' account.'];
  nt.innerHTML=card?`<i class="dot ${card[0]}"></i><div><b>${card[1]}</b><span>${card[2]}</span></div>`:'';nt.className='glass note'+(card?'':' hide')+(card&&card[0]==='amber'?' warn':card&&card[0]==='red'?' bad':'');
  $('logout').classList.remove('hide');
  const hr=new Date().getHours(),greet=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening',nm=j.name?', '+esc(j.name):'';

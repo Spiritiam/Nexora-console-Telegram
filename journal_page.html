@@ -51,6 +51,12 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 .btn.busy::after{content:"";position:absolute;left:50%;top:50%;width:20px;height:20px;margin:-10px 0 0 -10px;border:3px solid rgba(0,0,0,.25);border-top-color:#04170a;border-radius:50%;animation:spn .7s linear infinite}
 @keyframes spn{to{transform:rotate(360deg)}}.ld{opacity:.35;pointer-events:none;transition:opacity .15s}
 @media(prefers-reduced-motion:reduce){.btn.busy::after{animation-duration:1.6s}}
+.pl .plh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:12px}.pl .plh b{font-size:17px}.pl .plh span{font-size:13.5px;color:var(--mu)}
+.pls{display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:8px}.pls div{background:rgba(0,0,0,.28);border-radius:16px;padding:11px 12px}.pls small{display:block;font-size:12px;color:var(--mu)}.pls b{display:block;font-size:18px;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
+.plv{margin-top:10px;border-radius:16px;padding:12px 14px;border:1px solid}.plv b{display:block;font-size:15px}.plv span{display:block;font-size:13.5px;margin-top:2px;opacity:.85}
+.plv.ok{background:rgba(47,224,122,.1);border-color:rgba(47,224,122,.35);color:#2fe07a}.plv.mid{background:rgba(255,190,60,.1);border-color:rgba(255,190,60,.35);color:#ffbe3c}.plv.hard{background:rgba(255,90,82,.1);border-color:rgba(255,90,82,.35);color:#ff6a62}.plv span{color:#fff}
+.plt{font-weight:700;font-size:14.5px;margin:16px 0 8px}.plc{display:flex;gap:8px;margin-bottom:8px}.plc button{background:rgba(255,255,255,.07);border:1px solid var(--gb);color:#fff;border-radius:99px;padding:7px 15px;font:600 13.5px Geist,sans-serif;cursor:pointer}.plc button.on{background:#fff;color:#04070a}
+.plf{font-size:12.5px;color:var(--mu);line-height:1.5;margin-top:10px}.lots{margin:0}
 </style></head><body>
 
 <div id="loginv"><div class="glass"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
@@ -161,22 +167,27 @@ function render(){const pl=data.platforms||[];
  $('cal').innerHTML=h;$('none').classList.toggle('hide',j.days.length>0||!pl.length||P.error||P.supported===false||P.connected===false);
  document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=sel===b.dataset.d?null:b.dataset.d;render()});
  if(sel&&by[sel])day(by[sel]);else $('dd').classList.add('hide')}
+let mk='gold';
 function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hide');return}
  const rem=j.goal-ct;if(rem<=0){e.classList.add('hide');return}
  const t=new Date(j.today+'T00:00:00'),dim=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();let n=0;
  for(let d=t.getDate();d<=dim;d++){const w=new Date(t.getFullYear(),t.getMonth(),d).getDay();if(P.key!=='exness'||(w!==0&&w!==6))n++}
  if(n<1){e.classList.add('hide');return}
- const D=rem/n,B=P.balance,m=x=>'$'+nf(x);
- let h='<div class="plan"><h4>What it takes to reach your goal</h4><p>You need about <b>'+m(D)+' a day</b> over the next <b>'+n+' trading day'+(n>1?'s':'')+'</b> to reach '+m(j.goal)+'.</p>';
- if(B>0){const g=D/B*100;const c=g<=1?['ok','A modest daily target']:g<=3?['mid','An ambitious daily target']:g<=20?['hard','A very hard daily target']:['hard','Not realistic for this time and balance'];
-  h+='<p>Your '+esc(P.label)+' balance is <b>'+m(B)+'</b>, so that is <b>'+(g>=10?Math.round(g):g.toFixed(1))+'%</b> of your account every single day.</p><span class="tag '+c[0]+'">'+c[1]+'</span>';
-  if(g>3)h+='<p>Chasing a goal this big in such a short time usually means taking big risks. A smaller goal is easier to keep up and safer for your account.</p>'}
- else if(B===0)h+='<p>Your '+esc(P.label)+' balance is $0.00. Add funds to your account first, then your plan will show here.</p>';
+ const D=rem/n,B=P.balance,m=x=>'$'+nf(x),g=B>0?D/B*100:null;
+ const gs=g===null?'-':(g>=10?Math.round(g):g.toFixed(1))+'%';
+ let h='<div class="pl"><div class="plh"><b>Your plan</b><span>to reach '+m(j.goal)+'</span></div>'+
+ '<div class="pls"><div><small>Each day</small><b>'+m(D)+'</b></div><div><small>Days left</small><b>'+n+'</b></div><div><small>Of your balance</small><b>'+gs+'</b></div></div>';
+ if(g!==null){const c=g<=1?['ok','A modest daily target','Steady and within reach for careful traders.']:g<=3?['mid','An ambitious daily target','Possible, but it needs strict risk control.']:g<=20?['hard','A very hard daily target','Hitting this means taking big risks. A smaller goal is safer.']:['hard','Not realistic for this time and balance','A smaller goal is easier to keep up and safer for your account.'];
+  h+='<div class="plv '+c[0]+'"><b>'+c[1]+'</b><span>'+c[2]+'</span></div>'}
+ else if(B===0)h+='<div class="plv mid"><b>Add funds first</b><span>Your '+esc(P.label)+' balance is $0.00. Your plan will show here once it is funded.</span></div>';
  if((P.key==='exness'||P.key==='pxt')&&B>0){const L=pp=>Math.max(0.01,Math.ceil(D/(pp*10)*100)/100).toFixed(2);
-  h+='<p>Here is the lot size you would need each day on <b>Gold, Oil or Bitcoin</b>:</p><div class="lots"><span>If you catch 50 pips</span><span>'+L(50)+' lot</span><span>If you catch 100 pips</span><span>'+L(100)+' lot</span><span>If you catch 200 pips</span><span>'+L(200)+' lot</span></div>'+
-  '<p>Or stay on 0.01 lot: a 100-pip win earns $10, so that is about <b>'+Math.ceil(D/10)+' win'+(Math.ceil(D/10)>1?'s':'')+' a day</b>.</p><p>Bigger lots need more margin and make losses bigger too, so your account may not be able to carry them.</p>'}
- h+='<p style="font-size:12.5px;opacity:.8">This is a planning guide, not a promise. Markets can go either way.</p></div>';
- e.innerHTML=h;e.classList.remove('hide')}
+  const M={gold:'Gold',oil:'Oil',btc:'Bitcoin'};
+  h+='<div class="plt">Lot size you would need each day</div><div class="plc">'+Object.keys(M).map(k=>'<button data-m="'+k+'" class="'+(k===mk?'on':'')+'">'+M[k]+'</button>').join('')+'</div>'+
+  '<div class="lots">'+[50,100,200].map(pp=>'<span>'+M[mk]+', if you catch '+pp+' pips</span><span>'+L(pp)+' lot</span>').join('')+'</div>'+
+  '<div class="plf">Or stay on 0.01 lot: about '+Math.ceil(D/10)+' win'+(Math.ceil(D/10)>1?'s':'')+' a day at 100 pips each. Bigger lots need more margin and make losses bigger too.</div>'}
+ h+='<div class="plf">A planning guide, not a promise. Markets can go either way.</div></div>';
+ e.innerHTML=h;e.classList.remove('hide');
+ e.querySelectorAll('.plc button').forEach(b=>b.onclick=()=>{mk=b.dataset.m;planCard(P,j,ct)})}
 function day(x){const e=$('dd');e.classList.remove('hide');
  e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'r':'g')+'">'+sg(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span class="mu">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'r':'g')+'">'+sg(t.p)+'</span></div>').join('')}
 async function load(ym){if(!data)$('main').classList.add('loading');else $('swipe').classList.add('ld');const r=await api('/api/nexora/journal'+(ym?'?month='+ym:''));

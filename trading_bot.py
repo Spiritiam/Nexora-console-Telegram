@@ -14486,8 +14486,8 @@ def get_channel_button():
     # logic the old callback handler was duplicating by hand.
     # Dec 9 (Henry): two link buttons under every channel signal.
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta"),
-         InlineKeyboardButton("📲 Get Signal App", url=SIGNAL_APP_URL)]
+        [InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta")],
+        [InlineKeyboardButton("📲 Get Signal App", url=SIGNAL_APP_URL)]
     ])
 
 # ============================================
@@ -39448,7 +39448,8 @@ async def _post_synthetic_signal_for_index(bot, index_key):
                         url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{signal_key}"
                     )
                 ], [
-                    InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta"),
+                    InlineKeyboardButton("🤖 Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta")
+                ], [
                     InlineKeyboardButton("📲 Get Signal App", url=SIGNAL_APP_URL)
                 ]])
             )

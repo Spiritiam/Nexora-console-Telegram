@@ -154,6 +154,12 @@ def _pxt_data(now):
     for uid, tr in per.items():
         if not any(p > 0 for _, p in tr):
             continue                           # nobody in profit: no need to look up a balance
+        try:                                   # PrimeXBT numbers its accounts D... (demo) and L... (live): demo never goes on the board
+            ac = _get(f"pxt_api_accounts?user_id=eq.{uid}&select=account_id&limit=1")
+            if not ac or not str(ac[0].get("account_id", "")).upper().startswith("L"):
+                continue
+        except Exception:
+            continue
         bal = journal._balance_sync(uid, "pxt")
         if bal is None:
             continue

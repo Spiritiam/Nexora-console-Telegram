@@ -41863,6 +41863,25 @@ async def _channel_force_for_admin(update: Update, context: ContextTypes.DEFAULT
     _CHANNEL_FORCE.set(bool(ADMIN_USER_ID) and uid == str(ADMIN_USER_ID))
 
 
+async def postleaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only: posts the Top Performers launch picture + caption to the 3 channels. Run it once, when ready."""
+    if not update.effective_user or str(update.effective_user.id) != str(ADMIN_USER_ID):
+        return
+    caption = ("<b>🏆 Who made the most with the bot today?</b>\n\n"
+               "The SpiritFX Top Performers board is now live. Real accounts, updated live.\n\n"
+               "🔗 spiritfxtradingacademy.com/leaderboard")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", "leaderboard_launch.png")
+    ok = 0
+    for ch in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
+        try:
+            with open(path, "rb") as fh:
+                await context.bot.send_photo(chat_id=ch, photo=fh, caption=caption, parse_mode=ParseMode.HTML)
+            ok += 1
+        except Exception as e:
+            print(f"[LEADERBOARD POST] {ch}: {e}")
+    await update.message.reply_text(f"Leaderboard post sent to {ok} of 3 channels.")
+
+
 async def broadcastchannels_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _handle_broadcastchannels_request(update, context, update.message.text)
 
@@ -44135,6 +44154,7 @@ def main():
     app.add_handler(CommandHandler("primexbt", primexbt_command))
     app.add_handler(CallbackQueryHandler(channels_callback, pattern=r"^chsw_"))
     app.add_handler(CommandHandler("broadcastchannels", broadcastchannels_command))
+    app.add_handler(CommandHandler("postleaderboard", postleaderboard_command))
     app.add_handler(CommandHandler("backfillmlfeatures", backfillmlfeatures_command))
     app.add_handler(CommandHandler("fliptest", fliptest_command))
     app.add_handler(CommandHandler("exnessapitest", exnessapitest_command))

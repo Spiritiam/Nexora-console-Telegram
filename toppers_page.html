@@ -78,7 +78,7 @@ function render(){
  const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='1d'?'day':per==='7d'?'7 days':per==='30d'?'month':'3 months';
  let h='';
  if(lst.length){const t=lst[0];
-  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span><span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
+  h+='<div class="glass hero"><span class="crown">#1 '+gname+'</span><small>Leading '+(per==='1d'?'today':'over the last '+pname)+'</small><div class="big" id="bg">+0.0%</div><div class="nm">'+esc(t.name)+'</div><div class="meta"><span class="tag '+tagc(t.bot)+'">'+esc(t.bot)+'</span>'+pl(t)+'<span class="mu" style="font-size:13.5px;color:var(--mu)">'+t.wins+' of '+t.trades+' trades won</span></div></div>';
  }else{
   if(!(st&&st.trades))h+='<div class="glass note"><div><span>Results are on their way. Check back in a few minutes.</span></div></div>';
  }

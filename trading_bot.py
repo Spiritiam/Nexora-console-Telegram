@@ -9328,9 +9328,17 @@ async def _napp_event_bias_reply(message, label, events):
         except Exception:
             return None, None
     res = await asyncio.gather(*[_bias(e) for e in events])
-    blocks, clean = [], []
-    lead_bias, lead_cur = None, None
+    clean = [{k: v for k, v in e.items() if k not in ("_when", "actual")} for e in events]
+    # Events released at the same moment (e.g. FOMC rate decision + projections + statement) become ONE block with ONE direction.
+    groups = []
     for e, (bias, why) in zip(events, res):
+        if groups and abs((e["_when"] - groups[-1][0][0]["_when"]).total_seconds()) <= 600:
+            groups[-1].append((e, bias, why))
+        else:
+            groups.append([(e, bias, why)])
+    blocks, any_usd_up = [], None
+    for g in groups:
+        e, bias, why = g[0]
         t_utc = e["_when"].astimezone(timezone.utc)
         out = e["_when"] <= now
         if out:
@@ -9347,25 +9355,29 @@ async def _napp_event_bias_reply(message, label, events):
                 lines.append(f"Actual {e['actual']}")
             lines.append("This news is already out, so I will not predict it.")
         elif bias:
-            arrow = "\u25b2" if bias == "BULLISH" else "\u25bc"
-            lines.append(f"Lean: {bias.capitalize()} for {e['currency']} {arrow}")
+            up = bias == "BULLISH"
+            arrow = "\u25b2" if up else "\u25bc"
+            word = "stronger" if up else "weaker"
+            lines.append("")
+            lines.append(f"Direction: {e['currency']} could get {word} {arrow}")
+            if e["currency"] == "USD":
+                a_, b_ = ("\u25bc", "\u25bc") if up else ("\u25b2", "\u25b2")
+                lines.append(f"Gold {a_}   EURUSD {a_}   BTC {a_}   Oil \u25ac")
             if why:
                 lines.append(f"Why: {why}")
-            if lead_bias is None:
-                lead_bias, lead_cur = bias, e["currency"]
+            for (e2, b2, _w2) in g[1:]:
+                if b2 and b2 != bias:
+                    lines.append(f"{e2['title']} could lean the other way: {b2.capitalize()} for {e2['currency']}")
+            if any_usd_up is None and e["currency"] == "USD":
+                any_usd_up = up
         else:
-            lines.append("Lean: not clear right now")
+            lines.append("")
+            lines.append("Direction: not clear right now")
+        if len(g) > 1:
+            lines.append("")
+            lines.append("Released at the same time: " + ", ".join(x[0]["title"] for x in g[1:]))
         blocks.append("\n".join(lines))
-        clean.append({k: v for k, v in e.items() if k not in ("_when", "actual")})
-    tail = []
-    if lead_bias and lead_cur == "USD":
-        up, dn = "\u25b2", "\u25bc"
-        usd_up = lead_bias == "BULLISH"
-        g, eu, btc = (dn, dn, dn) if usd_up else (up, up, up)
-        tail.append(f"Could mean:  Gold {g}   EURUSD {eu}   BTC {btc}   Oil \u25ac")
-    elif lead_bias:
-        tail.append(f"Could move {lead_cur} pairs in that direction.")
-    tail.append("Spreads often widen around news. Education, not financial advice.")
+    tail = ["Prices can jump both ways in the first minutes after news. Spreads often widen around it. Education, not financial advice."]
     return "\n\n".join(blocks) + "\n\n" + "\n".join(tail), clean
 
 

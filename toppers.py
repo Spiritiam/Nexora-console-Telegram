@@ -146,6 +146,13 @@ def _forex_sync(best, now):
         if ref not in live:
             store.pop(ref, None)              # no longer an active auto-trading account
     order = sorted(live, key=lambda k: (store.get(k) or {}).get("at") or "")
+    try:                                       # one read-only look at what Exness says its limits are, for the logs
+        b0 = _d["broker"](order[0]) if order else None
+        if b0 is not None:
+            c0, d0 = b0._call("GET", f"/v1/configuration/accounts/{b0.account_id}/limits")
+            print(f"[TOP] Exness limits answer {c0}: {str(d0)[:700]}")
+    except Exception as ex:
+        print(f"[TOP] Exness limits lookup failed: {type(ex).__name__}: {str(ex)[:100]}")
     floor = now - timedelta(days=90)
     done = busy = streak = 0
     for ref in order:

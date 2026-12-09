@@ -62,7 +62,6 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <div id="sk"><span class="sk"></span><span class="sk" style="height:90px"></span></div>
 <div id="out" class="hide"></div>
 <script>var IN_APP=/[?&]app=1/.test(location.search);</script>
-<a class="cta hide" id="cta" href="/app">Get the SpiritFX app</a>
 <p class="fine">Growth is the result of closed trades divided by the account balance at the start of the period. For Forex, deposits and withdrawals are taken out; for Deriv, the starting balance is worked out from the current balance and the period's results. Only live accounts that finished the period in profit are ranked. Past results are not a promise of future results, and trading carries risk.</p>
 <div class="upd" id="upd"></div>
 </div>
@@ -96,7 +95,7 @@ function render(){
  $('upd').textContent=ago(DATA.updated);
 }
 async function load(){$('sk').classList.remove('hide');$('out').classList.add('hide');
- try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();$('sk').classList.add('hide');$('out').classList.remove('hide');if(!IN_APP)$('cta').classList.remove('hide');render()}
+ try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
  catch(e){$('sk').classList.add('hide');const o=$('out');o.classList.remove('hide');o.innerHTML='<div class="glass err"><b>Could not load the board</b><span style="color:var(--mu)">Check your connection and try again.</span><br><button class="btn" id="rt">Try again</button></div>';$('rt').onclick=load}}
 $('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 $('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};

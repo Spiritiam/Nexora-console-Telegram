@@ -131,7 +131,82 @@ def _ep(t):
     return int(t.timestamp())
 
 
-def _forex_sync(best, now):
+def _pxt_data(now):
+    """PrimeXBT: results come from our own records of closed trades (pxt_closed_trades, kept since 9 Dec 2026), so no PrimeXBT
+    history is requested. Read once per round. Returns {uid: {"tr": [(epoch, pnl)], "bal": balance or None, "bot": label}}."""
+    import journal
+    since = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows, off = [], 0
+    while True:
+        part = _get(f"pxt_closed_trades?closed_at=gte.{since}&select=user_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
+        rows += part
+        if len(part) < 1000 or off > 50000:
+            break
+        off += 1000
+    per = {}
+    for x in rows:
+        try:
+            t = datetime.fromisoformat(str(x["closed_at"]).replace("Z", "+00:00"))
+            per.setdefault(str(x["user_id"]), []).append((_ep(t), _num(x["pnl"])))
+        except Exception:
+            continue
+    out = {}
+    for uid, tr in per.items():
+        if not any(p > 0 for _, p in tr):
+            continue                           # nobody in profit: no need to look up a balance
+        bal = journal._balance_sync(uid, "pxt")
+        if bal is None:
+            continue
+        try:
+            acct = _get(f"mt5_auto_trade_accounts?user_id=eq.{uid}&metaapi_account_id=like.pxt:*&select=bot_choice&limit=1")
+            bot = BOT_LABELS.get((acct[0] if acct else {}).get("bot_choice"), "Auto trading")
+        except Exception:
+            bot = "Auto trading"
+        out[uid] = {"tr": tr, "bal": float(bal), "bot": bot}
+    return out
+
+
+_pxt_cache = {}
+
+
+def _fill_forex(best, now, store):
+    """Rebuild the Forex group from what is stored (Exness) and from our own PrimeXBT records. Safe to call more than once."""
+    for key, _ in PERIODS:
+        best["forex"][key].clear()
+        _stats.pop(("forex", key), None)
+    for ref, st in store.items():
+        try:
+            at = datetime.fromisoformat(st["at"])
+        except Exception:
+            continue
+        if (now - at) > timedelta(hours=60) or st.get("bal") is None:
+            continue
+        for key, days in PERIODS:
+            since = _ep(_since(now, days))
+            if not st.get("ex") and (st.get("from") or 0) > since + 86400:
+                continue                      # this stretch is not read in full yet: never show a partial figure
+            win = [x for x in st["tr"] if x[0] >= since]
+            pnl = sum(x[1] for x in win)
+            dep = sum(x[1] for x in st["dp"] if x[0] >= since)
+            n, w = len(win), sum(1 for x in win if x[1] > 0)
+            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"])
+            _stat(("forex", key), st["uid"], n, w)
+    try:
+        if _pxt_cache.get("at") is None or (now - _pxt_cache["at"]) > timedelta(minutes=30):
+            _pxt_cache.update(at=now, data=_pxt_data(now))
+        for uid, e in (_pxt_cache.get("data") or {}).items():
+            for key, days in PERIODS:
+                since = _ep(_since(now, days))
+                win = [x for x in e["tr"] if x[0] >= since]
+                pnl = sum(x[1] for x in win)
+                n, w = len(win), sum(1 for x in win if x[1] > 0)
+                _add(best, "forex", key, uid, pnl, n, w, e["bal"] - pnl, e["bot"])
+                _stat(("forex", key), uid, n, w)
+    except Exception as ex:
+        print(f"[TOP] PrimeXBT part skipped: {type(ex).__name__}: {str(ex)[:100]}")
+
+
+def _forex_sync(best, now, save_cb=None):
     """Exness live accounts (PrimeXBT joins once its own history has built up). Gentle on purpose: one account at a time, spaced out.
     Each account keeps its own stored history (up to 90 days). A round only reads what is new, plus one older slice of at most 4 weeks
     until the 90 days are filled, so a busy broker only slows the board down, it never empties it."""
@@ -146,6 +221,9 @@ def _forex_sync(best, now):
         if ref not in live:
             store.pop(ref, None)              # no longer an active auto-trading account
     order = sorted(live, key=lambda k: (store.get(k) or {}).get("at") or "")
+    _fill_forex(best, now, store)               # show what is already known (and PrimeXBT) right away, before the slow reading
+    if save_cb:
+        save_cb()
     try:                                       # one read-only look at what Exness says its limits are, for the logs
         b0 = _d["broker"](order[0]) if order else None
         if b0 is not None:
@@ -214,25 +292,7 @@ def _forex_sync(best, now):
             _store_put(store, now)
         time.sleep(6)
     _store_put(store, now)
-    fresh = 0
-    for ref, st in store.items():
-        try:
-            at = datetime.fromisoformat(st["at"])
-        except Exception:
-            continue
-        if (now - at) > timedelta(hours=60) or st.get("bal") is None:
-            continue
-        fresh += 1
-        for key, days in PERIODS:
-            since = _ep(_since(now, days))
-            if not st.get("ex") and (st.get("from") or 0) > since + 86400:
-                continue                      # this stretch is not read in full yet: never show a partial figure
-            win = [x for x in st["tr"] if x[0] >= since]
-            pnl = sum(x[1] for x in win)
-            dep = sum(x[1] for x in st["dp"] if x[0] >= since)
-            n, w = len(win), sum(1 for x in win if x[1] > 0)
-            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"])
-            _stat(("forex", key), st["uid"], n, w)
+    _fill_forex(best, now, store)
     return done, busy
 
 
@@ -322,7 +382,10 @@ def refresh_sync():
     value = None
     for g, fn in (("deriv", _deriv_sync), ("forex", _forex_sync)):
         try:
-            counts[g] = fn(best, now)
+            if g == "forex":
+                counts[g] = fn(best, now, lambda: _build_and_save(best, now, {**counts, "forex": (0, 0)}, prev, prev_stats))
+            else:
+                counts[g] = fn(best, now)
         except Exception as ex:
             counts[g] = (0, 0)
             print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")

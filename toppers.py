@@ -12,7 +12,7 @@ from aiohttp import web
 _d = {}
 APP_USER_MIN = 9000000000000
 SITE_URL = os.getenv("SITE_URL", "https://spiritfxtradingacademy.com")
-BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "Channel Signals Only",
+BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "SpiritFX Signals Only",
               "aggressive_scalper": "Aggressive Scalper", "aggressive": "Aggressive Scalper",
               "flip_sr": "Account Flip", "account_flip": "Account Flip"}
 PERIODS = (("1d", 1), ("7d", 7), ("30d", 30), ("90d", 90))
@@ -354,7 +354,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                 if not nm:
                     nm = "SpiritFX Trader"      # no username or first name on file: still listed, never hidden
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"]),
-                              "bot": e["bot"], "plat": e.get("plat", ""), "trades": e["trades"], "wins": e["wins"]})
+                              "bot": e["bot"].replace("Channel Signals Only", "SpiritFX Signals Only"), "plat": e.get("plat", ""), "trades": e["trades"], "wins": e["wins"]})
                 if len(board) >= 20:
                     break
             groups[g][key] = board

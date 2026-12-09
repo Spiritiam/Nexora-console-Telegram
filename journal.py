@@ -117,11 +117,11 @@ def _deriv_trades_sync(user_id, start_utc, end_utc):
     return out
 
 
-_deal_keys_logged = False
+_deal_keys_logged = False  # logs one sample deal per restart
 
 
 def _deal_time(x):
-    for k in ("time", "close_time", "executed_at", "created_at", "time_msc", "timestamp"):
+    for k in ("event_time", "time", "close_time", "executed_at", "created_at", "time_msc", "timestamp"):
         v = x.get(k)
         if v in (None, ""):
             continue
@@ -159,7 +159,9 @@ def _exness_account_trades_sync(ref, start_utc, end_utc):
         if len(part) >= 200:
             print(f"[JOURNAL] warning: 200 deals in one week for {ref}, some may be cut")
         for x in part:
-            k = str(x.get("id") or x.get("deal_id") or x.get("ticket") or id(x))
+            if isinstance(x.get("deal"), dict):
+                x = {**x["deal"], "event_time": x.get("event_time"), **{k2: v2 for k2, v2 in x.items() if k2 != "deal"}}
+            k = str(x.get("id") or x.get("deal_id") or x.get("ticket") or x.get("deal") or id(x))
             if k in seen:
                 continue
             seen.add(k)
@@ -167,7 +169,7 @@ def _exness_account_trades_sync(ref, start_utc, end_utc):
         cs = ce
     if items and not _deal_keys_logged:
         _deal_keys_logged = True
-        print(f"[JOURNAL] Exness deal fields: {sorted(items[0].keys())}")
+        print(f"[JOURNAL] Exness deal fields: {sorted(items[0].keys())} sample={str(items[0])[:400]}")
     pos = {}
     for x in items:
         pid = str(x.get("position_id") or "").strip()

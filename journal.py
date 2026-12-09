@@ -140,7 +140,7 @@ def _deal_time(x):
     return None
 
 
-def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None):
+def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None, covered_out=None):
     """One Exness account: each position that CLOSED in the window, its total result (profit + commission + swap)."""
     global _deal_keys_logged
     from urllib.parse import urlencode
@@ -150,11 +150,18 @@ def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None):
     end_q = min(end_utc, datetime.now(timezone.utc) + timedelta(minutes=1))
     # Exness answers at most 200 deals per request, so a month is read in 7-day pieces and joined (no double counting).
     seen, items = set(), []
+    chunks = []
     cs = start_utc
     while cs < end_q:
         ce = min(cs + timedelta(days=7), end_q)
+        chunks.append((cs, ce))
+        cs = ce
+    first_chunk = True
+    for cs, ce in (reversed(chunks) if covered_out is not None else chunks):   # board: newest first, stop at Exness's history limit
         q = urlencode({"from": _iso(cs), "to": _iso(ce), "limit": 200})
         code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
+        if covered_out is not None and code == 400 and "INVALID_TIME_RANGE" in str(d) and not first_chunk:
+            break
         if code != 200 or not isinstance(d, dict):
             print(f"[JOURNAL] deals HTTP {code} for {ref} {_iso(cs)}..{_iso(ce)}: {str(d)[:200]}")
             raise RuntimeError(f"deals HTTP {code}")
@@ -171,7 +178,9 @@ def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None):
             items.append(x)
             if deposits_out is not None and str(x.get("type")).lower() == "balance":
                 deposits_out.append((_deal_time(x), _num(x.get("profit"))))
-        cs = ce
+        first_chunk = False
+        if covered_out is not None:
+            covered_out.append(cs)
     tr = next((x for x in items if str(x.get("type")).lower() != "balance"), None)
     if tr is not None and not _trade_sample_logged[0]:
         _trade_sample_logged[0] = True

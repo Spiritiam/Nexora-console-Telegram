@@ -74,6 +74,7 @@ def refresh_sync():
     rows = _get("mt5_auto_trade_accounts?select=user_id,metaapi_account_id,bot_choice,is_active&is_active=eq.true&limit=1000")
     best = {"7d": {}, "30d": {}}
     done = 0
+    window_days = 0
     for r in rows:
         ref = str(r.get("metaapi_account_id") or "")
         if not ref.startswith("exness:") or not r.get("bot_choice"):
@@ -81,13 +82,18 @@ def refresh_sync():
         try:
             if _d["demo"](ref) is not False:
                 continue                      # demo or unknown: never on the board
-            deps = []
-            tr = journal._exness_account_trades_sync(ref, now - timedelta(days=30), now + timedelta(minutes=1), deposits_out=deps)
+            deps, cov = [], []
+            tr = journal._exness_account_trades_sync(ref, now - timedelta(days=30), now + timedelta(minutes=1), deposits_out=deps, covered_out=cov)
+            oldest = min(cov) if cov else now
+            reach = (now - oldest).days + 1          # how many days back Exness let us read for this account
             b = _d["broker"](ref)
             bal = (b.account_info() or {}).get("balance") if b else None
             if bal is None:
                 continue
+            window_days = max(window_days, reach)
             for key, days in (("7d", 7), ("30d", 30)):
+                if reach < days:
+                    continue                      # not fully covered: never show a partial period
                 since = now - timedelta(days=days)
                 win = [x for x in tr if x[0] and x[0] >= since]
                 pnl = sum(x[1] for x in win)
@@ -103,7 +109,10 @@ def refresh_sync():
             done += 1
         except Exception as ex:
             print(f"[TOP] account {ref} error {type(ex).__name__}: {str(ex)[:100]}")
-        time.sleep(0.3)
+            if "429" in str(ex):
+                print("[TOP] Exness rate limit reached: stopping this run, keeping the previous board")
+                return None
+        time.sleep(1.5)
     out = {}
     for key in ("7d", "30d"):
         lst = sorted(best[key].values(), key=lambda e: e["pct"], reverse=True)
@@ -120,7 +129,7 @@ def refresh_sync():
     value = {"updated": now.isoformat(), "periods": out}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},
           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
-    print(f"[TOP] board refreshed: {done} account(s) read, 7d={len(out['7d'])}, 30d={len(out['30d'])}")
+    print(f"[TOP] board refreshed: {done} account(s) read, longest history reached {window_days} day(s), 7d={len(out['7d'])}, 30d={len(out['30d'])}")
     return value
 
 

@@ -83,9 +83,9 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 </div>
 <script>
 const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d',view='acc';
-try{const sv=JSON.parse(localStorage.getItem('sfxTop')||'{}'),hs=new URLSearchParams(location.hash.slice(1));const g0=hs.get('g')||sv.g;if(g0==='forex'||g0==='deriv')grp=g0;
- document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp));document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x.dataset.p===per))}catch(e){}
-const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per}));history.replaceState(null,'','#g='+grp+'&p='+per)}catch(e){}};
+try{const sv=JSON.parse(localStorage.getItem('sfxTop')||'{}'),hs=new URLSearchParams(location.hash.slice(1));const g0=hs.get('g')||sv.g,v0=hs.get('v')||sv.v;if(v0==='bots')view='bots';if(g0==='forex'||g0==='deriv')grp=g0;
+ document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp));document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x.dataset.p===per));document.querySelectorAll('#vt .tab').forEach(x=>x.classList.toggle('on',x.dataset.v===view))}catch(e){}
+const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per,v:view}));history.replaceState(null,'','#g='+grp+'&p='+per+'&v='+view)}catch(e){}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';
@@ -95,13 +95,13 @@ function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){
  const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+money(to*e);if(k<1)requestAnimationFrame(f)})(t0)}
 function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<2?'Updated just now':m<60?'Updated '+m+' min ago':m<1440?'Updated '+Math.round(m/60)+' h ago':'Updated '+Math.round(m/1440)+' d ago'}
 function renderBots(){
- const rows=((((DATA.bots||{})[grp])||{})[per])||[],pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'];
+ const rows=(((((DATA.bots||{})[grp])||{})[per])||[]).filter(r=>r.avg_pct>0),pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'],cnt=n=>n+(n===1?' account':' accounts')+' in profit';
  let h='';
  if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once accounts in profit have traded with a bot in this period.</span></div></div>'}
- else{const t=rows[0],f=x=>(x<0?'':'+')+x.toFixed(1)+'%';
-  h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm">'+esc(t.bot)+'</div><div class="big">'+f(t.avg_pct)+'</div><div class="sm">average gain per account in profit \u00b7 '+t.accounts+(t.accounts===1?' account':' accounts')</div></div>'+(t.win_pct==null?'':'<div class="ring" style="--w:'+t.win_pct+'"><span><div>'+t.win_pct+'%<small>won</small></div></span></div>')+'</div>';
-  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+(e.accounts===1?' account':' accounts')+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?'':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
-  h+='<p class="fine">Ranked by average gain of accounts in profit.</p>'}
+ else{const t=rows[0];
+  h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm" style="font-size:clamp(30px,9vw,40px);margin:16px 0 8px">'+esc(t.bot)+'</div><div class="sm">'+cnt(t.accounts)+'</div></div></div>';
+  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+cnt(e.accounts)+'</small></div></div>').join('');
+  h+='<p class="fine">Ranked by how well each bot is doing for the accounts using it.</p>'}
  const o=$('out');o.innerHTML=h;$('upd').textContent=ago(DATA.updated);
 }
 function render(){
@@ -129,7 +129,7 @@ async function load(){$('sk').classList.remove('hide');$('out').classList.add('h
  try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();(DATA.hidden||[]).forEach(g=>{const b=document.querySelector('#gt [data-g="'+g+'"]');if(b)b.style.display='none';if(grp===g){grp='forex';document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp))}});$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
  catch(e){$('sk').classList.add('hide');const o=$('out');o.classList.remove('hide');o.innerHTML='<div class="glass err"><b>Could not load the board</b><span style="color:var(--mu)">Check your connection and try again.</span><br><button class="btn" id="rt">Try again</button></div>';$('rt').onclick=load}}
 $('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;keep();document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
-$('vt').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;view=b.dataset.v;document.querySelectorAll('#vt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
+$('vt').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;view=b.dataset.v;keep();document.querySelectorAll('#vt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 $('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;keep();document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 load();
 </script><script>(function(){var I="https://apps.apple.com/ng/app/spiritfx-academy/id6505009377",A="https://play.google.com/store/apps/details?id=org.spiritfx.spiritfxacademyapp",u=navigator.userAgent||"",b=document.getElementById("appbt");

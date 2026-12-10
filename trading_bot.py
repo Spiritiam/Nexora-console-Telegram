@@ -1783,6 +1783,14 @@ EXNESS_NO_TRADE_PERMISSION_TEXT = (
 
 async def _send_perm_notice(bot, chat_id):
     """Small picture of the Exness Trading switch, then the plain-words message."""
+    if _is_app_synth(chat_id):
+        # App users get a phone notification (short), not a picture: a photo with no caption would show as an empty alert.
+        await bot.send_message(chat_id=chat_id, text=(
+            "⚠️ Your trade was not placed\n"
+            "On the Exness website, when you made your API key, the Trading switch was off. "
+            "Make a new key with Trading ON and Full access, then connect again in the app. "
+            "Video: https://youtu.be/3CiHl-4gISI"))
+        return
     try:
         _pp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", "exness_trading_switch.png")
         with open(_pp, "rb") as _f:

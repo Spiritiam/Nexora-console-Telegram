@@ -223,10 +223,10 @@ def _read_range(ref, start, end):
 
 
 def _since(now, days):
-    """'Today' starts at midnight Lagos time (UTC+1); the other periods are a plain number of days back."""
-    if days == 1:
+    """'Today' starts at midnight Lagos time (UTC+1); '7 days' starts at midnight Lagos time 6 days earlier (7 calendar days, today included); the other periods are a plain number of days back."""
+    if days in (1, 7):                         # 7 days = the last 7 calendar days in Lagos time, today included (owner's choice, 10 Dec 2026)
         lagos = now + timedelta(hours=1)
-        return lagos.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=1)
+        return lagos.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(hours=1) - timedelta(days=days - 1)
     return now - timedelta(days=days)
 
 

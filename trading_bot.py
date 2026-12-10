@@ -1803,11 +1803,12 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
     elif "INSUFFICIENT_MARGIN" in reason or "NO_MONEY" in reason or "NOT ENOUGH MONEY" in reason or "MARGIN" in reason:
         kind = "margin"
         text = (
-            "⚠️ <b>Trade not opened</b>\n\n"
-            f"The {display} signal was not placed on your account because it doesn't have enough free margin. "
-            "Nexora AI is working normally.\n\n"
-            "To fix this, add funds to your account or close some open trades to free up margin. "
-            "Your next signals will be taken automatically once there is enough margin."
+            "⚠️ <b>Your trade was not placed</b>\n\n"
+            f"<b>Why?</b> There is not enough money in your Exness account for the {display} trade.\n\n"
+            "<b>How to fix it:</b>\n"
+            "💰 Add money to your Exness account, or\n"
+            "❌ Close some of your open trades to free up money.\n\n"
+            "As soon as there is enough money, the bot will trade the next signal for you automatically."
         )
     else:
         kind = "other"

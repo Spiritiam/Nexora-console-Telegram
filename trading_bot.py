@@ -19203,8 +19203,9 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
     entry_sl_tp_block = ""
     if entry_price is not None and sl_price is not None and tp_price is not None:
         entry_sl_tp_block = (
-            f"<b>Entry Price:</b> {entry_price:.2f}\n"
-            f"<b>SL:</b> {sl_price:.2f} | <b>TP:</b> {tp_price:.2f}\n\n"
+            f"📍 <b>Entry Price:</b> {entry_price:.2f}\n"
+            f"🛑 <b>SL:</b> {sl_price:.2f}\n"
+            f"🎯 <b>TP:</b> {tp_price:.2f}\n\n"
         )
 
     _reason_line = re.sub(r"\s*\u2192\s*(?:BUY|SELL)\.?\s*$", "", str(_short_ml_reason(narrative)).strip())

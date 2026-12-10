@@ -123,10 +123,12 @@ _allacc = {}        # every account with closed trades (also the ones that are d
 _prev_bots = {}
 BOT_PUBLIC = ("Account Flip", "Aggressive Scalper", "Full Signal Coverage", "SpiritFX Signals Only")
 BOT_MIN_ACCOUNTS = 3
+BOT_MIN_START = 10.0
+BOT_MAX_PCT = 1000.0
 
 
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
-    if trades >= MIN_TRADES and start > 0:
+    if trades >= MIN_TRADES and start >= BOT_MIN_START and abs(pnl / start * 100.0) <= BOT_MAX_PCT:   # tiny or unknown starting balances give absurd percentages: left out of the bot averages
         b = str(bot).replace("Channel Signals Only", "SpiritFX Signals Only")
         d = _allacc.setdefault((group, key), {})
         old = d.get(str(uid))

@@ -11800,8 +11800,8 @@ NAPP_EX_CODES = {
     "flip_trade_open": (False, 409, "A trade is still open",
                         "Your Account Flip trade is still open. You can change accounts once it closes.",
                         "none", "flip_open"),
-    "account_not_yours": (False, 403, "Not one of your accounts",
-                          "That account number isn't one of your Exness accounts under SpiritFX. Check the number and try again.",
+    "account_not_yours": (False, 403, "Account number not under your email",
+                          "This account number is not under the email we verified. Check the number and try again. You may have typed the number of a different Exness account. Haven't opened an Exness account with this email yet? Open one with the same email we verified, then come back and send the account number here. If it matches, we'll connect it.",
                           "retry", "account_not_yours"),
     "account_linked_elsewhere": (False, 409, "Account already in use",
                                  "That trading account is already linked to another SpiritFX user. If it is yours, please contact support.",
@@ -38779,10 +38779,9 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         if number not in [str(a) for a in (accts or [])]:   # no account under the email on our link = not allowed either
             sent_ny = await update.message.reply_text(
-                f"🚫 <b>Account {number} is not connected to your verified email ({masked}).</b>\n\n"
-                + ("We don't see any Exness account opened under this email on our link yet. Open one with our link and try again in a few minutes."
-                   if not accts else
-                   "That account number doesn't match any Exness account under this email on our link. Check the number, and use the Exness account you opened with the same email you verified with us."),
+                "🚫 <b>This account number is not under the email we verified.</b>\n\n"
+                "Check the number and try again. You may have typed the number of a different Exness account.\n\n"
+                "Haven't opened an Exness account with this email yet? Open one with the same email we verified, then come back and send the account number here. If it matches, we'll connect it.",
                 parse_mode=ParseMode.HTML)
             schedule_auto_delete(sent_ny.chat_id, sent_ny.message_id)
             return

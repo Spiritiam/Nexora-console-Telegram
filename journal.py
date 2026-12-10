@@ -259,6 +259,24 @@ PXT_TRACK_NOTE = "PrimeXBT results are recorded here as your trades close, start
 
 
 def _pxt_trades_sync(user_id, start_utc, end_utc):
+    """PrimeXBT's own finished orders (real realised result) first; our watcher records are the backup."""
+    try:
+        ac = _get(f"pxt_api_accounts?user_id=eq.{user_id}&select=account_id&limit=1")
+        b = _d["broker"]("pxt:" + str(ac[0]["account_id"])) if ac else None
+        if b is not None:
+            oh = b.order_history(from_ms=int(start_utc.timestamp() * 1000), to_ms=int(end_utc.timestamp() * 1000), max_rows=8000)
+            res = []
+            for o in oh:
+                if o.get("rpl") is None or not o.get("executedAt"):
+                    continue
+                t = datetime.fromtimestamp(int(o["executedAt"]) / 1000, timezone.utc)
+                if start_utc <= t < end_utc:
+                    res.append((t, round(_num(o.get("rpl")), 2), str(o.get("symbol") or "")[:14]))
+            if res:
+                res.sort(key=lambda x: x[0])
+                return res
+    except Exception as e:
+        print(f"[JOURNAL] pxt orders not read for {user_id}, watcher used: {type(e).__name__}: {str(e)[:80]}")
     rows = _get(f"pxt_closed_trades?user_id=eq.{user_id}&closed_at=gte.{_iso(start_utc)}&closed_at=lt.{_iso(end_utc)}"
                 f"&select=symbol,pnl,closed_at&order=closed_at.asc&limit=1000")
     out = []

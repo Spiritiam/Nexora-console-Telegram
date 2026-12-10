@@ -12543,7 +12543,7 @@ async def _napp_exness_connect_checked(synth, number, password, server, name, re
         return _napp_ex_reply("not_under_spiritfx")
     if verdict != "approved":
         return _napp_ex_reply("exness_unavailable")
-    if accts and number not in [str(a) for a in accts]:
+    if number not in [str(a) for a in (accts or [])]:   # no account under the email on our link = not allowed either
         return _napp_ex_reply("account_not_yours")
 
     other, ook = await asyncio.to_thread(_exness_account_owner_for_link_sync, number, synth)
@@ -12613,7 +12613,7 @@ async def nexora_app_exness_connect_api_handler(request):
         return _napp_ex_reply("not_under_spiritfx")
     if verdict != "approved":
         return _napp_ex_reply("exness_unavailable")
-    if accts and number not in [str(a) for a in accts]:
+    if number not in [str(a) for a in (accts or [])]:   # no account under the email on our link = not allowed either
         return _napp_ex_reply("account_not_yours")
 
     other, ook = await asyncio.to_thread(_exness_account_owner_for_link_sync, number, synth)
@@ -38777,11 +38777,12 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode=ParseMode.HTML)
             schedule_auto_delete(sent_un.chat_id, sent_un.message_id)
             return
-        if accts and number not in [str(a) for a in accts]:
+        if number not in [str(a) for a in (accts or [])]:   # no account under the email on our link = not allowed either
             sent_ny = await update.message.reply_text(
                 f"🚫 <b>Account {number} is not connected to your verified email ({masked}).</b>\n\n"
-                "That account number doesn't match any Exness account under this email on our link. "
-                "Check the number, and use the Exness account you opened with the same email you verified with us.",
+                + ("We don't see any Exness account opened under this email on our link yet. Open one with our link and try again in a few minutes."
+                   if not accts else
+                   "That account number doesn't match any Exness account under this email on our link. Check the number, and use the Exness account you opened with the same email you verified with us."),
                 parse_mode=ParseMode.HTML)
             schedule_auto_delete(sent_ny.chat_id, sent_ny.message_id)
             return
@@ -40767,7 +40768,7 @@ async def run_exness_link_report(bot, admin_chat_id):
                 buckets["email_not_under_link"].append(line)
             elif verdict != "approved":
                 buckets["could_not_check"].append(line)
-            elif accts and number not in [str(a) for a in accts]:
+            elif number not in [str(a) for a in (accts or [])]:   # no account under the email on our link = not allowed either
                 buckets["account_not_under_email"].append(line)
             else:
                 buckets["ok"].append(line)

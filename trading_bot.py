@@ -24866,6 +24866,25 @@ async def journal_pxt_tick(context):
         print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
 
 
+async def journal_pxt_fills_tick(context):
+    """Every 5 minutes: copies PrimeXBT's own fills (result and fees) into pxt_fills. Read-only."""
+    import journal
+    try:
+        await asyncio.to_thread(journal.pxt_fills_sync, 2, False)
+    except Exception as e:
+        print(f"[JOURNAL] pxt fills tick error {type(e).__name__}: {str(e)[:100]}")
+
+
+async def pxtfills_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only. /pxtfills = pull PrimeXBT's last 3 days of fills now and compare with our own watcher, per account."""
+    if not update.effective_user or str(update.effective_user.id) != str(ADMIN_USER_ID):
+        return
+    import journal
+    await update.message.reply_text("Reading PrimeXBT fills...")
+    lines = await asyncio.to_thread(journal.pxt_fills_sync, 3, True)
+    await update.message.reply_text("\n".join(lines) if lines else "No PrimeXBT accounts found.")
+
+
 async def journal_exness_tick(context):
     """Every minute: records Exness trades as they close (see journal.exness_record_sync). Read-only, separate from auto trading."""
     import journal
@@ -44234,6 +44253,7 @@ def main():
     app.add_handler(CommandHandler("broadcastchannels", broadcastchannels_command))
     app.add_handler(CommandHandler("postleaderboard", postleaderboard_command))
     app.add_handler(CommandHandler("keyfix", keyfix_command))
+    app.add_handler(CommandHandler("pxtfills", pxtfills_command))
     app.add_handler(CommandHandler("backfillmlfeatures", backfillmlfeatures_command))
     app.add_handler(CommandHandler("fliptest", fliptest_command))
     app.add_handler(CommandHandler("exnessapitest", exnessapitest_command))
@@ -44429,6 +44449,14 @@ def main():
         )
     except Exception as _je:
         print(f"[JOURNAL] could not schedule pxt recorder: {type(_je).__name__}: {_je}")
+
+    try:
+        job_queue.run_repeating(
+            journal_pxt_fills_tick, interval=300, first=150, name="journal_pxt_fills",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 300},
+        )
+    except Exception as _je:
+        print(f"[JOURNAL] could not schedule pxt fills: {type(_je).__name__}: {_je}")
 
     try:
         job_queue.run_repeating(

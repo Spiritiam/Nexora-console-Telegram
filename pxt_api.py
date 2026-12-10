@@ -275,5 +275,25 @@ class PXTBroker:
             return self.close_symbol(payload.get("symbol"))
         return False, f"unsupported action {t}"
 
+    def fills(self, from_ms=None, to_ms=None, symbol=None, page=100, max_rows=5000):
+        """Read-only: executed fills (size, price, fee, realised P&L) from POST /v3/trading/report/fills, newest range first-paged."""
+        out, off = [], 0
+        while off < max_rows:
+            body = {"limit": page, "offset": off}
+            if from_ms is not None:
+                body["from"] = int(from_ms)
+            if to_ms is not None:
+                body["to"] = int(to_ms)
+            if symbol:
+                body["symbol"] = symbol
+            d = self._read("POST", "/v3/trading/report/fills", body)
+            rows = d.get("fills") or []
+            out += rows
+            if len(rows) < page or off + page >= int(d.get("total") or 0):
+                break
+            off += page
+            time.sleep(0.2)
+        return out
+
     def closed_position_profit(self, position_id):
         return None  # fills report not wired yet; callers treat None as unknown

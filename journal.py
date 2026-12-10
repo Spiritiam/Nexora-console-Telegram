@@ -269,6 +269,53 @@ def _pxt_trades_sync(user_id, start_utc, end_utc):
     return out
 
 
+def pxt_fills_sync(days=3, compare=False):
+    """Read-only toward PrimeXBT: pulls each account's executed fills (report/fills) into pxt_fills, so results come from
+    PrimeXBT's own numbers (realised P&L and fees) instead of only our own watcher. The watcher stays as the backup.
+    Returns a short text per account when compare=True."""
+    lines = []
+    try:
+        rows = _get("pxt_api_accounts?select=user_id,account_id&limit=500")
+    except Exception as e:
+        print(f"[JOURNAL] pxt fills: accounts read error {type(e).__name__}: {str(e)[:100]}")
+        return lines
+    now = datetime.now(timezone.utc)
+    frm = int((now - timedelta(days=days)).timestamp() * 1000)
+    for r in rows:
+        acct = str(r.get("account_id"))
+        try:
+            b = _d["broker"]("pxt:" + acct)
+            if b is None:
+                continue
+            fl = b.fills(from_ms=frm, to_ms=int(now.timestamp() * 1000) + 60000)
+            recs = []
+            for f in fl:
+                try:
+                    recs.append({"user_id": str(r["user_id"]), "account_id": acct, "fill_id": str(f.get("id")),
+                                 "order_id": str(f.get("orderId")), "symbol": str(f.get("symbol") or "")[:20],
+                                 "side": str(f.get("side") or ""), "qty": _num(f.get("qty")), "price": _num(f.get("price")),
+                                 "fee": _num(f.get("fee")), "rpl": _num(f.get("rpl")),
+                                 "filled_at": _iso(datetime.fromtimestamp(int(f.get("time")) / 1000, timezone.utc))})
+                except Exception:
+                    continue
+            for i in range(0, len(recs), 200):
+                _rest("POST", "pxt_fills?on_conflict=account_id,fill_id", json=recs[i:i + 200],
+                      headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+            if compare:
+                since = _iso(now - timedelta(days=days))
+                w = _get(f"pxt_closed_trades?account_id=eq.{acct}&closed_at=gte.{since}&select=pnl&limit=1000")
+                wsum = round(sum(_num(x.get("pnl")) for x in w), 2)
+                rpl = round(sum(x["rpl"] for x in recs), 2)
+                fee = round(sum(x["fee"] for x in recs), 2)
+                closing = sum(1 for x in recs if abs(x["rpl"]) > 0)
+                lines.append(f"{acct}: {len(recs)} fills, {closing} with a result | PrimeXBT result {rpl}, fees {fee} | our watcher {wsum} ({len(w)} trades)")
+        except Exception as e:
+            lines.append(f"{acct}: error {type(e).__name__}: {str(e)[:80]}")
+            print(f"[JOURNAL] pxt fills error for {acct}: {type(e).__name__}: {str(e)[:100]}")
+        time.sleep(0.3)
+    return lines
+
+
 def pxt_record_sync():
     """Every minute: remember the user's open PrimeXBT positions; when one has gone, store it as a closed trade
     with its last seen result. Read-only toward PrimeXBT (one positions call per account)."""

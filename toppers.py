@@ -552,7 +552,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                         a[0] += 1; a[1] += pct; a[2] += n; a[3] += w
                 rows = [{"bot": b, "accounts": a[0], "avg_pct": round(a[1] / a[0], 1),
                          "win_pct": round(a[3] / a[2] * 100) if a[2] else None}
-                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS]
+                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS and a[1] > 0]      # ranking only: bots with a positive average are listed, like the accounts list
                 rows.sort(key=lambda r: r["avg_pct"], reverse=True)
                 bots[g][key] = rows
     value = {"updated": now.isoformat(), "groups": groups, "stats": stats, "bots": bots}

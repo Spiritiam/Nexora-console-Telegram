@@ -100,8 +100,8 @@ function renderBots(){
  if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once at least 3 accounts have traded with a bot in this period.</span></div></div>'}
  else{const t=rows[0],f=x=>(x<0?'':'+')+x.toFixed(1)+'%';
   h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm">'+esc(t.bot)+'</div><div class="big">'+f(t.avg_pct)+'</div><div class="sm">average gain per account \u00b7 '+t.accounts+' accounts</div></div>'+(t.win_pct==null?'':'<div class="ring" style="--w:'+t.win_pct+'"><span><div>'+t.win_pct+'%<small>won</small></div></span></div>')+'</div>';
-  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+' accounts'+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?' style="color:var(--r)"':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
-  h+='<p class="fine">Average of every account that traded with the bot, including accounts that were down.</p>'}
+  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+' accounts'+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?'':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
+  h+='<p class="fine">Ranked by average gain per account.</p>'}
  const o=$('out');o.innerHTML=h;$('upd').textContent=ago(DATA.updated);
 }
 function render(){

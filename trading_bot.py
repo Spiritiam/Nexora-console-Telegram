@@ -3917,6 +3917,27 @@ async def run_redopic(context):
     """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
     try:
         ep = os.environ.get("REDOPIC", "").strip()
+        if "pxtdays" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # Admin only, read-only: the owner's PrimeXBT account result per day, straight from PrimeXBT's finished orders.
+            def _pxtdays():
+                import journal
+                b = journal._d["broker"]("pxt:D1426267")
+                now = datetime.now(timezone.utc)
+                oh = b.order_history(from_ms=int((now - timedelta(days=10)).timestamp() * 1000), to_ms=int(now.timestamp() * 1000) + 60000, max_rows=15000)
+                days = {}
+                for o in oh:
+                    if o.get("rpl") is None or not o.get("executedAt"):
+                        continue
+                    k = (datetime.fromtimestamp(int(o["executedAt"]) / 1000, timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d")
+                    t = days.setdefault(k, [0, 0.0]); t[0] += 1; t[1] += float(o["rpl"])
+                return len(oh), days
+            n, days = await asyncio.to_thread(_pxtdays)
+            lines = [f"PrimeXBT D1426267, finished orders read: {n}. Result per day (Lagos time):"]
+            lines += [f"{k}: {v[0]} orders, {round(v[1], 2)}" for k, v in sorted(days.items())]
+            lines.append(f"Total: {round(sum(v[1] for v in days.values()), 2)}")
+            await context.bot.send_message(chat_id=ADMIN_USER_ID, text="\n".join(lines))
+            print("[REDOPIC] PrimeXBT daily results sent to admin", flush=True)
+            return
         if ep.startswith("id:"):
             _q = f"id=eq.{ep[3:]}"
         else:

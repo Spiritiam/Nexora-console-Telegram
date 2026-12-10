@@ -29233,6 +29233,9 @@ def get_sl_tp_multipliers(pair_key, entry_price=None):
         return 1.8, 3.6
     elif pair_key in ("usoil", "xagusd"):
         return 3.0, 9.0
+    elif pair_key in ("nas100", "us30"):
+        # 10 Dec 2026, per explicit instruction: US Tech and US30 stop 60 pips, TP1 60, TP2 120 (1 pip = 1 point)
+        return 6, 12
     else:
         return 3, 6
 
@@ -43760,8 +43763,8 @@ SCHEDULED_PAIR_PIPS = {
     "GBPJPY": (50, 100),
     "BTCUSD": (50, 100),
     "ETHUSD": (50, 100),
-    "US30": (30, 60),
-    "NAS100": (30, 60),
+    "US30": (60, 120),
+    "NAS100": (60, 120),
     "XAGUSD": (50, 150),
     "USOIL": (50, 150),
 }

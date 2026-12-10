@@ -269,7 +269,20 @@ def _pxt_data(now):
             bot = BOT_LABELS.get((acct[0] if acct else {}).get("bot_choice"), "Auto trading")
         except Exception:
             bot = "Auto trading"
-        out[uid] = {"tr": tr, "bal": float(bal), "bot": bot}
+        out[uid] = {"tr": tr, "bal": float(bal), "bot": bot, "otr": None, "ofrom": None}
+        try:                                   # PrimeXBT's own finished orders carry the real realised result: preferred over our watcher
+            b = _d["broker"]("pxt:" + str(ac[0].get("account_id")))
+            if b is not None:
+                cap = 15000
+                oh = b.order_history(from_ms=int((now - timedelta(days=90)).timestamp() * 1000),
+                                     to_ms=int(now.timestamp() * 1000) + 60000, max_rows=cap)
+                ot = [(int(o["executedAt"]) // 1000, _num(o["rpl"])) for o in oh if o.get("rpl") is not None and o.get("executedAt")]
+                if ot:
+                    out[uid]["otr"] = ot
+                    if len(oh) >= cap:         # too busy to read all 90 days: only trust the stretch that was read
+                        out[uid]["ofrom"] = min(int(o["executedAt"]) // 1000 for o in oh if o.get("executedAt"))
+        except Exception as ex:
+            print(f"[TOP] PrimeXBT orders for {uid} not read, watcher used: {type(ex).__name__}: {str(ex)[:80]}")
     return out
 
 
@@ -322,13 +335,16 @@ def _fill_forex(best, now, store):
         for uid, e in (_pxt_cache.get("data") or {}).items():
             for key, days in PERIODS:
                 since = _ep(_since(now, days))
-                win = [x for x in e["tr"] if x[0] >= since]
+                trs = e["tr"]
+                if e.get("otr") and (e.get("ofrom") is None or since >= e["ofrom"]):
+                    trs = e["otr"]
+                win = [x for x in trs if x[0] >= since]
                 pnl = sum(x[1] for x in win)
                 n, w = len(win), sum(1 for x in win if x[1] > 0)
                 o = (ov.get(uid) or {}).get(key)
                 if o is not None:
                     pnl, n, w = float(o), max(n, 1), max(w, 1)
-                sb = _anchored_start("pxt", uid, e["bal"], since, e["tr"], [], e["bal"] - pnl)
+                sb = _anchored_start("pxt", uid, e["bal"], since, trs, [], e["bal"] - pnl)
                 _add(best, "forex", key, uid, pnl, n, w, sb, e["bot"], "PrimeXBT")
                 _stat(("forex", key), uid, n, w)
     except Exception as ex:

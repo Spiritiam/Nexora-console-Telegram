@@ -334,8 +334,8 @@ AUTO_LABEL = "\U0001F500 Auto (all pairs)"
 
 
 def _ui_pair(name):
-    """What people read for a pair: the stored pair_name NAS100 is shown as 'US Tech' (that is what Exness calls it)."""
-    return {"NAS100": "US Tech"}.get(str(name or "").upper(), name)
+    """What people read for a pair: the stored pair_name NAS100 is shown as USTEC (the Exness symbol name)."""
+    return {"NAS100": "USTEC"}.get(str(name or "").upper(), name)
 
 
 def pair_display(pair_key):
@@ -4064,7 +4064,7 @@ def _short_backed_line(text):
 
 
 async def run_editname(context):
-    """One-off (env EDITNAME="<signal id>"): shows the pair as 'US Tech' instead of NAS100 on an already posted signal in every channel.
+    """One-off (env EDITNAME="<signal id>"): shows the pair as USTEC instead of NAS100 on an already posted signal in every channel.
     The caption is edited in place and the picture is redrawn (same candles up to the post time) and swapped in place: nothing is deleted or reposted."""
     try:
         sid = int(os.environ.get("EDITNAME", "").strip())
@@ -4085,7 +4085,7 @@ async def run_editname(context):
                     break
             except Exception as _e:
                 print(f"[EDITNAME] forward failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
-        new_html = (html or "").replace("NAS100", "US Tech")
+        new_html = (html or "").replace("NAS100", "USTEC").replace("US Tech", "USTEC")
         # the picture, redrawn with the new name
         img_path = None
         try:
@@ -22124,7 +22124,7 @@ PAIR_CONFIG = {
         "pip_label": "points",
         "decimals": 2,
         "mt5_symbol": "USTECm",
-        "display": "US Tech 📈",
+        "display": "USTEC 📈",
         "av_symbol": "NDX",
         "av_type": "index",
         "td_symbol": "NDX",

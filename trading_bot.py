@@ -41912,6 +41912,25 @@ async def keyfix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _send_perm_notice(context.bot, update.effective_user.id)
         await update.message.reply_text("That is the test. Send /keyfix send to send it to the users.")
         return
+    if args[0].lower() == "app":
+        # Phone notification to the 2 app users whose Exness key was refused (one has Trading off, one has a key Exness no longer accepts).
+        notes = {
+            "9000000095891": ("Your trade was not placed",
+                "When you made your Exness API key, the Trading switch was not turned on, so the bot cannot trade for you. "
+                "Make a new key with Trading ON and Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
+            "9000000006801": ("Your trade was not placed",
+                "Exness no longer accepts your API key, so the bot cannot trade for you. "
+                "Make a new key with Trading ON and Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
+        }
+        loop = asyncio.get_running_loop()
+        lines = []
+        for uid, (t, b) in notes.items():
+            toks = await loop.run_in_executor(None, _napp_push_tokens_sync, uid)
+            if toks:
+                await loop.run_in_executor(None, _napp_push_send_sync, uid, t, b)
+            lines.append(f"{uid}: {'sent to ' + str(len(toks)) + ' phone(s)' if toks else 'no phone registered, nothing sent'}")
+        await update.message.reply_text("App users:\n" + "\n".join(lines))
+        return
     ok = 0
     for uid in ("9168206340", "7958337392"):
         try:

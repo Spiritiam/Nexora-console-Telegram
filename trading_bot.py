@@ -1763,21 +1763,12 @@ def _note_trade_fail(account_ref, reason):
 
 EXNESS_NO_TRADE_PERMISSION_TEXT = (
     "⚠️ <b>Your trade was not placed</b>\n\n"
-    "<b>Why?</b> When you were creating your API key on the <b>Exness website</b>, one switch was not turned on. "
-    "It is called <b>Trading</b>. This switch is what allows the bot to place trades for you. "
-    "Without it, Exness blocks the bot, so no trade can open.\n\n"
-    "Your money is safe and your account is fine. It only needs a small fix.\n\n"
-    "<b>How to fix it (about 2 minutes):</b>\n"
-    "1️⃣ Log in to the <b>Exness website</b>\n"
-    "2️⃣ Tap the menu, then tap <b>Profile</b>\n"
-    "3️⃣ Tap <b>API management</b> and create a <b>new key</b> (a key is like a special password that lets the bot trade for you)\n"
-    "4️⃣ Turn <b>ON</b> the <b>Trading</b> switch and choose <b>Full access</b>\n"
-    "5️⃣ Choose the <b>account</b> you want the bot to trade\n"
-    "6️⃣ Set <b>Expiry date</b> to <b>Never</b>\n"
-    "7️⃣ Tap <b>Generate key</b>, then copy the two codes Exness shows you: the <b>API key</b> and the <b>secret key</b>\n"
-    "8️⃣ Come back here, open <b>Exness Auto-Trade</b> and connect again with the new codes\n\n"
-    "🎥 <b>Not sure how? Watch this short video and follow each step. Make sure the Trading switch is ON:</b> https://youtu.be/3CiHl-4gISI\n\n"
-    "Already did all this and still see this message? Please contact support and we will help you."
+    "<b>Why?</b> When you made your API key on the <b>Exness website</b>, the <b>Trading</b> switch was not turned on. "
+    "Without it, the bot cannot place trades for you.\n\n"
+    "Your money is safe. It only needs a small fix.\n\n"
+    "🎥 <b>Watch this short video and make a new key with Trading ON:</b>\n"
+    "https://youtu.be/3CiHl-4gISI\n\n"
+    "Still see this message after that? Please contact support."
 )
 
 

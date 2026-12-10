@@ -332,6 +332,12 @@ SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal
 AUTO_LABEL = "\U0001F500 Auto (all pairs)"
 
 
+
+def _ui_pair(name):
+    """What people read for a pair: the stored pair_name NAS100 is shown as 'US Tech' (that is what Exness calls it)."""
+    return {"NAS100": "US Tech"}.get(str(name or "").upper(), name)
+
+
 def pair_display(pair_key):
     if pair_key == "auto":
         return AUTO_LABEL
@@ -4057,6 +4063,76 @@ def _short_backed_line(text):
     return t
 
 
+async def run_editname(context):
+    """One-off (env EDITNAME="<signal id>"): shows the pair as 'US Tech' instead of NAS100 on an already posted signal in every channel.
+    The caption is edited in place and the picture is redrawn (same candles up to the post time) and swapped in place: nothing is deleted or reposted."""
+    try:
+        sid = int(os.environ.get("EDITNAME", "").strip())
+        bot = _app_instance.bot
+        cms = await asyncio.to_thread(get_signal_channel_messages, sid)
+        rows = await asyncio.to_thread(lambda: requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&select=*", headers=sb_headers(), timeout=15).json())
+        sig = rows[0]
+        html = None
+        for _cid, _mid in cms:
+            try:
+                fw = await bot.forward_message(chat_id=ADMIN_USER_ID, from_chat_id=int(_cid), message_id=int(_mid))
+                html = fw.caption_html
+                try:
+                    await bot.delete_message(chat_id=ADMIN_USER_ID, message_id=fw.message_id)
+                except Exception:
+                    pass
+                if html:
+                    break
+            except Exception as _e:
+                print(f"[EDITNAME] forward failed: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
+        new_html = (html or "").replace("NAS100", "US Tech")
+        # the picture, redrawn with the new name
+        img_path = None
+        try:
+            _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "nas100")
+            candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=300, force_fresh=True)
+            posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+            cc = [c for c in candles if _candle_dt(c) is not None and _candle_dt(c) < posted]
+            os.makedirs(CHART_OUTPUT_DIR, exist_ok=True)
+            img_path = os.path.join(CHART_OUTPUT_DIR, f"editname_{sid}.png")
+            ok = await asyncio.to_thread(generate_signal_chart, PAIR_CONFIG[_pk]["display"], "Momentum", sig["direction"], cc,
+                                         sig["entry_price"], sig["stop_loss"], sig["take_profit"], img_path, 45, True, sig.get("tp1"), False,
+                                         side_tag="New York session")
+            if not ok:
+                img_path = None
+        except Exception as _e:
+            print(f"[EDITNAME] picture not redrawn: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+        done_t = done_p = 0
+        new_fid = None
+        for _cid, _mid in cms:
+            markup = get_channel_button()
+            try:
+                if img_path:
+                    with open(img_path, "rb") as fh:
+                        r = await bot.edit_message_media(chat_id=int(_cid), message_id=int(_mid),
+                                                         media=InputMediaPhoto(fh, caption=new_html or None, parse_mode=ParseMode.HTML), reply_markup=markup)
+                    done_p += 1
+                    if not new_fid and getattr(r, "photo", None):
+                        new_fid = r.photo[-1].file_id
+                elif new_html:
+                    await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_html, parse_mode=ParseMode.HTML, reply_markup=markup)
+                done_t += 1
+            except Exception as _e:
+                print(f"[EDITNAME] edit in {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+                if new_html:
+                    try:
+                        await bot.edit_message_caption(chat_id=int(_cid), message_id=int(_mid), caption=new_html, parse_mode=ParseMode.HTML, reply_markup=markup)
+                        done_t += 1
+                    except Exception:
+                        pass
+            await asyncio.sleep(0.4)
+        if new_fid:
+            await asyncio.to_thread(_patch_signal_sync, sid, {"chart_file_id": new_fid})
+        print(f"[EDITNAME] signal {sid}: text edited in {done_t} of {len(cms)} channel(s), picture swapped in {done_p}", flush=True)
+    except Exception as e:
+        print(f"[EDITNAME] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
 async def run_editsig(context):
     """One-off (env EDITSIG="<signal id>"): rewrites the price labels of an already posted signal to
     'Entry Price:', 'SL:', 'TP1:', 'TP2:' (bold, with the colon), editing the caption in place in every channel
@@ -6597,7 +6673,7 @@ async def run_trend_alerts(context):
                         await context.bot.send_message(
                             chat_id=int(row["user_id"]),
                             text=(f"✅ <b>{cfg['display']}</b> has come to a good position to {d.lower()} now.\n\n"
-                                  f"Send <b>{cfg['pair_name']}</b> to get your signal."),
+                                  f"Send <b>{_ui_pair(cfg['pair_name'])}</b> to get your signal."),
                             parse_mode=ParseMode.HTML)
                     except Exception as e:
                         print(f"[TREND ALERT] could not message {row['user_id']}: {type(e).__name__}", flush=True)
@@ -13486,7 +13562,7 @@ def _napp_push_new_signal(signal_id, pair_name):
     _NAPP_PUSH_SIGNAL_SEEN.add(signal_id)
     import threading
     threading.Thread(target=_napp_push_broadcast_sync, daemon=True, args=(
-        "signals", f"New Signal: {pair_name}", "A new trade signal has just been posted. Tap to view it.",
+        "signals", f"New Signal: {_ui_pair(pair_name)}", "A new trade signal has just been posted. Tap to view it.",
         {"type": "signal", "signal_id": signal_id})).start()
 
 
@@ -22048,7 +22124,7 @@ PAIR_CONFIG = {
         "pip_label": "points",
         "decimals": 2,
         "mt5_symbol": "USTECm",
-        "display": "NAS100 📈",
+        "display": "US Tech 📈",
         "av_symbol": "NDX",
         "av_type": "index",
         "td_symbol": "NDX",
@@ -42640,7 +42716,7 @@ async def _post_sl_to_channels(sig, photo):
     from telegram import ReplyParameters as _RP
     _n = 0
     for _cid, _mid in await asyncio.to_thread(get_signal_channel_messages, sig["id"]):
-        cap = f"<b>{sig.get('pair_name')} SL HIT</b> \u274c"
+        cap = f"<b>{_ui_pair(sig.get('pair_name'))} SL HIT</b> \u274c"
         try:
             try:
                 if isinstance(photo, str) and os.path.exists(photo):
@@ -42776,7 +42852,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                         with open(path, "rb") as fh3:
                             _em = await _app_instance.bot.edit_message_media(
                                 chat_id=_cid, message_id=_mid,
-                                media=InputMediaPhoto(fh3, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
+                                media=InputMediaPhoto(fh3, caption=f"<b>{_ui_pair(sig.get('pair_name'))} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML))
                         try:
                             _fid_chan = _fid_chan or _em.photo[-1].file_id
                         except Exception:
@@ -42806,13 +42882,13 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                     try:
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                chat_id=_cid, photo=fh2, caption=f"<b>{_ui_pair(sig.get('pair_name'))} {label} HIT</b> \u2705", parse_mode=ParseMode.HTML,
                                 reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
                     except Exception as _e0:
                         print(f"[RESULT PIC] {sig['id']} {label} strict reply in {_cid} failed ({type(_e0).__name__}: {str(_e0)[:80]}) - trying the plain reply", flush=True)
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} {label} HIT</b> \u2705",
+                                chat_id=_cid, photo=fh2, caption=f"<b>{_ui_pair(sig.get('pair_name'))} {label} HIT</b> \u2705",
                                 parse_mode=ParseMode.HTML, reply_to_message_id=_mid, allow_sending_without_reply=True)
                     print(f"[RESULT PIC] {sig['id']} {label} posted to {_cid}")
                     try:
@@ -42899,12 +42975,12 @@ async def _send_deriv_result_picture(sig, idx, candles, upto_t, label):
                     try:
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                chat_id=_cid, photo=fh2, caption=f"<b>{_ui_pair(sig.get('pair_name'))} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
                                 reply_parameters=_RP(message_id=int(_mid), allow_sending_without_reply=False))
                     except Exception:
                         with open(path, "rb") as fh2:
                             _sent = await _app_instance.bot.send_photo(
-                                chat_id=_cid, photo=fh2, caption=f"<b>{sig.get('pair_name')} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
+                                chat_id=_cid, photo=fh2, caption=f"<b>{_ui_pair(sig.get('pair_name'))} TP HIT</b> \u2705", parse_mode=ParseMode.HTML,
                                 reply_to_message_id=_mid, allow_sending_without_reply=True)
                     _fid = _sent.photo[-1].file_id
                     print(f"[DERIV RESULT] {sig['id']} TP posted to {_cid}", flush=True)
@@ -44651,6 +44727,8 @@ def main():
         job_queue.run_once(run_sigcheck, when=90, name="sigcheck")
     if os.environ.get("EDITSIG"):
         job_queue.run_once(run_editsig, when=90, name="editsig")
+    if os.environ.get("EDITNAME"):
+        job_queue.run_once(run_editname, when=60, name="editname")
     if os.environ.get("FIXTP2"):
         job_queue.run_once(run_fixtp2, when=90, name="fixtp2")
     if os.environ.get("EDITCAPS"):

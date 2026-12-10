@@ -53,7 +53,12 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 @keyframes skm{from{background-position:100% 0}to{background-position:0 0}}
 .err{text-align:center;padding:26px 20px}.err b{display:block;font-size:17px;margin-bottom:6px}.btn{margin-top:14px;background:var(--g);color:#04170a;border:0;border-radius:99px;padding:12px 24px;font:700 15px Geist,sans-serif;cursor:pointer}
 @media(prefers-reduced-motion:reduce){.sk,.live b::after,.dot::after{animation:none}.bar i{transition:none}}
+.app{display:flex;align-items:center;gap:12px;margin-bottom:16px;padding:10px 12px;border-radius:20px;background:rgba(47,224,122,.12);border:1px solid rgba(47,224,122,.45)}
+.app .ic{flex:none;width:40px;height:40px;border-radius:12px;background:var(--g);color:#04170a;font-weight:800;font-size:20px;display:flex;align-items:center;justify-content:center}
+.app .tx{flex:1;min-width:0}.app .tx b{display:block;font-size:14px}.app .tx span{display:block;font-size:12px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app .bt{display:flex;gap:6px;flex:none}.app.two{flex-wrap:wrap}.app.two .bt{width:100%}.app.two .bt a{flex:1;text-align:center}.app .bt a{background:var(--g);color:#04170a;text-decoration:none;font-weight:700;font-size:13px;padding:9px 14px;border-radius:99px;white-space:nowrap}
 </style></head><body><div class="w">
+<div class="app"><div class="ic">S</div><div class="tx"><b>Get the SpiritFX app</b><span>Auto trading, signals and more</span></div><div class="bt" id="appbt"></div></div>
 <div class="top"><div class="logo">SPIRIT<i>F</i><u>X</u></div><div class="live"><b></b>Live accounts</div></div>
 <h1>Top performers</h1>
 <p class="sub">Live accounts that made the most profit using SpiritFX auto-trading, and the bot behind each result.</p>
@@ -104,4 +109,7 @@ async function load(){$('sk').classList.remove('hide');$('out').classList.add('h
 $('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;keep();document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 $('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;keep();document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 load();
-</script></body></html>
+</script><script>(function(){var I="https://apps.apple.com/ng/app/spiritfx-academy/id6505009377",A="https://play.google.com/store/apps/details?id=org.spiritfx.spiritfxacademyapp",u=navigator.userAgent||"",b=document.getElementById("appbt");
+function a(h,t){return '<a href="'+h+'" target="_blank" rel="noopener">'+t+'</a>'}
+if(/iPhone|iPad|iPod/i.test(u))b.innerHTML=a(I,"Download");else if(/Android/i.test(u))b.innerHTML=a(A,"Download");else{b.innerHTML=a(I,"App Store")+a(A,"Google Play");b.parentNode.className+=" two"}})();</script>
+</body></html>

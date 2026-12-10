@@ -1763,7 +1763,7 @@ def _note_trade_fail(account_ref, reason):
 
 EXNESS_NO_TRADE_PERMISSION_TEXT = (
     "⚠️ <b>Your trade was not placed</b>\n\n"
-    "<b>Why?</b> When you connected your Exness account to us, one switch was not turned on. "
+    "<b>Why?</b> When you were creating your API key on the <b>Exness website</b>, one switch was not turned on. "
     "It is called <b>Trading</b>. This switch is what allows the bot to place trades for you. "
     "Without it, Exness blocks the bot, so no trade can open.\n\n"
     "Your money is safe and your account is fine. It only needs a small fix.\n\n"

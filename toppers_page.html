@@ -49,6 +49,12 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 .cta{display:block;margin-top:14px;padding:15px;border-radius:99px;text-align:center;background:var(--g);color:#04170a;text-decoration:none;font-weight:700;font-size:16px}
 .fine{margin-top:18px;font-size:11.5px;color:#6f7d8b;line-height:1.55}.upd{font-size:12px;color:var(--mu);text-align:center;margin-top:14px}
 .hide{display:none!important}
+.bh{position:relative;overflow:hidden;border-color:rgba(47,224,122,.35);background:linear-gradient(160deg,rgba(47,224,122,.2),rgba(255,255,255,.04) 60%);display:flex;align-items:center;gap:16px;justify-content:space-between}
+.bh .tx{min-width:0}.bh .nm{font-size:24px;font-weight:700;letter-spacing:-.03em;margin:6px 0 2px}.bh .sm{font-size:13px;color:var(--mu);line-height:1.45}
+.bh .big{font-size:clamp(46px,15vw,62px);font-weight:700;letter-spacing:-.05em;line-height:1;color:var(--g);margin:10px 0 4px;font-variant-numeric:tabular-nums}
+.ring{flex:none;width:84px;height:84px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--g) calc(var(--w)*1%),rgba(255,255,255,.12) 0)}
+.ring span{width:66px;height:66px;border-radius:50%;background:#0a1410;display:grid;place-items:center;font-weight:700;font-size:17px;text-align:center;line-height:1.1}.ring small{display:block;font-size:10.5px;font-weight:600;color:var(--mu)}
+.br{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:10px}.br .rk{font-size:22px;flex:none;width:30px;text-align:center}.br .n{flex:1;min-width:0}.br .n b{display:block;font-size:16px}.br .n small{font-size:12.5px;color:var(--mu)}.br .p{font-weight:700;font-size:20px;color:var(--g);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .sk{display:block;border-radius:22px;height:150px;margin-bottom:12px;background:linear-gradient(100deg,rgba(255,255,255,.05) 30%,rgba(255,255,255,.13) 50%,rgba(255,255,255,.05) 70%);background-size:300% 100%;animation:skm 1.4s ease-in-out infinite}
 @keyframes skm{from{background-position:100% 0}to{background-position:0 0}}
 .err{text-align:center;padding:26px 20px}.err b{display:block;font-size:17px;margin-bottom:6px}.btn{margin-top:14px;background:var(--g);color:#04170a;border:0;border-radius:99px;padding:12px 24px;font:700 15px Geist,sans-serif;cursor:pointer}
@@ -62,6 +68,7 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <div class="top"><div class="logo">SPIRIT<i>F</i><u>X</u></div><div class="live"><b></b>Live accounts</div></div>
 <h1>Top performers</h1>
 <p class="sub">Live accounts that made the most profit using SpiritFX auto-trading, and the bot behind each result.</p>
+<div class="tabs" id="vt"><button class="tab on" data-v="acc">Accounts</button><button class="tab" data-v="bots">Bots</button></div>
 <div class="tabs" id="gt"><button class="tab on" data-g="forex">Forex</button><button class="tab" data-g="deriv">Deriv</button></div>
 <div class="chips" id="pt"><button class="tab" data-p="1d">Today</button><button class="tab on" data-p="7d">7 days</button><button class="tab" data-p="30d">1 month</button><button class="tab" data-p="90d">3 months</button></div>
 <div id="sk"><span class="sk"></span><span class="sk" style="height:90px"></span></div>
@@ -71,7 +78,7 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 <div class="upd" id="upd"></div>
 </div>
 <script>
-const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d';
+const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d',view='acc';
 try{const sv=JSON.parse(localStorage.getItem('sfxTop')||'{}'),hs=new URLSearchParams(location.hash.slice(1));const g0=hs.get('g')||sv.g;if(g0==='forex'||g0==='deriv')grp=g0;
  document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp));document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x.dataset.p===per))}catch(e){}
 const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per}));history.replaceState(null,'','#g='+grp+'&p='+per)}catch(e){}};
@@ -83,7 +90,18 @@ const money=n=>'$'+(Math.abs(n)<100?n.toFixed(2):Math.round(n).toLocaleString('e
 function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.textContent='+'+money(to);return}
  const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+money(to*e);if(k<1)requestAnimationFrame(f)})(t0)}
 function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<2?'Updated just now':m<60?'Updated '+m+' min ago':m<1440?'Updated '+Math.round(m/60)+' h ago':'Updated '+Math.round(m/1440)+' d ago'}
+function renderBots(){
+ const rows=((((DATA.bots||{})[grp])||{})[per])||[],pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'];
+ let h='';
+ if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once at least 3 accounts have traded with a bot in this period.</span></div></div>'}
+ else{const t=rows[0],f=x=>(x<0?'':'+')+x.toFixed(1)+'%';
+  h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm">'+esc(t.bot)+'</div><div class="big">'+f(t.avg_pct)+'</div><div class="sm">average gain per account \u00b7 '+t.accounts+' accounts</div></div>'+(t.win_pct==null?'':'<div class="ring" style="--w:'+t.win_pct+'"><span><div>'+t.win_pct+'%<small>won</small></div></span></div>')+'</div>';
+  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+' accounts'+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?' style="color:var(--r)"':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
+  h+='<p class="fine">Average of every account that traded with the bot, including accounts that were down.</p>'}
+ const o=$('out');o.innerHTML=h;$('upd').textContent=ago(DATA.updated);
+}
 function render(){
+ if(view==='bots')return renderBots();
  const lst=((DATA.groups||{})[grp]||{})[per]||[],st=(((DATA.stats||{})[grp])||{})[per]||null,gname=grp==='forex'?'Forex':'Deriv',pname=per==='1d'?'day':per==='7d'?'7 days':per==='30d'?'month':'3 months';
  let h='';
  if(lst.length){const t=lst[0];
@@ -107,6 +125,7 @@ async function load(){$('sk').classList.remove('hide');$('out').classList.add('h
  try{const r=await fetch('/api/nexora/top');if(!r.ok)throw 0;DATA=await r.json();(DATA.hidden||[]).forEach(g=>{const b=document.querySelector('#gt [data-g="'+g+'"]');if(b)b.style.display='none';if(grp===g){grp='forex';document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp))}});$('sk').classList.add('hide');$('out').classList.remove('hide');render()}
  catch(e){$('sk').classList.add('hide');const o=$('out');o.classList.remove('hide');o.innerHTML='<div class="glass err"><b>Could not load the board</b><span style="color:var(--mu)">Check your connection and try again.</span><br><button class="btn" id="rt">Try again</button></div>';$('rt').onclick=load}}
 $('gt').onclick=e=>{const b=e.target.closest('[data-g]');if(!b)return;grp=b.dataset.g;keep();document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
+$('vt').onclick=e=>{const b=e.target.closest('[data-v]');if(!b)return;view=b.dataset.v;document.querySelectorAll('#vt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 $('pt').onclick=e=>{const b=e.target.closest('[data-p]');if(!b)return;per=b.dataset.p;keep();document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x===b));if(DATA)render()};
 load();
 </script><script>(function(){var I="https://apps.apple.com/ng/app/spiritfx-academy/id6505009377",A="https://play.google.com/store/apps/details?id=org.spiritfx.spiritfxacademyapp",u=navigator.userAgent||"",b=document.getElementById("appbt");

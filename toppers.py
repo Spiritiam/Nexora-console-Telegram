@@ -119,7 +119,19 @@ def _num(v):
         return 0.0
 
 
+_allacc = {}        # every account with closed trades (also the ones that are down), only used for the per-bot averages
+_prev_bots = {}
+BOT_PUBLIC = ("Account Flip", "Aggressive Scalper", "Full Signal Coverage", "SpiritFX Signals Only")
+BOT_MIN_ACCOUNTS = 3
+
+
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
+    if trades >= MIN_TRADES and start > 0:
+        b = str(bot).replace("Channel Signals Only", "SpiritFX Signals Only")
+        d = _allacc.setdefault((group, key), {})
+        old = d.get(str(uid))
+        if not old or trades > old[2]:
+            d[str(uid)] = (pnl / start * 100.0, pnl, trades, wins, b)
     if trades < MIN_TRADES or pnl <= 0:   # only accounts that are up are ever listed
         return
     e = {"uid": str(uid), "pct": (pnl / start * 100.0) if start > 0 else 0.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
@@ -213,6 +225,7 @@ def _fill_forex(best, now, store):
     for key, _ in PERIODS:
         best["forex"][key].clear()
         _stats.pop(("forex", key), None)
+        _allacc.pop(("forex", key), None)
     for ref, st in store.items():
         try:
             at = datetime.fromisoformat(st["at"])
@@ -525,7 +538,22 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                 d = _stats.get((g, key)) or {"accounts": set(), "trades": 0, "wins": 0}
                 stats[g][key] = {"accounts": len(d["accounts"]), "trades": d["trades"],
                                  "win_pct": round(d["wins"] / d["trades"] * 100) if d["trades"] else None}
-    value = {"updated": now.isoformat(), "groups": groups, "stats": stats}
+    bots = dict(_prev_bots)
+    for g in best:
+        if g in counts:
+            bots[g] = {}
+            for key, _ in PERIODS:
+                agg = {}
+                for pct, pnl, n, w, b in (_allacc.get((g, key)) or {}).values():
+                    if b in BOT_PUBLIC:
+                        a = agg.setdefault(b, [0, 0.0, 0, 0])
+                        a[0] += 1; a[1] += pct; a[2] += n; a[3] += w
+                rows = [{"bot": b, "accounts": a[0], "avg_pct": round(a[1] / a[0], 1),
+                         "win_pct": round(a[3] / a[2] * 100) if a[2] else None}
+                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS]
+                rows.sort(key=lambda r: r["avg_pct"], reverse=True)
+                bots[g][key] = rows
+    value = {"updated": now.isoformat(), "groups": groups, "stats": stats, "bots": bots}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},
           headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
     return value
@@ -539,6 +567,9 @@ def refresh_sync():
     prev = pb.get("groups")
     prev_stats = pb.get("stats")
     _stats.clear()
+    _allacc.clear()
+    _prev_bots.clear()
+    _prev_bots.update(pb.get("bots") or {})
     value = None
     for g, fn in (("deriv", _deriv_sync), ("forex", _forex_sync)):
         try:

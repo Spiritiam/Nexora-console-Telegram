@@ -30993,10 +30993,10 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     response = (
         f"{signal_emoji} <b>{strength} {direction} {display}</b>\n"
         f"{_short_backed_line(narrative)}\n\n"
-        f"<b>Entry Price:</b> {entry_price}\n"
-        f"<b>SL:</b> {stop_loss}{sl_pips_txt}\n"
-        f"<b>TP1:</b> {take_profit_1}{tp1_pips_txt}\n"
-        f"<b>TP2:</b> {take_profit}{tp2_pips_txt}\n\n"
+        f"📍 <b>Entry Price:</b> {entry_price}\n"
+        f"🛑 <b>SL:</b> {stop_loss}{sl_pips_txt}\n"
+        f"🎯 <b>TP1:</b> {take_profit_1}{tp1_pips_txt}\n"
+        f"🎯 <b>TP2:</b> {take_profit}{tp2_pips_txt}\n\n"
     )
     if fundamental_reason:
         response += f"<b>Fundamental Analysis:</b> {fundamental_reason}\n\n"

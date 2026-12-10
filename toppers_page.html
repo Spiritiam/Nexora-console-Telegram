@@ -97,11 +97,11 @@ function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new
 function renderBots(){
  const rows=((((DATA.bots||{})[grp])||{})[per])||[],pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'];
  let h='';
- if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once at least 3 accounts have traded with a bot in this period.</span></div></div>'}
+ if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once accounts in profit have traded with a bot in this period.</span></div></div>'}
  else{const t=rows[0],f=x=>(x<0?'':'+')+x.toFixed(1)+'%';
-  h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm">'+esc(t.bot)+'</div><div class="big">'+f(t.avg_pct)+'</div><div class="sm">average gain per account \u00b7 '+t.accounts+' accounts</div></div>'+(t.win_pct==null?'':'<div class="ring" style="--w:'+t.win_pct+'"><span><div>'+t.win_pct+'%<small>won</small></div></span></div>')+'</div>';
-  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+' accounts'+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?'':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
-  h+='<p class="fine">Ranked by average gain per account.</p>'}
+  h+='<div class="glass bh"><div class="tx"><span class="tag tg">\u{1F451} BEST BOT '+pn+'</span><div class="nm">'+esc(t.bot)+'</div><div class="big">'+f(t.avg_pct)+'</div><div class="sm">average gain per account in profit \u00b7 '+t.accounts+(t.accounts===1?' account':' accounts')</div></div>'+(t.win_pct==null?'':'<div class="ring" style="--w:'+t.win_pct+'"><span><div>'+t.win_pct+'%<small>won</small></div></span></div>')+'</div>';
+  h+=rows.slice(1).map((e,i)=>'<div class="glass br"><span class="rk">'+(med[i+1]||(i+2))+'</span><div class="n"><b>'+esc(e.bot)+'</b><small>'+e.accounts+(e.accounts===1?' account':' accounts')+(e.win_pct==null?'':' \u00b7 '+e.win_pct+'% won')+'</small></div><span class="p"'+(e.avg_pct<0?'':'')+'>'+f(e.avg_pct)+'</span></div>').join('');
+  h+='<p class="fine">Ranked by average gain of accounts in profit.</p>'}
  const o=$('out');o.innerHTML=h;$('upd').textContent=ago(DATA.updated);
 }
 function render(){

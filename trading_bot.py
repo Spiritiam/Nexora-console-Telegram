@@ -1761,12 +1761,31 @@ def _note_trade_fail(account_ref, reason):
     _LAST_TRADE_FAIL[str(account_ref)] = str(reason)[:300]
 
 
+EXNESS_NO_TRADE_PERMISSION_TEXT = (
+    "⚠️ <b>Your trade was not placed: your Exness key is not allowed to trade</b>\n\n"
+    "Exness refused the API key you connected, because the key was created <b>without permission to trade</b>. "
+    "Your account and your money are fine. The key just needs the Trading permission switched on.\n\n"
+    "<b>To fix it, create a new key on the Exness website:</b>\n"
+    "1️⃣ Menu → <b>Profile</b> → <b>API management</b> → create a new API key\n"
+    "2️⃣ Switch <b>Trading</b> ON and choose <b>Full access</b>\n"
+    "3️⃣ Select the <b>account you want to connect</b>\n"
+    "4️⃣ Set <b>Expiry date</b> to <b>Never</b>\n"
+    "5️⃣ Tap <b>Generate key</b>, then copy the <b>API key</b> and the <b>secret key</b>\n\n"
+    "Then open <b>Exness Auto-Trade</b> in the bot and reconnect with the new key.\n\n"
+    "🎥 <b>Watch the step-by-step video (make sure the Trading toggle is on):</b> https://youtu.be/3CiHl-4gISI\n\n"
+    "If you already did all of this and still see this message, please contact support."
+)
+
+
 async def notify_trade_not_opened(bot, user_id, account_ref, display):
     """Tell a subscriber why a signal wasn't opened on their account, so they
     don't think the system is broken. At most one message per user per kind
     every 6 hours (a burst of manual signals must not spam them)."""
     reason = (_LAST_TRADE_FAIL.pop(str(account_ref), "") or "").upper()
-    if "INSUFFICIENT_MARGIN" in reason or "NO_MONEY" in reason or "NOT ENOUGH MONEY" in reason or "MARGIN" in reason:
+    if "AUTH_PERMISSION_DENIED" in reason:
+        kind = "perm"
+        text = EXNESS_NO_TRADE_PERMISSION_TEXT
+    elif "INSUFFICIENT_MARGIN" in reason or "NO_MONEY" in reason or "NOT ENOUGH MONEY" in reason or "MARGIN" in reason:
         kind = "margin"
         text = (
             "⚠️ <b>Trade not opened</b>\n\n"
@@ -41864,6 +41883,25 @@ async def _channel_force_for_admin(update: Update, context: ContextTypes.DEFAULT
     _CHANNEL_FORCE.set(bool(ADMIN_USER_ID) and uid == str(ADMIN_USER_ID))
 
 
+async def keyfix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only. /keyfix = send the no-trade-permission message to the admin only (test). /keyfix send = send it to the users whose Exness key was refused."""
+    if not update.effective_user or str(update.effective_user.id) != str(ADMIN_USER_ID):
+        return
+    args = (context.args or [])
+    if not args or args[0].lower() != "send":
+        await update.message.reply_text(EXNESS_NO_TRADE_PERMISSION_TEXT, parse_mode=ParseMode.HTML)
+        await update.message.reply_text("That is the test. Send /keyfix send to send it to the users.")
+        return
+    ok = 0
+    for uid in ("9168206340", "7958337392"):
+        try:
+            await context.bot.send_message(chat_id=int(uid), text=EXNESS_NO_TRADE_PERMISSION_TEXT, parse_mode=ParseMode.HTML)
+            ok += 1
+        except Exception as e:
+            print(f"[KEYFIX] {uid}: {type(e).__name__}: {e}")
+    await update.message.reply_text(f"Sent to {ok} of 2 users.")
+
+
 async def postleaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Admin only: posts the Top Performers launch picture + caption to the 3 channels. Run it once, when ready."""
     if not update.effective_user or str(update.effective_user.id) != str(ADMIN_USER_ID):
@@ -44156,6 +44194,7 @@ def main():
     app.add_handler(CallbackQueryHandler(channels_callback, pattern=r"^chsw_"))
     app.add_handler(CommandHandler("broadcastchannels", broadcastchannels_command))
     app.add_handler(CommandHandler("postleaderboard", postleaderboard_command))
+    app.add_handler(CommandHandler("keyfix", keyfix_command))
     app.add_handler(CommandHandler("backfillmlfeatures", backfillmlfeatures_command))
     app.add_handler(CommandHandler("fliptest", fliptest_command))
     app.add_handler(CommandHandler("exnessapitest", exnessapitest_command))

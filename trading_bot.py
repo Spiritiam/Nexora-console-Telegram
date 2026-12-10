@@ -1813,10 +1813,12 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
         kind = "other"
         text = (
             "⚠️ <b>Trade not opened</b>\n\n"
-            f"The {display} signal could not be placed on your account this time. "
-            "This is usually a short broker or connection problem, not a fault with your setup. "
-            "Nexora AI will try again on the next signal.\n\n"
-            "If you keep seeing this message, please contact support."
+            f"The {display} signal was not placed on your account this time.\n\n"
+            "<b>Why?</b> Sometimes Exness pauses trading on a market for a short time (oil is the most common one). "
+            "While it is paused, no trade can open on any account.\n\n"
+            "Nothing is wrong with your account. Your money is safe. "
+            "The bot will trade the next signal for you as normal.\n\n"
+            "If you keep seeing this message on other signals too, please contact support and we will help you."
         )
     key = (str(user_id), kind)
     now = time.time()

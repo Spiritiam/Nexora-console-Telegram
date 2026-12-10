@@ -42500,7 +42500,8 @@ def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14, htf=N
     return best
 
 
-SL_POST_MAX_PER_DAY = int(os.getenv("SL_POST_MAX_PER_DAY", "2"))
+CHANNEL_SL_POSTS = os.getenv("CHANNEL_SL_POSTS", "1") == "1"   # ON since 10 Dec 2026 (Henry): SL hit pictures go to the 3 channels like TP
+SL_POST_MAX_PER_DAY = int(os.getenv("SL_POST_MAX_PER_DAY", "50"))   # no real daily limit: every SL is posted
 
 
 def _sl_post_take_sync(sig_id):
@@ -42636,8 +42637,8 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             if _fid_admin and not admin_only:
                 await asyncio.to_thread(_patch_signal_sync, sig["id"], {"chart_file_id": _fid_admin})
                 print(f"[RESULT PIC] {sig['id']} SL picture saved for the app", flush=True)
-            if not admin_only and CHANNEL_RESULT_POSTS:
-                # Channels: show the stop losses too, but never more than 2 a day so the channel is not clogged.
+            if not admin_only and (CHANNEL_RESULT_POSTS or CHANNEL_SL_POSTS):
+                # Channels: stop losses are shown too, as a reply under the signal, like the TP pictures.
                 try:
                     if await asyncio.to_thread(_sl_post_take_sync, sig["id"]):
                         await _post_sl_to_channels(sig, path)

@@ -3917,6 +3917,29 @@ async def run_redopic(context):
     """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
     try:
         ep = os.environ.get("REDOPIC", "").strip()
+        if "toppxt" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # Admin only, read-only: what the Top Performers board sees for the owner's PrimeXBT account, per period.
+            def _toppxt():
+                import toppers
+                now = datetime.now(timezone.utc)
+                d = toppers._pxt_data(now).get("9000000000025")
+                if not d:
+                    return ["owner PrimeXBT account not returned by the board reader (skipped: balance, account type or name)"]
+                out = [f"watcher trades {len(d['tr'])}, PrimeXBT orders {len(d['otr'] or [])}, orders read back to {d['ofrom']}, balance {d['bal']}"]
+                for key, days in toppers.PERIODS:
+                    since = toppers._ep(toppers._since(now, days))
+                    trs = d["otr"] if d.get("otr") and (d.get("ofrom") is None or since >= d["ofrom"]) else d["tr"]
+                    w = [x for x in trs if x[0] >= since]
+                    out.append(f"{key}: {len(w)} trades, result {round(sum(x[1] for x in w), 2)} ({'PrimeXBT orders' if trs is d.get('otr') else 'our watcher'})")
+                out.append(f"name on board: {toppers._name_for('9000000000025')}")
+                return out
+            try:
+                lines = await asyncio.to_thread(_toppxt)
+            except Exception as ex:
+                lines = [f"error {type(ex).__name__}: {str(ex)[:200]}"]
+            await context.bot.send_message(chat_id=ADMIN_USER_ID, text="Board reading of your PrimeXBT account:\n" + "\n".join(lines))
+            print("[REDOPIC] toppxt sent to admin", flush=True)
+            return
         if "pxtdays" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, read-only: the owner's PrimeXBT account result per day, straight from PrimeXBT's finished orders.
             def _pxtdays():

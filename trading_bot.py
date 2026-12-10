@@ -13516,7 +13516,7 @@ def _napp_send_news_alerts_sync():
             _napp_push_broadcast_sync(
                 "news", f"{label} in about 1 hour",
                 "Big US news is coming and it can move gold, oil, Bitcoin and the dollar. Tap to see what it could do.",
-                {"type": "news", "q": f"What could the US {label} do to the market?"})
+                {"type": "news", "q": f"What could the {label if label.startswith('US ') else 'US ' + label} do to the market?"})
         except Exception as e:
             print(f"[PUSH] news alert skipped: {type(e).__name__}")
 

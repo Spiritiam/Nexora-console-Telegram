@@ -119,6 +119,60 @@ def _num(v):
         return 0.0
 
 
+_snap_now = {}      # balance seen for each account during this round, saved once per day (top_bal_snap)
+_snap_hist = {}     # {"plat:uid": [(epoch, balance)]} from earlier days
+
+
+def _anchored_start(plat, uid, bal, since_ep, tr, dp, fallback):
+    """Balance at the start of a period. Uses the balance the bot saved on an earlier day (nearest to the period start) and
+    adds back or takes off the trades and deposits in between. No saved balance near the period yet: the old estimate."""
+    try:
+        if bal is None:
+            return fallback
+        k = f"{plat}:{uid}"
+        _snap_now[k] = float(bal)
+        h = _snap_hist.get(k)
+        if not h:
+            return fallback
+        s_ep, sb = min(h, key=lambda x: abs(x[0] - since_ep))
+        lo, hi = (since_ep, s_ep) if s_ep > since_ep else (s_ep, since_ep)
+        flows = sum(p for t, p in tr if lo <= t < hi) + sum(p for t, p in (dp or []) if lo <= t < hi)
+        start = sb - flows if s_ep > since_ep else sb + flows
+        return start if start > 0 else fallback
+    except Exception:
+        return fallback
+
+
+def _snap_load(now):
+    _snap_hist.clear()
+    try:
+        since = (now - timedelta(days=100)).strftime("%Y-%m-%d")
+        off = 0
+        while True:
+            part = _get(f"top_bal_snap?day=gte.{since}&select=plat,uid,taken_at,bal&order=taken_at.asc&limit=1000&offset={off}")
+            for r in part:
+                t = datetime.fromisoformat(str(r["taken_at"]).replace("Z", "+00:00"))
+                _snap_hist.setdefault(f"{r['plat']}:{r['uid']}", []).append((_ep(t), float(r["bal"])))
+            if len(part) < 1000 or off > 50000:
+                break
+            off += 1000
+    except Exception as ex:
+        print(f"[TOP] balance history not read: {type(ex).__name__}: {str(ex)[:100]}")
+
+
+def _snap_save(now):
+    """Once a day per account (the first round after midnight Lagos time) the balance is kept, so later periods have a true starting balance."""
+    try:
+        day = (now + timedelta(hours=1)).strftime("%Y-%m-%d")
+        recs = [{"plat": k.split(":", 1)[0], "uid": k.split(":", 1)[1], "day": day, "taken_at": now.isoformat(), "bal": round(v, 2)}
+                for k, v in _snap_now.items()]
+        for i in range(0, len(recs), 200):
+            _rest("POST", "top_bal_snap?on_conflict=plat,uid,day", json=recs[i:i + 200],
+                  headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
+    except Exception as ex:
+        print(f"[TOP] balance history not saved: {type(ex).__name__}: {str(ex)[:100]}")
+
+
 _allacc = {}        # every account with closed trades (also the ones that are down), only used for the per-bot averages
 _prev_bots = {}
 BOT_PUBLIC = ("Account Flip", "Aggressive Scalper", "Full Signal Coverage", "SpiritFX Signals Only")
@@ -244,7 +298,8 @@ def _fill_forex(best, now, store):
             pnl = sum(x[1] for x in win)
             dep = sum(x[1] for x in st["dp"] if x[0] >= since)
             n, w = len(win), sum(1 for x in win if x[1] > 0)
-            _add(best, "forex", key, st["uid"], pnl, n, w, st["bal"] - pnl - dep, st["bot"], "Exness")
+            sb = _anchored_start("fx", st["uid"], st["bal"], since, st["tr"], st["dp"], st["bal"] - pnl - dep)
+            _add(best, "forex", key, st["uid"], pnl, n, w, sb, st["bot"], "Exness")
             _stat(("forex", key), st["uid"], n, w)
     try:                                       # Exness accounts Exness will not give history for: use our own watcher records (exness_closed_trades)
         _fill_exness_watched(best, now, store)
@@ -267,7 +322,8 @@ def _fill_forex(best, now, store):
                 o = (ov.get(uid) or {}).get(key)
                 if o is not None:
                     pnl, n, w = float(o), max(n, 1), max(w, 1)
-                _add(best, "forex", key, uid, pnl, n, w, e["bal"] - pnl, e["bot"], "PrimeXBT")
+                sb = _anchored_start("pxt", uid, e["bal"], since, e["tr"], [], e["bal"] - pnl)
+                _add(best, "forex", key, uid, pnl, n, w, sb, e["bot"], "PrimeXBT")
                 _stat(("forex", key), uid, n, w)
     except Exception as ex:
         print(f"[TOP] PrimeXBT part skipped: {type(ex).__name__}: {str(ex)[:100]}")
@@ -375,7 +431,8 @@ def _fill_exness_watched(best, now, store):
             win = [x for x in e["tr"] if x[0] >= since]
             if not win:
                 continue
-            _add(best, "forex", key, e["uid"], sum(x[1] for x in win), len(win), sum(1 for x in win if x[1] > 0), 0.0, bot, "Exness")
+            sb = _anchored_start("fx", e["uid"], st.get("bal"), since, e["tr"], st.get("dp") or [], 0.0)
+            _add(best, "forex", key, e["uid"], sum(x[1] for x in win), len(win), sum(1 for x in win if x[1] > 0), sb, bot, "Exness")
             _stat(("forex", key), e["uid"], len(win), sum(1 for x in win if x[1] > 0))
 
 
@@ -509,7 +566,9 @@ def _deriv_sync(best, now):
         except Exception:
             bot = "Auto trading"
         for key, (pnl, n, w) in wins_by.items():
-            _add(best, "deriv", key, uid, pnl, n, w, float(bal) - pnl, bot, "Deriv")
+            since_d = _ep(_since(now, dict(PERIODS)[key]))
+            sb = _anchored_start("dv", uid, float(bal), since_d, [(_ep(t), p) for t, p in tr], [], float(bal) - pnl)
+            _add(best, "deriv", key, uid, pnl, n, w, sb, bot, "Deriv")
         done += 1
     return done, 0
 
@@ -573,6 +632,8 @@ def refresh_sync():
     prev_stats = pb.get("stats")
     _stats.clear()
     _allacc.clear()
+    _snap_now.clear()
+    _snap_load(now)
     _prev_bots.clear()
     _prev_bots.update(pb.get("bots") or {})
     value = None
@@ -587,6 +648,7 @@ def refresh_sync():
             print(f"[TOP] {g} group error {type(ex).__name__}: {str(ex)[:120]}")
         value = _build_and_save(best, now, counts, prev, prev_stats)      # saved after each group, so Deriv shows up without waiting for Forex
         gg = value["groups"][g]
+        _snap_save(now)
         print(f"[TOP] {g}: {counts[g][0]} read, {counts[g][1]} skipped; 1d={len(gg['1d'])} 7d={len(gg['7d'])} 30d={len(gg['30d'])} 90d={len(gg['90d'])}")
     return value
 

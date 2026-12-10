@@ -22377,8 +22377,8 @@ PAIR_ALIASES = {
     "xauusd": ["xauusd", "xau/usd", "xau usd", "gold"],
     "btcusd": ["btcusd", "btc/usd", "btc usd", "bitcoin", "btc"],
     "ethusd": ["ethusd", "eth/usd", "eth usd", "ethereum", "eth"],
-    "us30": ["us30", "dow jones", "dow", "dji", "wall street"],
-    "nas100": ["nas100", "nasdaq", "us100", "ustec", "nas 100"],
+    "us30": ["us30", "us 30", "dow jones", "dow", "dji", "wall street"],
+    "nas100": ["nas100", "nasdaq", "us100", "ustec", "nas 100", "us tech", "ustech", "us 100"],
     "xagusd": ["xagusd", "xag/usd", "xag usd", "silver"],
     "usoil": ["usoil", "us oil", "oil", "crude", "crude oil", "wti"],
     "gbpusd": ["gbpusd", "gbp/usd", "gbp usd", "cable", "pound dollar", "pound usd"],
@@ -35450,7 +35450,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "• GBPUSD\n"
                     "• GBPJPY\n"
                     "• EURUSD\n"
-                    "• USDJPY"
+                    "• USDJPY\n"
+                    "• USTEC — US Tech\n"
+                    "• US30 — Wall Street"
                 ),
                 parse_mode=ParseMode.HTML
             )
@@ -36002,7 +36004,9 @@ async def handle_buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• USDCAD\n"
             "• EURJPY\n"
             "• USDCHF\n"
-            "• NZDUSD\n\n"
+            "• NZDUSD\n"
+            "• USTEC — US Tech\n"
+            "• US30 — Wall Street\n\n"
             "<b>Deriv Synthetics (tradeable):</b>\n"
             "• R_10, R_25, R_50, R_75, R_100\n\n"
             "<i>Example: Type <b>XAUUSD</b> or just say <b>gold</b></i>",

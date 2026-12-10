@@ -40884,10 +40884,11 @@ async def run_exness_link_remove(bot, admin_chat_id):
                 verdict, _d, accts = await exness_check_email(email)
             except Exception:
                 verdict, accts = "unknown", []
-            if verdict != "approved":
-                if verdict != "declined":
-                    skipped_unknown += 1
+            if verdict != "approved" and verdict != "declined":
+                skipped_unknown += 1
                 continue
+            if verdict == "declined":
+                accts = []                    # email is not under our link at all (owner asked for these to be removed too, 10 Dec 2026)
             if number in EXNESS_LINK_EXEMPT or number in [str(a) for a in (accts or [])]:
                 continue                      # under the email on our link, or left on purpose by the owner
             # Confirmed mismatch (including an email with no account under us at all): disconnect this account only.

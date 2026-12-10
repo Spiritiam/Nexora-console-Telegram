@@ -293,7 +293,13 @@ def _fill_forex(best, now, store):
         for key, days in PERIODS:
             since = _ep(_since(now, days))
             if not st.get("ex") and (st.get("from") or 0) > since + 86400:
-                continue                      # this stretch is not read in full yet: never show a partial figure
+                # this stretch is not read in full yet: never show a partial figure on the account list, but the account still
+                # counts for its bot (from what is read so far) so no account is left out of the Bots tab
+                pw = [x for x in st["tr"] if x[0] >= since]
+                if pw:
+                    bl = str(st["bot"]).replace("Channel Signals Only", "SpiritFX Signals Only")
+                    _allacc.setdefault(("forex", key), {}).setdefault(str(st["uid"]), (None, sum(x[1] for x in pw), len(pw), sum(1 for x in pw if x[1] > 0), bl))
+                continue
             win = [x for x in st["tr"] if x[0] >= since]
             pnl = sum(x[1] for x in win)
             dep = sum(x[1] for x in st["dp"] if x[0] >= since)

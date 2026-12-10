@@ -273,14 +273,28 @@ def _pxt_data(now):
         try:                                   # PrimeXBT's own finished orders carry the real realised result: preferred over our watcher
             b = _d["broker"]("pxt:" + str(ac[0].get("account_id")))
             if b is not None:
-                cap = 15000
-                oh = b.order_history(from_ms=int((now - timedelta(days=90)).timestamp() * 1000),
-                                     to_ms=int(now.timestamp() * 1000) + 60000, max_rows=cap)
-                ot = [(int(o["executedAt"]) // 1000, _num(o["rpl"])) for o in oh if o.get("rpl") is not None and o.get("executedAt")]
-                if ot:
+                # read newest to oldest in 7-day slices (one long request can be refused); an unread older stretch is simply not trusted
+                oh, ok_from, step = [], None, 7
+                for i in range(0, 90, step):
+                    t1 = now - timedelta(days=i)
+                    t0 = now - timedelta(days=min(i + step, 90))
+                    try:
+                        part = b.order_history(from_ms=int(t0.timestamp() * 1000), to_ms=int(t1.timestamp() * 1000) + (60000 if i == 0 else 0), max_rows=5000)
+                    except Exception as ex2:
+                        print(f"[TOP] PrimeXBT orders slice for {uid} failed: {type(ex2).__name__}: {str(ex2)[:80]}")
+                        break
+                    oh += part
+                    ok_from = int(t0.timestamp())
+                    if len(oh) > 20000:
+                        break
+                ot = {}
+                for o in oh:
+                    if o.get("rpl") is not None and o.get("executedAt"):
+                        ot[str(o.get("id") or o.get("orderId") or (o.get("executedAt"), o.get("rpl"), o.get("symbol")))] = (int(o["executedAt"]) // 1000, _num(o["rpl"]))
+                ot = list(ot.values())
+                if ot and ok_from is not None:
                     out[uid]["otr"] = ot
-                    if len(oh) >= cap:         # too busy to read all 90 days: only trust the stretch that was read
-                        out[uid]["ofrom"] = min(int(o["executedAt"]) // 1000 for o in oh if o.get("executedAt"))
+                    out[uid]["ofrom"] = ok_from
         except Exception as ex:
             print(f"[TOP] PrimeXBT orders for {uid} not read, watcher used: {type(ex).__name__}: {str(ex)[:80]}")
     return out

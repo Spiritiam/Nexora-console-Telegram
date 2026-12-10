@@ -3938,6 +3938,18 @@ async def run_redopic(context):
             return
         _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "btcusd")
         candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
+        if "slpic" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # Admin only: the SL picture for a signal whose picture was held, with what the candle feed shows. Nothing goes to the channels or the app.
+            _posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+            _after = [c for c in (candles or []) if _candle_dt(c) is not None and _candle_dt(c) >= _posted - timedelta(minutes=5)]
+            _hi = max((float(c["high"]) for c in _after), default=None)
+            _lo = min((float(c["low"]) for c in _after), default=None)
+            _note = (f"Preview for you only (not posted). Candle feed since entry: highest {_hi}, lowest {_lo}. "
+                     f"Entry {sig.get('entry_price')}, SL {sig.get('stop_loss')}, TP1 {sig.get('tp1')}.")
+            _end = max((_candle_dt(c) for c in _after), default=datetime.utcnow()) + timedelta(minutes=5)
+            ok = await _send_signal_result_picture(sig, candles, _end, "SL", admin_only=True, force=True, note=_note)
+            print(f"[REDOPIC] signal {sig.get('id')} SL preview sent to admin only: {ok} (feed high={_hi} low={_lo})", flush=True)
+            return
         res = _walk_signal_candles(sig, candles) if candles else None
         if not res or res.get("tp1_t") is None:
             print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
@@ -42610,7 +42622,7 @@ async def _post_sl_to_channels(sig, photo):
     return _n
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False, force_channels=False):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False, force_channels=False, force=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -42647,7 +42659,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
                 break
             _tries += 1
             await asyncio.sleep(25)
-        if not _touched(candles) and (not admin_only or label == "SL"):
+        if not force and not _touched(candles) and (not admin_only or label == "SL"):
             print(f"[RESULT PIC] {sig['id']} {label}: candles do not show the {_level} touch yet - picture held", flush=True)
             try:
                 await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID),

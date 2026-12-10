@@ -40803,6 +40803,46 @@ async def run_exness_link_report(bot, admin_chat_id):
             pass
 
 
+async def pxtlinkreport_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Admin only, read-only: for every connected PrimeXBT account, asks PrimeXBT whether the verified email is a client under
+    SpiritFX's partner account. Nothing is changed. Exness code is not touched."""
+    user_id = str(update.message.from_user.id)
+    if not ADMIN_USER_ID or user_id != str(ADMIN_USER_ID):
+        return
+    await update.message.reply_text("⏳ Checking PrimeXBT accounts - read-only, nobody will be changed.")
+    try:
+        accts = await asyncio.to_thread(_sb_get_all_sync, "pxt_api_accounts?select=user_id,account_id")
+        vus = await asyncio.to_thread(_sb_get_all_sync, "pxt_verified_users?status=eq.verified&select=user_id,email")
+        emails = {str(v.get("user_id")): (v.get("email") or "").strip().lower() for v in vus}
+        lines, ok_n, no_n, nomail_n, unk_n = [], 0, 0, 0, 0
+        for a in accts:
+            uid, acct = str(a.get("user_id")), str(a.get("account_id"))
+            em = emails.get(uid, "")
+            if not em or "@" not in em:
+                nomail_n += 1
+                lines.append(f"NO VERIFIED EMAIL | user {uid} | account {acct}")
+                continue
+            verdict, detail = await asyncio.to_thread(_pxt_check_email_sync, em)
+            if verdict == "approved":
+                ok_n += 1
+            elif verdict == "declined":
+                no_n += 1
+                lines.append(f"NOT UNDER YOUR PRIMEXBT LINK | user {uid} | account {acct} | email {em}")
+            else:
+                unk_n += 1
+                lines.append(f"COULD NOT CHECK ({detail}) | user {uid} | account {acct} | email {em}")
+            await asyncio.sleep(0.3)
+        txt = (f"✅ PrimeXBT link report (read-only)\n\nUnder your link: {ok_n}\nNot under your link: {no_n}\n"
+               f"No verified email: {nomail_n}\nCould not check: {unk_n}")
+        await update.message.reply_text(txt)
+        if lines:
+            import io
+            buf = io.BytesIO("\n".join(lines).encode()); buf.name = "pxt_link_report.txt"
+            await context.bot.send_document(chat_id=update.message.chat_id, document=buf)
+    except Exception as e:
+        await update.message.reply_text(f"⚠️ PrimeXBT report failed: {type(e).__name__}")
+
+
 async def exnesslinkreport_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = str(update.message.from_user.id)
     if not ADMIN_USER_ID or user_id != str(ADMIN_USER_ID):
@@ -40814,6 +40854,9 @@ async def exnesslinkreport_command(update: Update, context: ContextTypes.DEFAULT
     _auto_verify_tasks.add(t)
     t.add_done_callback(_auto_verify_tasks.discard)
     await update.message.reply_text("⏳ Starting the report - this can take a few minutes.")
+
+
+EXNESS_LINK_EXEMPT = {x.strip() for x in os.getenv("EXNESS_LINK_EXEMPT", "10000941925").split(",") if x.strip()}   # accounts the owner chose to keep (10 Dec 2026)
 
 
 async def run_exness_link_remove(bot, admin_chat_id):
@@ -40845,9 +40888,9 @@ async def run_exness_link_remove(bot, admin_chat_id):
                 if verdict != "declined":
                     skipped_unknown += 1
                 continue
-            if not accts or number in [str(a) for a in accts]:
-                continue
-            # Confirmed mismatch: disconnect this account only.
+            if number in EXNESS_LINK_EXEMPT or number in [str(a) for a in (accts or [])]:
+                continue                      # under the email on our link, or left on purpose by the owner
+            # Confirmed mismatch (including an email with no account under us at all): disconnect this account only.
             try:
                 r = await asyncio.to_thread(
                     requests.patch,
@@ -40880,11 +40923,10 @@ async def run_exness_link_remove(bot, admin_chat_id):
                     chat_id=int(uid),
                     parse_mode=ParseMode.HTML,
                     text=("🚫 <b>Your Exness Auto-Trade was disconnected.</b>\n\n"
-                          f"The Exness account you connected (<b>{number}</b>) is not under the email you verified with us "
-                          f"({_mask_email(email)}) on SpiritFX's Exness link. Exness Auto-Trade only works with an Exness account "
-                          "opened under our link, using the same email you verified.\n\n"
-                          f"To use it again, open Exness Auto-Trade in {where} and connect an Exness account that belongs to "
-                          f"{_mask_email(email)} under our link."))
+                          f"The Exness account you connected (<b>{number}</b>) is not under the email we verified ({_mask_email(email)}). "
+                          "We noticed you did not open it under our link with that email.\n\n"
+                          f"To use it again: open an Exness account with the same email we verified, using our link:\n{EXNESS_LINK}\n\n"
+                          f"Then open Exness Auto-Trade in {where}, send the new account number, and if it matches, we'll connect it."))
             except Exception as e:
                 print(f"[EXNESS LINK REMOVE] notice not delivered to {uid}: {type(e).__name__}")
             removed += 1
@@ -42324,6 +42366,7 @@ async def catch_up_missed_signals(app):
                 BotCommand("mt5revenue", "View MT5 Auto-Trade revenue (KoraPay)"),
                 BotCommand("purgedigests", "Clean up stale daily-digest message links"),
                 BotCommand("exnesslinkreport", "Read-only: connected Exness accounts vs your link"),
+                BotCommand("pxtlinkreport", "Read-only: connected PrimeXBT accounts vs your link"),
                 BotCommand("exnesscheck", "Check what Exness returns for your own email"),
                 BotCommand("inactivereport", "Read-only: inactive verified clients report"),
                 BotCommand("exnesstest", "Test Exness partner check on an email"),
@@ -44268,6 +44311,7 @@ def main():
     app.add_handler(CommandHandler("exnesstest", exnesstest_command))
     app.add_handler(CommandHandler("inactivereport", inactivereport_command))
     app.add_handler(CommandHandler("exnesslinkreport", exnesslinkreport_command))
+    app.add_handler(CommandHandler("pxtlinkreport", pxtlinkreport_command))
     app.add_handler(CommandHandler("exnesslinkremove", exnesslinkremove_command))
     app.add_handler(CommandHandler("exnesscheck", exnesscheck_command))
     app.add_handler(CommandHandler("accountpnl", accountpnl_command))

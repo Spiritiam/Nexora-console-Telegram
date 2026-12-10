@@ -302,6 +302,17 @@ def pxt_fills_sync(days=3, compare=False):
                 _rest("POST", "pxt_fills?on_conflict=account_id,fill_id", json=recs[i:i + 200],
                       headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
             if compare:
+                try:                                       # PrimeXBT's finished orders carry the realised P&L (fills do not)
+                    import json as _json2
+                    oh = b.order_history(from_ms=frm, to_ms=int(now.timestamp() * 1000) + 60000)
+                    withr = [o for o in oh if o.get("rpl") is not None]
+                    lines.append(f"ORDERS {acct}: {len(oh)} orders, {len(withr)} with a result | result {round(sum(_num(o.get('rpl')) for o in withr), 2)}, fees {round(sum(_num(o.get('fee')) for o in oh), 2)}")
+                    if withr:
+                        lines.append(f"RAW ORDER {acct}: " + _json2.dumps(withr[0], separators=(",", ":"))[:600])
+                    elif oh:
+                        lines.append(f"RAW ORDER {acct}: " + _json2.dumps(oh[0], separators=(",", ":"))[:600])
+                except Exception as e2:
+                    lines.append(f"ORDERS {acct}: error {type(e2).__name__}: {str(e2)[:80]}")
                 since = _iso(now - timedelta(days=days))
                 w = _get(f"pxt_closed_trades?account_id=eq.{acct}&closed_at=gte.{since}&select=pnl&limit=1000")
                 wsum = round(sum(_num(x.get("pnl")) for x in w), 2)

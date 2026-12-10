@@ -295,5 +295,23 @@ class PXTBroker:
             time.sleep(0.2)
         return out
 
+    def order_history(self, from_ms=None, to_ms=None, page=100, max_rows=3000):
+        """Read-only: finished orders (executed price, realised P&L, fee, position id) from POST /v3/trading/report/orders."""
+        out, off = [], 0
+        while off < max_rows:
+            body = {"limit": page, "offset": off}
+            if from_ms is not None:
+                body["from"] = int(from_ms)
+            if to_ms is not None:
+                body["to"] = int(to_ms)
+            d = self._read("POST", "/v3/trading/report/orders", body)
+            rows = d.get("orders") or []
+            out += rows
+            if len(rows) < page or off + page >= int(d.get("total") or 0):
+                break
+            off += page
+            time.sleep(0.2)
+        return out
+
     def closed_position_profit(self, position_id):
         return None  # fills report not wired yet; callers treat None as unknown

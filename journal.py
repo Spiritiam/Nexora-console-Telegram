@@ -308,6 +308,9 @@ def pxt_fills_sync(days=3, compare=False):
                 rpl = round(sum(x["rpl"] for x in recs), 2)
                 fee = round(sum(x["fee"] for x in recs), 2)
                 closing = sum(1 for x in recs if abs(x["rpl"]) > 0)
+                if fl:
+                    import json as _json
+                    lines.append(f"RAW {acct}: " + _json.dumps(fl[0], separators=(",", ":"))[:400])
                 lines.append(f"{acct}: {len(recs)} fills, {closing} with a result | PrimeXBT result {rpl}, fees {fee} | our watcher {wsum} ({len(w)} trades)")
         except Exception as e:
             lines.append(f"{acct}: error {type(e).__name__}: {str(e)[:80]}")

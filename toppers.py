@@ -128,12 +128,13 @@ BOT_MAX_PCT = 1000.0
 
 
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
-    if trades >= MIN_TRADES and start >= BOT_MIN_START and abs(pnl / start * 100.0) <= BOT_MAX_PCT:   # tiny or unknown starting balances give absurd percentages: left out of the bot averages
+    if trades >= MIN_TRADES:
         b = str(bot).replace("Channel Signals Only", "SpiritFX Signals Only")
         d = _allacc.setdefault((group, key), {})
         old = d.get(str(uid))
+        pc = (pnl / start * 100.0) if (start >= BOT_MIN_START and abs(pnl / start * 100.0) <= BOT_MAX_PCT) else None   # None = starting balance unknown: still counted, just not used to order the bots
         if not old or trades > old[2]:
-            d[str(uid)] = (pnl / start * 100.0, pnl, trades, wins, b)
+            d[str(uid)] = (pc, pnl, trades, wins, b)
     if trades < MIN_TRADES or pnl <= 0:   # only accounts that are up are ever listed
         return
     e = {"uid": str(uid), "pct": (pnl / start * 100.0) if start > 0 else 0.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
@@ -547,13 +548,15 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             for key, _ in PERIODS:
                 agg = {}
                 for pct, pnl, n, w, b in (_allacc.get((g, key)) or {}).values():
-                    if b in BOT_PUBLIC and pnl > 0:           # same rule as the accounts list: accounts in profit
-                        a = agg.setdefault(b, [0, 0.0, 0, 0])
-                        a[0] += 1; a[1] += pct; a[2] += n; a[3] += w
-                rows = [{"bot": b, "accounts": a[0], "avg_pct": round(a[1] / a[0], 1),
-                         "win_pct": round(a[3] / a[2] * 100) if a[2] else None}
-                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS]      # ranking only: bots with a positive average are listed, like the accounts list
-                rows.sort(key=lambda r: r["avg_pct"], reverse=True)
+                    if b in BOT_PUBLIC and pnl > 0:           # same rule as the accounts list: accounts in profit, every one of them counted
+                        a = agg.setdefault(b, [0, 0.0, 0, 0, 0, 0.0])
+                        a[0] += 1; a[2] += n; a[3] += w; a[5] += pnl
+                        if pct is not None:
+                            a[1] += pct; a[4] += 1
+                rows = [{"bot": b, "accounts": a[0], "avg_pct": round(a[1] / a[4], 1) if a[4] else 0.0,
+                         "win_pct": round(a[3] / a[2] * 100) if a[2] else None, "pnl": round(a[5], 2)}
+                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS]
+                rows.sort(key=lambda r: (r["avg_pct"], r["pnl"]), reverse=True)
                 bots[g][key] = rows
     value = {"updated": now.isoformat(), "groups": groups, "stats": stats, "bots": bots}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},

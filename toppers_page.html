@@ -95,7 +95,7 @@ function count(el,to){if(matchMedia('(prefers-reduced-motion:reduce)').matches){
  const t0=performance.now(),d=900;(function f(t){const k=Math.min(1,(t-t0)/d),e=1-Math.pow(1-k,3);el.textContent='+'+money(to*e);if(k<1)requestAnimationFrame(f)})(t0)}
 function ago(iso){if(!iso)return'';const m=Math.max(0,Math.round((Date.now()-new Date(iso))/60000));return m<2?'Updated just now':m<60?'Updated '+m+' min ago':m<1440?'Updated '+Math.round(m/60)+' h ago':'Updated '+Math.round(m/1440)+' d ago'}
 function renderBots(){
- const rows=(((((DATA.bots||{})[grp])||{})[per])||[]).filter(r=>r.avg_pct>0),pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'],cnt=n=>n+(n===1?' account':' accounts')+' in profit';
+ const rows=(((((DATA.bots||{})[grp])||{})[per])||[]),pn=per==='1d'?'TODAY':per==='7d'?'THIS WEEK':per==='30d'?'THIS MONTH':'IN 3 MONTHS',med=['\u{1F947}','\u{1F948}','\u{1F949}'],cnt=n=>n+(n===1?' account':' accounts')+' in profit';
  let h='';
  if(!rows.length){h='<div class="glass note"><div><span>Bot results show here once accounts in profit have traded with a bot in this period.</span></div></div>'}
  else{const t=rows[0];

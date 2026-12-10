@@ -1781,6 +1781,17 @@ EXNESS_NO_TRADE_PERMISSION_TEXT = (
 )
 
 
+async def _send_perm_notice(bot, chat_id):
+    """Small picture of the Exness Trading switch, then the plain-words message."""
+    try:
+        _pp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", "exness_trading_switch.png")
+        with open(_pp, "rb") as _f:
+            await bot.send_photo(chat_id=int(chat_id), photo=_f)
+    except Exception as e:
+        print(f"[KEYFIX] picture not sent to {chat_id}: {type(e).__name__}: {e}")
+    await bot.send_message(chat_id=int(chat_id), text=EXNESS_NO_TRADE_PERMISSION_TEXT, parse_mode=ParseMode.HTML)
+
+
 async def notify_trade_not_opened(bot, user_id, account_ref, display):
     """Tell a subscriber why a signal wasn't opened on their account, so they
     don't think the system is broken. At most one message per user per kind
@@ -1813,7 +1824,10 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
         return
     _FAIL_NOTIFIED[key] = now
     try:
-        await bot.send_message(chat_id=int(user_id), text=text, parse_mode=ParseMode.HTML)
+        if kind == "perm":
+            await _send_perm_notice(bot, user_id)
+        else:
+            await bot.send_message(chat_id=int(user_id), text=text, parse_mode=ParseMode.HTML)
     except Exception as e:
         print(f"[MT5 AUTOTRADE FOLLOW] Couldn't send the trade-not-opened notice to {user_id}: {e}")
 
@@ -41893,13 +41907,13 @@ async def keyfix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     args = (context.args or [])
     if not args or args[0].lower() != "send":
-        await update.message.reply_text(EXNESS_NO_TRADE_PERMISSION_TEXT, parse_mode=ParseMode.HTML)
+        await _send_perm_notice(context.bot, update.effective_user.id)
         await update.message.reply_text("That is the test. Send /keyfix send to send it to the users.")
         return
     ok = 0
     for uid in ("9168206340", "7958337392"):
         try:
-            await context.bot.send_message(chat_id=int(uid), text=EXNESS_NO_TRADE_PERMISSION_TEXT, parse_mode=ParseMode.HTML)
+            await _send_perm_notice(context.bot, uid)
             ok += 1
         except Exception as e:
             print(f"[KEYFIX] {uid}: {type(e).__name__}: {e}")

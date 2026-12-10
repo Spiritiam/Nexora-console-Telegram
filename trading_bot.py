@@ -40823,6 +40823,14 @@ async def pxtlinkreport_command(update: Update, context: ContextTypes.DEFAULT_TY
                 lines.append(f"NO VERIFIED EMAIL | user {uid} | account {acct}")
                 continue
             verdict, detail = await asyncio.to_thread(_pxt_check_email_sync, em)
+            try:                              # diagnostic for the admin file only: what PrimeXBT returns for this client (does it name the account?)
+                def _raw(e=em):
+                    r = requests.post("https://api.primexbt.com/v2/partner/check-client", json={"email": e},
+                                      headers={"Authorization": f"Bearer {os.environ.get('PXT_PARTNER_KEY', '').strip()}", "Content-Type": "application/json"}, timeout=15)
+                    return f"http={r.status_code} {r.text[:300]}"
+                lines.append(f"RAW check-client | account {acct} | {await asyncio.to_thread(_raw)}")
+            except Exception as _e:
+                lines.append(f"RAW check-client | account {acct} | error {type(_e).__name__}")
             if verdict == "approved":
                 ok_n += 1
             elif verdict == "declined":
@@ -40832,6 +40840,14 @@ async def pxtlinkreport_command(update: Update, context: ContextTypes.DEFAULT_TY
                 unk_n += 1
                 lines.append(f"COULD NOT CHECK ({detail}) | user {uid} | account {acct} | email {em}")
             await asyncio.sleep(0.3)
+        try:                              # does the partner client list name the trading account (L...)? ids shown with digits masked
+            def _cl():
+                r = requests.post("https://api.primexbt.com/v2/partner/clients", json={"limit": 5},
+                                  headers={"Authorization": f"Bearer {os.environ.get('PXT_PARTNER_KEY', '').strip()}", "Content-Type": "application/json"}, timeout=15)
+                return r.text[:900]
+            lines.append("RAW partner/clients (first 5) | " + await asyncio.to_thread(_cl))
+        except Exception as _e:
+            lines.append(f"RAW partner/clients | error {type(_e).__name__}")
         txt = (f"✅ PrimeXBT link report (read-only)\n\nUnder your link: {ok_n}\nNot under your link: {no_n}\n"
                f"No verified email: {nomail_n}\nCould not check: {unk_n}")
         await update.message.reply_text(txt)

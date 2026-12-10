@@ -1763,10 +1763,10 @@ def _note_trade_fail(account_ref, reason):
 
 EXNESS_NO_TRADE_PERMISSION_TEXT = (
     "⚠️ <b>Your trade was not placed</b>\n\n"
-    "<b>Why?</b> When you made your API key on the <b>Exness website</b>, the <b>Trading</b> switch was not turned on. "
+    "<b>Why?</b> When you made your API key on the <b>Exness website</b>, <b>Trading</b> was not set to <b>Full access</b>. "
     "Without it, the bot cannot place trades for you.\n\n"
     "Your money is safe. It only needs a small fix.\n\n"
-    "🎥 <b>Watch this short video and make a new key with Trading ON:</b>\n"
+    "🎥 <b>Watch this short video and make a new key with Trading set to Full access:</b>\n"
     "https://youtu.be/3CiHl-4gISI\n\n"
     "Still see this message after that? Please contact support."
 )
@@ -1778,8 +1778,8 @@ async def _send_perm_notice(bot, chat_id):
         # App users get a phone notification (short), not a picture: a photo with no caption would show as an empty alert.
         await bot.send_message(chat_id=chat_id, text=(
             "⚠️ Your trade was not placed\n"
-            "On the Exness website, when you made your API key, the Trading switch was off. "
-            "Make a new key with Trading ON and Full access, then connect again in the app. "
+            "On the Exness website, when you made your API key, Trading was not set to Full access. "
+            "Make a new key with Trading on Full access, then connect again in the app. "
             "Video: https://youtu.be/3CiHl-4gISI"))
         return
     try:
@@ -41916,11 +41916,11 @@ async def keyfix_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # Phone notification to the 2 app users whose Exness key was refused (one has Trading off, one has a key Exness no longer accepts).
         notes = {
             "9000000095891": ("Your trade was not placed",
-                "When you made your Exness API key, the Trading switch was not turned on, so the bot cannot trade for you. "
-                "Make a new key with Trading ON and Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
+                "When you made your Exness API key, Trading was not set to Full access, so the bot cannot trade for you. "
+                "Make a new key with Trading on Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
             "9000000006801": ("Your trade was not placed",
                 "Exness no longer accepts your API key, so the bot cannot trade for you. "
-                "Make a new key with Trading ON and Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
+                "Make a new key with Trading on Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI"),
         }
         loop = asyncio.get_running_loop()
         lines = []

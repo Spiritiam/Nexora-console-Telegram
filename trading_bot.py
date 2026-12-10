@@ -42501,7 +42501,7 @@ def _result_picture_candles(candles, posted, upto_t, pre=45, max_after=14, htf=N
     return best
 
 
-CHANNEL_SL_POSTS = os.getenv("CHANNEL_SL_POSTS", "1") == "1"   # ON since 10 Dec 2026 (Henry): SL hit pictures go to the 3 channels like TP
+CHANNEL_SL_POSTS = os.getenv("CHANNEL_SL_POSTS", "0") == "1"   # PAUSED again 10 Dec 2026 (Henry): SL pictures are posted to the channels only when he says which one
 SL_POST_MAX_PER_DAY = int(os.getenv("SL_POST_MAX_PER_DAY", "50"))   # no real daily limit: every SL is posted
 
 

@@ -863,7 +863,9 @@ def build_recap(user_id, name, today_trades, lifetime_n, lifetime_wins, first_dt
     losses = n - wins
     hi = f"Hi {name}" if name else "Hi"
     lines = [f"{hi}, here is your trading day."]
-    lines.append(f"{n} trade{'s' if n != 1 else ''} finished: {wins} won, {losses} lost. Day result: {_money(pnl)}.")
+    _bk = _recap_brokers.get(str(user_id)) or []
+    _bk_txt = (" and ".join(_bk) + ": ") if _bk else ""                      # the broker (Exness, Deriv, ...) leads the message
+    lines.append(f"{_bk_txt}{n} trade{'s' if n != 1 else ''} finished: {wins} won, {losses} lost. Day result: {_money(pnl)}.")
     lines.append(f"This month so far: {_money(month_total)}.")
     if goal and goal > 0:
         lines.append(f"Monthly goal: ${max(month_total, 0):,.2f} of ${goal:,.2f} ({min(100, int(max(month_total, 0) / goal * 100))}%).")
@@ -889,13 +891,21 @@ def _candidates_sync():
     return ids
 
 
+_BROKER_NAMES = {"exness": "Exness", "deriv": "Deriv", "pxt": "PrimeXBT"}
+_recap_brokers = {}
+
+
 def _today_trades_sync(user_id, day_start_utc):
     out = []
+    _recap_brokers[str(user_id)] = []
     for key in connected_platforms_sync(user_id):
         if key == "pxt":
             continue
         try:
-            out += _platform_trades_sync(user_id, key, day_start_utc, day_start_utc + timedelta(days=1), ttl=60)
+            _got = _platform_trades_sync(user_id, key, day_start_utc, day_start_utc + timedelta(days=1), ttl=60)
+            if _got:
+                _recap_brokers[str(user_id)].append(_BROKER_NAMES.get(key, key))
+            out += _got
         except Exception as e:
             print(f"[JOURNAL] recap {key} read failed for {user_id}: {type(e).__name__}")
     return out

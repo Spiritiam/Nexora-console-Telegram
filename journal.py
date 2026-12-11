@@ -390,11 +390,16 @@ def _exness_position_detail(b, position_id, closed_at=None):
             _det_err_logged[0] = time.time()
             print(f"[LEDGER] Exness deals answer {code}: {str(d)[:160]}", flush=True)
         return None
-    deals = [x for x in (d.get("items") or d.get("deals") or []) if str(x.get("position_id")) == str(position_id)]
+    _flat = []
+    for x in (d.get("items") or d.get("deals") or []):             # Exness wraps each deal: {"event_time":..., "deal": {...}}
+        if isinstance(x.get("deal"), dict):
+            x = {**x["deal"], "event_time": x.get("event_time")}
+        _flat.append(x)
+    deals = [x for x in _flat if str(x.get("position_id")) == str(position_id)]
     if not any(str(x.get("type")).lower() == "close" for x in deals):
         if time.time() - _det_err_logged[0] > 60:
             _det_err_logged[0] = time.time()
-            _all = d.get("items") or d.get("deals") or []
+            _all = [x for x in _flat if str(x.get("type")).lower() != "balance"]
             import json as _j3
             print(f"[LEDGER] Exness deals 200 but no close deal for position {position_id}: {len(_all)} deals back, sample "
                   + _j3.dumps(_all[0], separators=(",", ":"))[:400] if _all else f"[LEDGER] Exness deals 200 but empty: {str(d)[:200]}", flush=True)

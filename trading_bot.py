@@ -6565,6 +6565,236 @@ async def _ema5_decision(kind, key, fetch):
         return res
 
 
+# ---------------------------------------------------------------------------------------------------------------------------
+# GENERAL TEST (Dec 11, Henry): the market mood (trending / reversing / choppy) and every strategy of each mood, replayed on real
+# Exness 1-minute candles with the LIVE functions (zone gate, manipulations, 3 EMA, ML, mood detector). Read-only: no trades, no posts.
+# Runs once when GENERAL_TEST=1 is set. Result goes to the admin and is saved in app_push_state (gen_res_*).
+# ---------------------------------------------------------------------------------------------------------------------------
+GT_DAYS = int(os.getenv("GT_DAYS", "45"))
+GT_WARM = int(os.getenv("GT_WARM", "30"))
+# per market: Exness symbol, stop distance, TP2 distance (TP1 = half of it), dollars per 1.0 of price move on 0.01 lot (live signal distances)
+GT_MK = {"xauusd": ("XAUUSDm", 10.0, 30.0, 1.0, "Gold"),
+         "btcusd": ("BTCUSDm", 495.9, 1487.7, 0.01, "Bitcoin"),
+         "usoil": ("USOILm", 0.5, 1.5, 10.0, "US Oil")}
+GT_ORDER = {
+    "trending": [("t1", "ML + zone + 50 EMA + 4-hour manipulation"), ("t2", "ML + zone + 50 EMA + 1-hour manipulation"),
+                 ("t3", "ML + zone + 50 EMA + 30-minute manipulation"), ("t4", "ML + zone + 50 EMA + 15-minute manipulation"),
+                 ("t5", "4-hour manipulation alone"), ("t6", "ML + zone + 50 EMA"), ("t7", "3 EMA + ML agree"),
+                 ("t8", "3 EMA alone"), ("t9", "ML alone (hidden last step)")],
+    "reversing": [("r1", "Sell the bounce / buy the dip"), ("r2", "Failed breakout"), ("r3", "Pivot reversal"),
+                  ("f1", "3 EMA + ML agree"), ("f2", "3 EMA alone"), ("f3", "ML alone")],
+    "choppy": [("c1", "Range edge (zone / support / resistance)"), ("c2", "Failed breakout"), ("c3", "Pivot reversal"),
+               ("c4", "First structure break"), ("f1", "3 EMA + ML agree"), ("f2", "3 EMA alone"), ("f3", "ML alone")],
+}
+
+
+def _gt_agg(m1, secs):
+    g = {}
+    for r in m1:
+        g.setdefault(int(r[0] // secs), []).append(r)
+    return [{"time": k * secs, "open": g[k][0][1], "high": max(y[2] for y in g[k]), "low": min(y[3] for y in g[k]), "close": g[k][-1][4]}
+            for k in sorted(g)]
+
+
+def _gt_walk(key, m1):
+    """Returns {"outcomes": {(mood, strat): [(pair_key, 'SL'|'BE'|'TP2')]}, "mood_steps": {mood: n}, "combined": {mood: [...]}}."""
+    import bisect, ema_trend, mood_router
+    cfg = PAIR_CONFIG[key]
+    _sym, sl_d, tp2_d, scale, _nm = GT_MK[key]
+    tp1_d = tp2_d / 2.0
+    c5, c15, h1, h4, d1 = (_gt_agg(m1, s) for s in (300, 900, 3600, 14400, 86400))
+    t5, t15, t1, t4, td = ([x["time"] for x in b] for b in (c5, c15, h1, h4, d1))
+    mt = [r[0] for r in m1]
+    end = m1[-1][0]
+    start = end - GT_DAYS * 86400
+    T = int(start // 900 + 1) * 900
+    out, steps, comb = {}, {}, {}
+    busy = {}          # (mood, strat) -> minute index until which that strategy is in a trade
+    busy_comb = {}
+    ml_cache = {}
+
+    def sim(i0, d):
+        entry = m1[i0][4]
+        sgn = 1 if d == "BUY" else -1
+        sl, tp1, tp2 = entry - sgn * sl_d, entry + sgn * tp1_d, entry + sgn * tp2_d
+        stage = 0
+        for j in range(i0 + 1, min(len(m1), i0 + 1441)):
+            hi, lo = m1[j][2], m1[j][3]
+            if stage == 0:
+                if (lo <= sl) if sgn > 0 else (hi >= sl):
+                    return "SL", j
+                if (hi >= tp1) if sgn > 0 else (lo <= tp1):
+                    stage = 1
+                    sl = entry
+                    if (hi >= tp2) if sgn > 0 else (lo <= tp2):
+                        return "TP2", j
+            else:
+                if (hi >= tp2) if sgn > 0 else (lo <= tp2):
+                    return "TP2", j
+                if (lo <= sl) if sgn > 0 else (hi >= sl):
+                    return "BE", j
+        return None, i0 + 1441
+
+    while T < end - 3 * 3600:
+        n5 = bisect.bisect_right(t5, T - 300)
+        n15 = bisect.bisect_right(t15, T - 900)
+        n1 = bisect.bisect_right(t1, T - 3600)
+        n4 = bisect.bisect_right(t4, T - 14400)
+        nd = bisect.bisect_right(td, T - 86400)
+        if n5 < 400 or n1 < 150 or n4 < 20 or nd < 5:
+            T += 900
+            continue
+        c5c = c5[n5 - 600:n5] if n5 >= 600 else c5[:n5]
+        h1c, h4c, d1c = h1[max(0, n1 - 210):n1], h4[max(0, n4 - 60):n4], d1[max(0, nd - 10):nd]
+        price = c5c[-1]["close"]
+        c5v = c5c + [{"time": T, "open": price, "high": price, "low": price, "close": price}]
+        H = mood_router._clean(h1[max(0, n1 - 400):n1], 3600)
+        mood, _imp = mood_router.mood(H)
+        if mood not in ("trending", "reversing", "choppy"):
+            T += 900
+            continue
+        steps[mood] = steps.get(mood, 0) + 1
+        g = None
+        try:
+            g = _zone_gate_calc(key, cfg, h1c, h4c, d1c, c5v, "exness", h4c, now=T)
+        except Exception:
+            g = None
+        if g:
+            base = bool(g["pos"] and g["at"] and g["ema_ok"])
+            g["ok"] = bool(base and g.get("m4_ok", True))
+            g["ok_h1"] = bool(base and g.get("m1h") == g["side"])
+            g["ok_m30"] = bool(base and g.get("m30") == g["side"])
+            g["ok_m15"] = bool(base and g.get("m15") == g["side"])
+            g["ok2"] = base
+        try:
+            e = ema_trend.evaluate(c5c[-300:], 300, T)
+            edir = _ema_trend_dir(e)
+        except Exception:
+            edir = None
+        side = g["side"] if g else None
+        fires = {}
+        if mood == "trending":
+            if g:
+                if g["ok"]: fires["t1"] = side
+                if g["ok_h1"]: fires["t2"] = side
+                if g["ok_m30"]: fires["t3"] = side
+                if g["ok_m15"]: fires["t4"] = side
+                if g.get("m4_alone") in ("BUY", "SELL"): fires["t5"] = g["m4_alone"]
+                if g["ok2"]: fires["t6"] = side
+                if g["pos"]: fires["t9"] = side
+            if edir and side and edir == side: fires["t7"] = edir
+            if edir: fires["t8"] = edir
+        else:
+            Q = mood_router._clean(c15[max(0, n15 - 300):n15], 900)
+            adr = mood_router._adr(H)
+            def _safe(fn):
+                try:
+                    return fn()
+                except Exception:
+                    return None
+            if mood == "reversing":
+                for k, d in (("r1", _safe(lambda: mood_router.idea_r1(Q, H, adr))), ("r2", _safe(lambda: mood_router.idea_r5(Q))),
+                             ("r3", _safe(lambda: mood_router.idea_pivot(c15[max(0, n15 - 300):n15])))):
+                    if d in ("BUY", "SELL"): fires[k] = d
+            else:
+                d = _safe(lambda: _range_edge_dir(c5v))
+                if d: fires["c1"] = d[0]
+                for k, d in (("c2", _safe(lambda: mood_router.idea_r5(Q))), ("c3", _safe(lambda: mood_router.idea_pivot(c15[max(0, n15 - 300):n15]))),
+                             ("c4", _safe(lambda: mood_router.idea_r4(H) if T - H[-1]["ct"] <= 1200 else None))):
+                    if d in ("BUY", "SELL"): fires[k] = d
+            if edir and side and edir == side: fires["f1"] = edir
+            if edir: fires["f2"] = edir
+            if side: fires["f3"] = side
+        # entry at the next 1-minute candle after T
+        i0 = bisect.bisect_left(mt, T)
+        if i0 >= len(m1) - 1500:
+            break
+        for strat, d in fires.items():
+            kk = (mood, strat)
+            if busy.get(kk, -1) >= i0:
+                continue
+            res, jend = sim(i0, d)
+            busy[kk] = jend
+            if res:
+                out.setdefault(kk, []).append((key, res))
+        # the whole list in live order, one trade at a time per market
+        if busy_comb.get(mood, -1) < i0:
+            for strat, _n in GT_ORDER[mood]:
+                if strat in fires:
+                    res, jend = sim(i0, fires[strat])
+                    busy_comb[mood] = jend
+                    if res:
+                        comb.setdefault(mood, []).append((key, res, strat))
+                    break
+        T += 900
+    return {"outcomes": out, "steps": steps, "combined": comb}
+
+
+def _gt_money(res, key):
+    _s, sl_d, tp2_d, scale, _n = GT_MK[key]
+    return {"SL": -sl_d, "BE": 0.5 * (tp2_d / 2.0), "TP2": 0.5 * (tp2_d / 2.0) + 0.5 * tp2_d}[res] * scale
+
+
+def _gt_line(label, rows):
+    n = len(rows)
+    if not n:
+        return f"{label}: no trades"
+    sl = sum(1 for r in rows if r[1] == "SL")
+    tp2 = sum(1 for r in rows if r[1] == "TP2")
+    be = n - sl - tp2
+    usd = sum(_gt_money(r[1], r[0]) for r in rows)
+    return (f"{label}: {n} trades | stopped out {100 * sl / n:.0f}% | reached target 1 then back to entry {100 * be / n:.0f}% | "
+            f"reached target 2 {100 * tp2 / n:.0f}% | total ${usd:+.0f}, ${usd / n:+.2f} a trade")
+
+
+def _gt_report(results):
+    msgs = []
+    for mood in ("trending", "reversing", "choppy"):
+        steps = sum(r["steps"].get(mood, 0) for r in results.values())
+        days = steps * 0.25 / 24.0
+        lines = [f"{mood.upper()} market. About {days:.0f} days of the 3 markets together were in this mode (45 days tested).",
+                 "Each strategy on its own, every trade the same size (0.01 lot), stop and targets as on your signals:"]
+        for strat, name in GT_ORDER[mood]:
+            rows = [x for r in results.values() for x in r["outcomes"].get((mood, strat), [])]
+            lines.append("- " + _gt_line(name, rows))
+        comb = [(x[0], x[1]) for r in results.values() for x in r["combined"].get(mood, [])]
+        lines.append("")
+        lines.append("The whole list together in your order, one trade at a time per market:")
+        lines.append("- " + _gt_line("All steps", comb))
+        for k, r in results.items():
+            lines.append("  " + _gt_line(GT_MK[k][4], [(x[0], x[1]) for x in r["combined"].get(mood, [])]))
+        msgs.append("\n".join(lines))
+    return msgs
+
+
+async def run_general_test(context):
+    """One-off read-only TEST (GENERAL_TEST=1): mood + every strategy of each mood on 45 days of real Exness candles. Admin only."""
+    if await asyncio.to_thread(_napp_state_get, "gentest_done_1"):
+        return
+    await asyncio.to_thread(_napp_state_set, "gentest_done_1", "1")
+    print("[GENTEST] starting", flush=True)
+    import burst_all
+    results = {}
+    for key, (sym, *_r) in GT_MK.items():
+        try:
+            m1 = await asyncio.to_thread(burst_all.fetch, sym, GT_DAYS + GT_WARM)
+            print(f"[GENTEST] {key}: {len(m1)} one-minute candles", flush=True)
+            results[key] = await asyncio.to_thread(_gt_walk, key, m1)
+            print(f"[GENTEST] {key} done, steps {results[key]['steps']}", flush=True)
+        except Exception as e:
+            print(f"[GENTEST] {key} failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+    if not results:
+        return
+    msgs = _gt_report(results)
+    for i, m in enumerate(msgs):
+        try:
+            await asyncio.to_thread(_napp_state_set, f"gen_res_{i:02d}", m[:3900])
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=m[:4000])
+        except Exception as e:
+            print(f"[GENTEST] send failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
+    print("[GENTEST] done", flush=True)
+
+
 async def _ema5_exness(pair_key, pair_config):
     async def fetch():
         return await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=300, max_age=(time.time() % 300) + 3)
@@ -7227,23 +7457,24 @@ def _m30_gate(g):
     return dict(g, ok=False, ok2=False, tf="30-minute") if g and g.get("ok_m30") else None
 
 
-def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
-    out = _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind)
+def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None, now=None):
+    now = now or time.time()
+    out = _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind, now)
     if out is None:
         return None
     try:
-        out["m1h"] = _tf_manip_dir(_bars_from(h1), time.time(), 3600, M1H_BARS, kind == "exness")
-        out["m30"] = _tf_manip_dir(_bars30_from_5m(c5), time.time(), 1800, M30_BARS, kind == "exness")
-        out["m15"] = _tf_manip_dir(_bars15_from_5m(c5), time.time(), 900, M15_BARS, kind == "exness")
+        out["m1h"] = _tf_manip_dir(_bars_from(h1), now, 3600, M1H_BARS, kind == "exness")
+        out["m30"] = _tf_manip_dir(_bars30_from_5m(c5), now, 1800, M30_BARS, kind == "exness")
+        out["m15"] = _tf_manip_dir(_bars15_from_5m(c5), now, 900, M15_BARS, kind == "exness")
     except Exception:
         out["m1h"], out["m30"], out["m15"] = None, None, None
     # 4th condition (Dec 2): the latest 4-hour manipulation must point the same way as the ML side.
-    m4 = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"))
+    m4 = _h4_dir(h4m or h4, now, sessions=(kind == "exness"))
     out["m4"] = m4
     out["m4_ok"] = True if os.getenv("M4_MANIP", "1") != "1" else (m4 == out["side"])
     # Second strategy (Dec 2): the 4-hour manipulation on its own. Only a recent one counts (default 12 candles = the same window as the 4-hour rule in the first strategy; M4_ALONE_BARS narrows it).
     try:
-        out["m4_alone"] = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "500")))
+        out["m4_alone"] = _h4_dir(h4m or h4, now, sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "500")))
     except Exception:
         out["m4_alone"] = None
     return out
@@ -7257,8 +7488,8 @@ def _m4_alone_gate(g):
     return None
 
 
-def _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind="exness"):
-    r = _mlema_ml_dir(kind, key, cfg, h1, h4, d1, datetime.utcnow())
+def _zone_gate_calc_core(key, cfg, h1, h4, d1, c5, kind="exness", now=None):
+    r = _mlema_ml_dir(kind, key, cfg, h1, h4, d1, datetime.utcfromtimestamp(now) if now else datetime.utcnow())
     if not r:
         return None
     side, ev, thr, sl_d, tp_d = r
@@ -45355,6 +45586,8 @@ def main():
         job_queue.run_once(run_manip_replay, when=150, name="manip_replay")
     if os.getenv("WEEK_REPLAY", "0") == "1":
         job_queue.run_once(run_week_replay, when=150, name="week_replay")
+    if os.getenv("GENERAL_TEST", "0") == "1":
+        job_queue.run_once(run_general_test, when=150, name="general_test")
 
     # TP/SL monitor - checks every OPEN logged signal every 15 minutes
     job_queue.run_repeating(

@@ -35299,7 +35299,7 @@ async def _sbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Your stop moved up to {be_price} to lock in most of that profit, so this trade can no longer lose.")
+                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Most of that profit is now protected.")
             except Exception as e:
                 print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue

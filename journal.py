@@ -392,6 +392,12 @@ def _exness_position_detail(b, position_id, closed_at=None):
         return None
     deals = [x for x in (d.get("items") or d.get("deals") or []) if str(x.get("position_id")) == str(position_id)]
     if not any(str(x.get("type")).lower() == "close" for x in deals):
+        if time.time() - _det_err_logged[0] > 60:
+            _det_err_logged[0] = time.time()
+            _all = d.get("items") or d.get("deals") or []
+            import json as _j3
+            print(f"[LEDGER] Exness deals 200 but no close deal for position {position_id}: {len(_all)} deals back, sample "
+                  + _j3.dumps(_all[0], separators=(",", ":"))[:400] if _all else f"[LEDGER] Exness deals 200 but empty: {str(d)[:200]}", flush=True)
         return None
     if not _raw_deal_logged[0] and deals:
         _raw_deal_logged[0] = True
@@ -460,7 +466,8 @@ def ledger_exact_sync(max_rows=6):
                         tot += _num(o.get("rpl"), 0.0) - abs(_num(o.get("fee"), 0.0))
                         hit = True
                 det = {"pnl": round(tot, 2)} if hit else None
-        except Exception:
+        except Exception as _ex:
+            print(f"[LEDGER] exact lookup error {br} {acct}: {type(_ex).__name__}: {str(_ex)[:120]}", flush=True)
             det = None
         if det is None:
             _rest("PATCH", f"trade_ledger?id=eq.{x['id']}", json={"exact_tries": tries + 1}, headers={"Prefer": "return=minimal", "Content-Type": "application/json"})

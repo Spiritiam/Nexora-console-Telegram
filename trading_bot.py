@@ -35318,7 +35318,7 @@ async def _sbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade is in profit. Your stop moved up to {be_price} to lock in most of that profit, so this trade can no longer lose.")
+                    text=f"🔒 Your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade is in profit. Your trade now has its stop at break-even ({be_price}), so it can no longer lose.")
             except Exception as e:
                 print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue

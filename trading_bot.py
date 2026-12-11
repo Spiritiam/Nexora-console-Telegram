@@ -323,9 +323,14 @@ if SC_M4_ENTRY:
 # Dec 8 (Henry): Aggressive Scalper and Account Flip no longer open NEW trades on gold (only Bitcoin and US Oil for now). Gold trades already open are still managed.
 # Env SC_NO_NEW_PAIRS (comma separated, empty = none) to change.
 SC_NO_NEW_PAIRS = [x.strip() for x in os.getenv("SC_NO_NEW_PAIRS", "xauusd").split(",") if x.strip()]
+# 11 Dec 2026 (Henry): fast markets added for both bots: US Tech (USTEC), US30 and GBPJPY, on top of Bitcoin and US Oil.
+for _bk in SC_SIG_PAIRS:
+    for _p in ("nas100", "us30", "gbpjpy"):
+        if _p not in SC_SIG_PAIRS[_bk]:
+            SC_SIG_PAIRS[_bk].append(_p)
 for _bk in SC_SIG_PAIRS:
     SC_SIG_PAIRS[_bk] = [_p for _p in SC_SIG_PAIRS[_bk] if _p not in SC_NO_NEW_PAIRS]
-SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
+SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
@@ -7213,7 +7218,7 @@ async def _ema5_pick_deriv(origin_key):
 # gold 100 ($10), oil 50 ($0.50), BTC 50 (~$496). Silver is no longer traded by these bots.
 # Aggressive Scalper / Account Flip stops (halved from 100 gold / 50 others).
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
-SC_SIGNAL_SL_PIPS = {"xauusd": 50, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15}
+SC_SIGNAL_SL_PIPS = {"xauusd": 50, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 15, "us30": 50, "nas100": 50}   # us30 / nas100: 50 pips (1 pip = 1 index point), 11 Dec 2026
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
 FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30)
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
@@ -7266,6 +7271,8 @@ SC_PAIR_CFG = {
     "ethusd": {"pip": 1.0,   "max_spread_pips": 10},
     "eurjpy": {"pip": 0.01,  "max_spread_pips": 10},
     "usdjpy": {"pip": 0.01,  "max_spread_pips": 8},
+    "us30":   {"pip": 1.0,   "max_spread_pips": 10},
+    "nas100": {"pip": 1.0,   "max_spread_pips": 10},
 }
 _SC = {"subs": [], "subs_at": 0.0, "st": {}, "q": {}, "tick_n": 0}
 

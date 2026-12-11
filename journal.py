@@ -373,14 +373,22 @@ def _led_open_ids(broker):
 _raw_deal_logged = [False]
 
 
-def _exness_position_detail(b, position_id):
+_det_err_logged = [0.0]
+
+
+def _exness_position_detail(b, position_id, closed_at=None):
     """From Exness deal history (one position): final result incl. commission and swap, plus entry details when the deals carry them."""
     now = datetime.now(timezone.utc)
     from urllib.parse import urlencode
-    q = urlencode({"from": (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                   "to": (now + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 200})
+    ca = closed_at or now
+    frm = max(ca - timedelta(days=3), now - timedelta(days=6))      # Exness only answers inside a short recent window (a 30-day ask gets HTTP 400)
+    q = urlencode({"from": frm.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   "to": min(now, ca + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 200})
     code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
     if code != 200:
+        if time.time() - _det_err_logged[0] > 120:
+            _det_err_logged[0] = time.time()
+            print(f"[LEDGER] Exness deals answer {code}: {str(d)[:160]}", flush=True)
         return None
     deals = [x for x in (d.get("items") or d.get("deals") or []) if str(x.get("position_id")) == str(position_id)]
     if not any(str(x.get("type")).lower() == "close" for x in deals):
@@ -437,13 +445,16 @@ def ledger_exact_sync(max_rows=6):
         try:
             if br == "exness":
                 b = _d["broker"]("exness:" + acct)
-                det = _exness_position_detail(b, pid) if b else None
+                det = _exness_position_detail(b, pid, t) if b else None
             elif br == "pxt":
                 if acct not in pxt_cache:
                     b = _d["broker"]("pxt:" + acct)
                     frm = int((now - timedelta(days=14)).timestamp() * 1000)
                     pxt_cache[acct] = b.order_history(from_ms=frm, to_ms=int(now.timestamp() * 1000) + 60000, max_rows=1500) if b else []
                 tot, hit = 0.0, False
+                if pxt_cache[acct] and not _raw_deal_logged[0]:
+                    import json as _j2
+                    print("[LEDGER] RAW pxt order " + _j2.dumps(pxt_cache[acct][0], separators=(",", ":"))[:500], flush=True)
                 for o in pxt_cache[acct]:
                     if str(o.get("positionId") or o.get("position_id") or o.get("posId")) == pid and o.get("rpl") is not None:
                         tot += _num(o.get("rpl"), 0.0) - abs(_num(o.get("fee"), 0.0))

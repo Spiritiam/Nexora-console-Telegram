@@ -193,3 +193,29 @@ def route(res, c1h, c15, pair_key=""):
     except Exception as e:
         return res, f"mood router skipped: {type(e).__name__}: {str(e)[:80]}"
     return res, ""
+
+
+def mood_and_idea(c1h, c15):
+    """(mood, idea, note). idea is {"name","family","direction","label","agree_labels"} or None.
+    reversing: sell the bounce / buy the dip, then failed breakout, then pivot reversal. choppy: first structure break."""
+    H = _clean(c1h, 3600)
+    m, imp = mood(H)
+    if m in ("trending", "unknown"):
+        return m, None, ""
+    Q = _clean(c15, 900)
+    adr = _adr(H)
+    if m == "reversing":
+        for fn, name, label in ((lambda: idea_r1(Q, H, adr), "r1_bounce", "Reversal after a big move"),
+                                (lambda: idea_r5(Q), "r5_failed_break", "Failed breakout reversal"),
+                                (lambda: idea_pivot(c15), "pivotrev", "Pivot reversal")):
+            try:
+                d = fn()
+            except Exception:
+                d = None
+            if d in ("BUY", "SELL"):
+                return m, _idea_dict(name, label, d), f"{label} {d}"
+        return m, None, "no reversal entry, fallbacks"
+    d = idea_r4(H)
+    if d in ("BUY", "SELL") and (time.time() - H[-1]["ct"]) <= 1200:
+        return m, _idea_dict("r4_structure", "First structure break", d), f"First structure break {d}"
+    return m, None, "no structure break, fallbacks"

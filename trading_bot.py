@@ -6861,13 +6861,6 @@ async def _bank_raw(pair_key, pair_config):
                 candles = c15
                 if c15 and c1h:
                     res = await asyncio.to_thread(price_action_bank.evaluate_pa, c1h, c15, c5 or [], d1 or [], None, BANK_PULLBACK and pair_key in BANK_PULLBACK_PAIRS, pair_key in BANK_SPIKE_PAIRS)
-                    try:
-                        import mood_router
-                        res, _mnote = await asyncio.to_thread(mood_router.route, res, c1h, c15, pair_key)
-                        if _mnote and not _mnote.endswith("trending") and "unchanged" not in _mnote:
-                            print(f"[MOOD] {pair_key}: {_mnote}", flush=True)
-                    except Exception as _me:
-                        print(f"[MOOD] {pair_key} skipped: {type(_me).__name__}: {str(_me)[:80]}", flush=True)
             else:
                 candles = await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "15min", outputsize=300, max_age=(time.time() % 900) + 3)
                 if candles:
@@ -6885,6 +6878,37 @@ async def _bank_raw(pair_key, pair_config):
         else:
             print(f"[BANK] {pair_key}: no strategy fired ({len(candles or [])} candles) | {strategy_bank.explain(candles) if candles else 'no candles'}" if res is not None else f"[BANK] {pair_key}: no result", flush=True)
         return res
+
+
+_MOOD_CACHE = {}
+
+
+async def _mood_info(pair_key, pair_config):
+    """(mood, idea) for a Forex/crypto market, refreshed every 5 minutes. mood: trending / reversing / choppy / unknown.
+    idea: {"direction","label","name"} when a reversing / choppy entry fires on the latest closed candle, else None."""
+    if os.getenv("MOOD_ROUTE", "1") != "1":
+        return "trending", None
+    slot = int(time.time() // 300)
+    hit = _MOOD_CACHE.get(pair_key)
+    if hit and hit[0] == slot:
+        return hit[1], hit[2]
+    mood, idea = "unknown", None
+    try:
+        import mood_router
+        _now = time.time()
+        c1h, c15 = await asyncio.gather(
+            asyncio.to_thread(get_cached_candles, pair_key, pair_config, "1h", outputsize=400, max_age=(_now % 3600) + 3),
+            asyncio.to_thread(get_cached_candles, pair_key, pair_config, "15min", outputsize=300, max_age=(_now % 900) + 3),
+            return_exceptions=True)
+        c1h = None if isinstance(c1h, Exception) else c1h
+        c15 = None if isinstance(c15, Exception) else c15
+        if c1h and c15:
+            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
+            print(f"[MOOD] {pair_key}: {mood}" + (f" -> {note}" if note else ""), flush=True)
+    except Exception as e:
+        print(f"[MOOD] {pair_key} skipped: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    _MOOD_CACHE[pair_key] = (slot, mood, idea)
+    return mood, idea
 
 
 async def _bank_raw_deriv(index_key, config):
@@ -30681,7 +30705,15 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     _zg = None        # gate result when tier 1 (ML positive + 5m key level) or tier 2 (ML positive) decides this signal
     _zg_ema = False   # tier 2: the 3 EMA flow (no strategy bank, no negative-edge ML)
     _g_saved = None   # gate result of the asked pair, kept for the last tier (ML alone)
-    if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS:
+    # Market mood (Dec 11): reversing / choppy markets skip the normal strategies and use their own entries, then the fallbacks
+    # 3 EMA + ML agreeing -> 3 EMA alone -> ML alone, so there is always a signal. Trending markets are untouched.
+    _mood_mode, _mood_idea = None, None
+    if matched_key in FX_SCAN_KEYS and EMA5_LIVE and not _swapped_from:
+        _m, _mi = await _mood_info(matched_key, config)
+        if _m in ("reversing", "choppy"):
+            _mood_mode, _mood_idea = _m, _mi
+            print(f"[SIGNAL] {pair_name}: {_m} market -> own entries, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
+    if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS and not _mood_mode:
         try:
             _g = await _zone_gate(matched_key, config)
             if _g is not None:
@@ -30836,7 +30868,10 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     if EMA5_LIVE and matched_key in FX_SCAN_KEYS and _zg is None:
         try:
             _ema = await _ema5_exness(matched_key, config)
-            _bk = None if _zg_ema else await _bank_decision(matched_key, config)
+            if _mood_mode:
+                _bk = {"best": _mood_idea} if _mood_idea else None
+            else:
+                _bk = None if _zg_ema else await _bank_decision(matched_key, config)
             _bank_best = (_bk or {}).get("best")
             if _asked is None:
                 _asked = _asked_side(question, _ema)
@@ -30844,7 +30879,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             _busy = await _pair_busy(matched_key, _sched)
             if _busy:
                 print(f"[SIGNAL] {pair_name}: {_BUSY_WHY.get(matched_key, 'busy')} - no double entry", flush=True)
-            if not _bank_best and not _busy and not _swapped_from and not _zg_ema:
+            if not _bank_best and not _busy and not _swapped_from and not _zg_ema and not _mood_mode:
                 # The bank has nothing for this pair right now (strategies not lined up / pullback not over): first look for
                 # another fast pair where the bank does line up. Only when none does, the 3 EMA and then the ML model decide.
                 for _alt in (await _ema5_pick_pairs(matched_key, _sched, False, bank_only=True))[:4]:
@@ -30853,7 +30888,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                        _swapped_from=pair_name, _swap_bank=True, _asked=_asked)
                     if _res and _res[3] is not None:
                         return _res
-            if ((not _ema_trend_dir(_ema) and not _bank_best) or _busy) and not _swapped_from:
+            if ((not _ema_trend_dir(_ema) and not _bank_best and not _mood_mode) or _busy) and not _swapped_from:
                 for _alt in (await _ema5_pick_pairs(matched_key, _sched, _busy, ema_only=_zg_ema))[:6]:
                     print(f"[SIGNAL] {pair_name} is {'busy' if _busy else 'ranging'} -> trying {_alt.upper()}", flush=True)
                     _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
@@ -31308,10 +31343,12 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         reason = f"Backed by: {_bank_use['label']} \u2192 {direction}."
         _tdir = None
     elif _tdir:
+        _agree = (_tdir == direction)
         if _tdir != direction:
             direction = _tdir
             agreeing_strategies = []
-        reason = f"Backed by: trend model \u2192 {direction}."
+        reason = (f"Backed by: 3 EMA + ML agree \u2192 {direction}." if (_mood_mode and _agree) else
+                  f"Backed by: 3 EMA \u2192 {direction}." if _mood_mode else f"Backed by: trend model \u2192 {direction}.")
     else:
         # No trend: ML fallback; a manual request keeps the pair's recent signal direction (consistency).
         _reuse = await asyncio.to_thread(_recent_signal_direction, pair_name) if user_id is not None else None

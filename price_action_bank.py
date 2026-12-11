@@ -1,3 +1,4 @@
+# NOT LIVE: this bank does NOT decide the live signals (see /LIVE_STRATEGIES.md). Do not use it for tests or answers unless Henry asks.
 """Price-action strategy bank (multi-timeframe).
 
 How a signal is decided:

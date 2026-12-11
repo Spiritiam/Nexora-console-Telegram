@@ -17,7 +17,7 @@ Each result line shows the first two thirds of the data ("train") and the last t
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pivot_study as ps  # noqa: E402
 
 SYMBOLS = [s.strip() for s in os.getenv("BANK_SYMBOLS", "XAUUSDm,USOILm,BTCUSDm,XAGUSDm,EURUSDm,GBPUSDm,USDJPYm,AUDUSDm,USDCADm,USDCHFm").split(",") if s.strip()]

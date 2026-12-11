@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import burst_all as ba  # noqa: E402
 import price_action_bank as pab  # noqa: E402
 import bank_scalper_study as bss  # noqa: E402

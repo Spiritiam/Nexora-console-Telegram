@@ -1,3 +1,4 @@
+# NOT LIVE: this bank does NOT decide the live signals (see /LIVE_STRATEGIES.md). Do not use it for tests or answers unless Henry asks.
 """Strategy bank for scheduled and manual signals (15-minute candles).
 
 Each strategy looks at the latest CLOSED candle and either returns a trade idea (direction, stop, target 1, target 2)

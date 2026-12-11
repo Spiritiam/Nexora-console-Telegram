@@ -44594,7 +44594,7 @@ def main():
     if os.getenv("RESEARCH_RUN") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "strategy_research.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "strategy_research.py")])
             print("[RESEARCH] process started")
         except Exception as _e:
             print(f"[RESEARCH] could not start: {type(_e).__name__}: {_e}")
@@ -44621,7 +44621,7 @@ def main():
     if os.getenv("BANK_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bank_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "bank_study.py")])
             print("[BANK] process started")
         except Exception as _e:
             print(f"[BANK] could not start: {type(_e).__name__}: {_e}")
@@ -44657,7 +44657,7 @@ def main():
     if os.getenv("MOOD_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "mood_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "mood_study.py")])
             print("[MOOD] process started")
         except Exception as _e:
             print(f"[MOOD] could not start: {type(_e).__name__}: {_e}")
@@ -44675,7 +44675,7 @@ def main():
     if os.getenv("BANK_SCALPER_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bank_scalper_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "bank_scalper_study.py")])
             print("[BSS] process started")
         except Exception as _e:
             print(f"[BSS] could not start: {type(_e).__name__}: {_e}")
@@ -44684,7 +44684,7 @@ def main():
     if os.getenv("BANK_FLIP_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bank_flip_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "bank_flip_study.py")])
             print("[BFS] process started")
         except Exception as _e:
             print(f"[BFS] could not start: {type(_e).__name__}: {_e}")
@@ -44693,7 +44693,7 @@ def main():
     if os.getenv("QUALITY_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bank_quality_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "bank_quality_study.py")])
             print("[BQS] process started")
         except Exception as _e:
             print(f"[BQS] could not start: {type(_e).__name__}: {_e}")
@@ -44702,7 +44702,7 @@ def main():
     if os.getenv("RANK_STUDY") == "1":
         try:
             import subprocess as _sp
-            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "bank_rank_study.py")])
+            _sp.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "not_live", "bank_rank_study.py")])
             print("[RANK] process started")
         except Exception as _e:
             print(f"[RANK] could not start: {type(_e).__name__}: {_e}")

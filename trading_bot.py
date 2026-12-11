@@ -969,8 +969,10 @@ async def recover_stuck_mt5_provisioning(context: ContextTypes.DEFAULT_TYPE):
                 await context.bot.send_message(
                     chat_id=int(user_id),
                     text=(
-                        "⚠️ <b>Couldn't confirm your MT5/MT4 connection.</b>\n\n"
-                        "Tap 🤖 Exness Auto-Trade to try connecting again."
+                        "⚠️ <b>We could not connect your account</b>\n\n"
+                        "<b>What happened:</b> The connection did not finish, so the bot is not trading for you yet.\n\n"
+                        "<b>How to fix it:</b> Tap 🤖 Exness Auto-Trade and connect your account again. "
+                        "Check that the details you enter are correct."
                     ),
                     parse_mode=ParseMode.HTML,
                     reply_markup=main_keyboard
@@ -2848,6 +2850,7 @@ async def run_bad_key_notify(context: ContextTypes.DEFAULT_TYPE):
             ref = str(a.get("metaapi_account_id") or "")
             if ref not in pending:
                 continue
+            _bk = "PrimeXBT" if _is_pxt_ref(ref) else "Exness"
             uid = a.get("user_id")
             if not uid or now - _XC_BAD_KEY_NOTIFIED.get(ref, 0) < 86400:
                 continue
@@ -2869,10 +2872,13 @@ async def run_bad_key_notify(context: ContextTypes.DEFAULT_TYPE):
             try:
                 await context.bot.send_message(
                     chat_id=int(uid),
-                    text=("⚠️ <b>Your Exness API key stopped working</b>\n\n"
-                          "Exness says it is no longer valid, so Nexora AI can't trade or manage your open trades on that account.\n\n"
-                          "To fix it: log in to Exness, create a new API key with Trading access only, then open "
-                          "Exness Auto-Trade in Nexora AI and reconnect with the new key."),
+                    text=((f"⚠️ <b>Your {_bk} connection stopped working</b>\n\n"
+                           f"<b>What happened:</b> {_bk} no longer accepts the key you connected. "
+                           "This happens when the key is deleted, has expired, or was changed. Because of this, the bot cannot place or manage trades on that account.\n\n"
+                           f"<b>How to fix it:</b> Log in to the {_bk} website and make a new API key. "
+                           + ("Turn on <b>Trading</b> and set it to <b>Full access</b>. " if _bk == "Exness" else "Turn on the <b>Trade</b> permission. ")
+                           + "Then come back here and connect your account again with the new key.\n\n"
+                           "Your money is safe. Trading starts again as soon as you reconnect.")),
                     parse_mode=ParseMode.HTML)
                 print(f"[XC] told a user their Exness API key is invalid")
             except Exception as e:
@@ -8471,11 +8477,11 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                         await context.bot.send_message(
                             chat_id=int(user_id),
                             text=(
-                                f"⚠️ <b>{pair_config['display']} {direction} signal skipped</b>\n\n"
-                                f"Your risk is set to {float(account.get('risk_percent', 1.0)):g}% (about ${_want:.2f}), "
-                                f"but this signal's stop is too wide for your balance. Even the smallest lot (0.01) "
-                                f"would risk about ${_real:.2f}. I did not open it to protect your account.\n\n"
-                                f"Add funds, or raise your risk % in Auto-Trade settings."
+                                f"⚠️ <b>{pair_config['display']} {direction} signal skipped to protect your money</b>\n\n"
+                                f"<b>What happened:</b> You chose to risk {float(account.get('risk_percent', 1.0)):g}% on each trade (about ${_want:.2f}). "
+                                f"For this signal, even the smallest trade would risk about ${_real:.2f}, which is more than you chose. "
+                                f"So the bot did not open it.\n\n"
+                                f"<b>How to fix it:</b> Add money to your account, or raise your risk % in the Auto-Trade settings."
                             ),
                             parse_mode=ParseMode.HTML,
                         )
@@ -14091,13 +14097,12 @@ async def check_mt5_zero_balance_notifications(context: ContextTypes.DEFAULT_TYP
             await bot.send_message(
                 chat_id=int(user_id),
                 text=(
-                    "⚠️ <b>No trades have been taken on your account - "
-                    "your balance is too low.</b>\n\n"
-                    "Your Exness Auto-Trade is connected, but with a $0 balance, "
-                    "there's nothing for it to trade with.\n\n"
-                    f"Fund your {acct_txt}. This is your <b>Exness account itself</b>, "
-                    f"not MT4 or MT5, and it is the account connected to {where}.\n\n"
-                    "Fund it to take full advantage of Nexora AI auto-trading."
+                    "⚠️ <b>The bot cannot trade for you yet</b>\n\n"
+                    "<b>What happened:</b> Your account is connected, but it has $0 in it, "
+                    "so there is no money for the bot to trade with.\n\n"
+                    f"<b>How to fix it:</b> Add money to your {acct_txt}. Add it to the <b>Exness account itself</b>, "
+                    f"not MT4 or MT5. This is the account connected to {where}.\n\n"
+                    "Once there is money in it, the bot starts trading for you by itself."
                 ),
                 parse_mode=ParseMode.HTML
             )
@@ -20410,15 +20415,12 @@ async def run_auto_copy_for_signal(bot, trade_context):
                     await bot.send_message(
                         chat_id=int(user_id),
                         text=(
-                            f"⚠️ <b>Auto-copy paused — balance too low.</b>\n\n"
-                            f"Your balance (${balance}) is too low even "
-                            f"for the smallest stake tier ($5). Top up "
-                            f"your Deriv account to resume auto trade "
-                            f"trades.\n\n"
-                            f"<i>You won't get this reminder again "
-                            f"today, even if this happens again - "
-                            f"signals will keep being skipped "
-                            f"silently until then.</i>"
+                            f"⚠️ <b>The bot has stopped trading for you</b>\n\n"
+                        f"<b>What happened:</b> There is too little money in your Deriv account (${balance}). "
+                        f"The smallest trade needs at least $5.\n\n"
+                        f"<b>How to fix it:</b> Add money to your Deriv account. "
+                        f"The bot will start trading for you again by itself.\n\n"
+                        f"<i>We tell you this once a day only.</i>"
                         ),
                         parse_mode=ParseMode.HTML
                     )
@@ -20652,15 +20654,12 @@ async def run_auto_copy_scan(context: ContextTypes.DEFAULT_TYPE):
                 await bot.send_message(
                     chat_id=int(user_id),
                     text=(
-                        f"⚠️ <b>Auto-copy paused — balance too low.</b>\n\n"
-                        f"Your balance (${balance}) is too low even "
-                        f"for the smallest stake tier ($5). Top up "
-                        f"your Deriv account to resume auto trade "
-                        f"trades.\n\n"
-                        f"<i>You won't get this reminder again "
-                        f"today, even if this happens again - "
-                        f"signals will keep being skipped "
-                        f"silently until then.</i>"
+                        f"⚠️ <b>The bot has stopped trading for you</b>\n\n"
+                        f"<b>What happened:</b> There is too little money in your Deriv account (${balance}). "
+                        f"The smallest trade needs at least $5.\n\n"
+                        f"<b>How to fix it:</b> Add money to your Deriv account. "
+                        f"The bot will start trading for you again by itself.\n\n"
+                        f"<i>We tell you this once a day only.</i>"
                     ),
                     parse_mode=ParseMode.HTML
                 )
@@ -20808,10 +20807,10 @@ async def run_deriv_autotrade_bot_scan(context: ContextTypes.DEFAULT_TYPE):
                             await bot.send_message(
                                 chat_id=int(user_id),
                                 text=(
-                                    f"⚠️ <b>DERIV Auto-Trade paused — balance too low.</b>\n\n"
-                                    f"Your balance (${snapshot['balance']}) is below your "
-                                    f"${stake} stake for {DERIV_AUTOTRADE_BOTS[bot_choice]['label']} "
-                                    f"on {config['display']}. Top up to resume."
+                                    f"⚠️ <b>The bot has stopped trading for you</b>\n\n"
+                                    f"<b>What happened:</b> There is too little money in your Deriv account (${snapshot['balance']}). "
+                                    f"Each {config['display']} trade needs ${stake}.\n\n"
+                                    f"<b>How to fix it:</b> Add money to your Deriv account. Trading will start again by itself."
                                 ),
                                 parse_mode=ParseMode.HTML
                             )
@@ -21377,8 +21376,8 @@ async def _dsc_tick_one_inner(context, account):
                 try:
                     await context.bot.send_message(
                         chat_id=int(user_id),
-                        text=(f"⚠️ <b>DERIV Auto-Trade paused — balance too low.</b>\n\nYour balance (${snapshot['balance']}) is below your "
-                              f"${stake} stake on {config['display']}. Top up to resume."),
+                        text=(f"⚠️ <b>The bot has stopped trading for you</b>\n\n<b>What happened:</b> There is too little money in your Deriv account (${snapshot['balance']}). "
+                              f"Each {config['display']} trade needs ${stake}.\n\n<b>How to fix it:</b> Add money to your Deriv account. Trading will start again by itself."),
                         parse_mode=ParseMode.HTML)
                     set_low_balance_notified(user_id, True)
                 except Exception as e:
@@ -21567,10 +21566,10 @@ async def run_deriv_flip_entry_scan(context: ContextTypes.DEFAULT_TYPE):
                             await bot.send_message(
                                 chat_id=int(user_id),
                                 text=(
-                                    f"⚠️ <b>Account Flip paused — balance too low.</b>\n\n"
-                                    f"Your balance (${snapshot['balance']}) is below your "
-                                    f"${base_stake} starting stake on {config['display']}. "
-                                    f"Top up to resume."
+                                    f"⚠️ <b>Account Flip has stopped trading for you</b>\n\n"
+                                    f"<b>What happened:</b> There is too little money in your Deriv account (${snapshot['balance']}). "
+                                    f"Each {config['display']} trade needs ${base_stake}.\n\n"
+                                    f"<b>How to fix it:</b> Add money to your Deriv account. Trading will start again by itself."
                                 ),
                                 parse_mode=ParseMode.HTML
                             )
@@ -21887,15 +21886,12 @@ async def run_tickburst_auto_copy_scan(context: ContextTypes.DEFAULT_TYPE):
                 await bot.send_message(
                     chat_id=int(user_id),
                     text=(
-                        f"⚠️ <b>Auto-copy paused — balance too low.</b>\n\n"
-                        f"Your balance (${balance}) is too low even "
-                        f"for the smallest stake tier ($5). Top up "
-                        f"your Deriv account to resume auto trade "
-                        f"trades.\n\n"
-                        f"<i>You won't get this reminder again "
-                        f"today, even if this happens again - "
-                        f"signals will keep being skipped "
-                        f"silently until then.</i>"
+                        f"⚠️ <b>The bot has stopped trading for you</b>\n\n"
+                        f"<b>What happened:</b> There is too little money in your Deriv account (${balance}). "
+                        f"The smallest trade needs at least $5.\n\n"
+                        f"<b>How to fix it:</b> Add money to your Deriv account. "
+                        f"The bot will start trading for you again by itself.\n\n"
+                        f"<i>We tell you this once a day only.</i>"
                     ),
                     parse_mode=ParseMode.HTML
                 )
@@ -22064,15 +22060,12 @@ async def run_accumulation_zone_auto_trade(context: ContextTypes.DEFAULT_TYPE):
                 await bot.send_message(
                     chat_id=int(user_id),
                     text=(
-                        f"⚠️ <b>Auto-copy paused — balance too low.</b>\n\n"
-                        f"Your balance (${balance}) is too low even "
-                        f"for the smallest stake tier ($5). Top up "
-                        f"your Deriv account to resume auto trade "
-                        f"trades.\n\n"
-                        f"<i>You won't get this reminder again "
-                        f"today, even if this happens again - "
-                        f"signals will keep being skipped "
-                        f"silently until then.</i>"
+                        f"⚠️ <b>The bot has stopped trading for you</b>\n\n"
+                        f"<b>What happened:</b> There is too little money in your Deriv account (${balance}). "
+                        f"The smallest trade needs at least $5.\n\n"
+                        f"<b>How to fix it:</b> Add money to your Deriv account. "
+                        f"The bot will start trading for you again by itself.\n\n"
+                        f"<i>We tell you this once a day only.</i>"
                     ),
                     parse_mode=ParseMode.HTML
                 )

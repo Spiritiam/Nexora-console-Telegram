@@ -35255,6 +35255,25 @@ def _register_single_be(user_id, acct_id, signal_id, order_id, tp2, direction):
         print(f"[SINGLE BREAK-EVEN] save error: {type(e).__name__}")
 
 
+_SIG_PAIR_CACHE = {}
+
+
+def _sig_pair_text_sync(signal_id):
+    """'XAUUSD' (user-facing name) for a signal id, or 'signal #id' if it cannot be found."""
+    if signal_id in _SIG_PAIR_CACHE:
+        return _SIG_PAIR_CACHE[signal_id]
+    txt = f"signal #{signal_id}"
+    try:
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{signal_id}&select=pair_name,direction", headers=sb_headers(), timeout=10)
+        row = (r.json() or [None])[0] if r.status_code == 200 else None
+        if row and row.get("pair_name"):
+            txt = f"{_ui_pair(row['pair_name'])} {str(row.get('direction') or '').lower()}".strip()
+            _SIG_PAIR_CACHE[signal_id] = txt
+    except Exception:
+        pass
+    return txt
+
+
 async def _sbe_process_account(context, acct_id, infos):
     positions = await _fetch_open_positions(acct_id)
     if positions is None:
@@ -35299,7 +35318,7 @@ async def _sbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Most of that profit is now protected.")
+                    text=f"🔒 Your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade is in profit. Your stop moved up to {be_price} to lock in most of that profit, so this trade can no longer lose.")
             except Exception as e:
                 print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue
@@ -35464,7 +35483,7 @@ async def _cbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 TP1 hit on signal #{info['sig']}. The second half of your trade now has its stop at break-even ({be_price}).")
+                    text=f"🔒 Target 1 hit on your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade. The second half of your trade now has its stop at break-even ({be_price}), so it can no longer lose.")
             except Exception as e:
                 print(f"[CLIENT BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue

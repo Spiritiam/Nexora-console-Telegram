@@ -2005,6 +2005,23 @@ async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volu
         headers = {"auth-token": METAAPI_TOKEN, "Content-Type": "application/json"}
         order_type = "ORDER_TYPE_BUY" if direction == "BUY" else "ORDER_TYPE_SELL"
         comment = trade_comment or "NexoraAI AutoTrade"
+        if ref_entry and stop_loss and take_profit:
+            # Prop firm / MT5 accounts (Dec 11): same fix as Exness and PrimeXBT. Keep the stop and target the same distance from the REAL price
+            # as the signal set them, when the live price is not the signal's entry price.
+            try:
+                _cpu = (f"https://mt-client-api-v1.london.agiliumtrade.ai/users/current/accounts/{metaapi_account_id}"
+                        f"/symbols/{mt5_symbol}/current-price")
+                _cp = await asyncio.to_thread(requests.get, _cpu, headers=headers, timeout=8)
+                if _cp.status_code == 200:
+                    _j = _cp.json()
+                    _live = float(_j.get("ask") if direction == "BUY" else _j.get("bid"))
+                    _off = _live - float(ref_entry)
+                    if _live > 0 and abs(_off) <= 0.05 * _live:
+                        _d = len(str(stop_loss).split(".")[1]) if "." in str(stop_loss) else 0
+                        stop_loss, take_profit = round(float(stop_loss) + _off, _d), round(float(take_profit) + _off, _d)
+                        print(f"[MT5 AUTOTRADE] {mt5_symbol} {direction}: live {_live} vs signal entry {ref_entry} (gap {_off:+.5f}); stop and target moved by the same gap", flush=True)
+            except Exception as _e:
+                print(f"[MT5 AUTOTRADE] fill-gap check skipped: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
         payload = {
             "symbol": mt5_symbol,
             "volume": volume,

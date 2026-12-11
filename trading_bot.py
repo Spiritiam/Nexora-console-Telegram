@@ -3928,6 +3928,35 @@ async def run_redopic(context):
     """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
     try:
         ep = os.environ.get("REDOPIC", "").strip()
+        if "pxtpeek" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # Admin only, read-only: open trades and today's fills on the owner's PrimeXBT demo account (REDOPIC = account id, e.g. D1426267).
+            def _peek():
+                b = _pxt_broker_sync(PXT_REF_PREFIX + ep)
+                if not b:
+                    return ["could not load the PrimeXBT keys for " + ep]
+                out = []
+                try:
+                    pos = b.positions_metaapi()
+                    out.append(f"open trades: {len(pos)}")
+                    for q in pos:
+                        out.append(f"  {q['symbol']} {q['type'][14:]} {q['volume']:.3f} lot at {q['openPrice']} opened {q['time']} stop {q['stopLoss']} tp {q['takeProfit']}")
+                except Exception as ex:
+                    out.append(f"positions error {type(ex).__name__}: {str(ex)[:120]}")
+                try:
+                    fl = b.fills(from_ms=int((time.time() - 8 * 3600) * 1000))
+                    out.append(f"fills in the last 8 hours: {len(fl)}")
+                    for f in fl[:12]:
+                        out.append("  " + str({k: f.get(k) for k in ("symbol", "side", "qty", "price", "time", "realizedPnl", "pnl") if k in f})[:200])
+                except Exception as ex:
+                    out.append(f"fills error {type(ex).__name__}: {str(ex)[:120]}")
+                return out
+            try:
+                lines = await asyncio.to_thread(_peek)
+            except Exception as ex:
+                lines = [f"error {type(ex).__name__}: {str(ex)[:200]}"]
+            await context.bot.send_message(chat_id=ADMIN_USER_ID, text="PrimeXBT " + ep + ":\n" + "\n".join(lines))
+            print("[REDOPIC] pxtpeek " + ep + " :: " + " | ".join(lines)[:1500], flush=True)
+            return
         if "toppxt" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, read-only: what the Top Performers board sees for the owner's PrimeXBT account, per period.
             def _toppxt():

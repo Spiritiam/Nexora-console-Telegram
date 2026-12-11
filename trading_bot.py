@@ -8032,6 +8032,8 @@ async def _sc_tick_one(context, account):
             return
         bid, ask = quote
         if (ask - bid) / pip > pc["max_spread_pips"]:
+            if SC_FROM_SIGNALS and account["bot_choice"] in SC_SIG_PAIRS and await _sc_signal_for(account, pair_key, peek=True):
+                print(f"[SC] signal waiting on {pair_key} for {user_id} ({account['bot_choice']}) but spread too wide ({(ask - bid) / pip:.1f} pips, max {pc['max_spread_pips']})", flush=True)
             return  # spread too wide: neither arm nor trigger
 
         sig = None
@@ -8155,6 +8157,7 @@ async def _sc_tick_one(context, account):
         if positions:
             if _srow:
                 _SC_SIGSEEN.add((user_id, _srow["id"]))
+                print(f"[SC] signal {_srow['id']} {pair_key} not taken for {user_id} ({account['bot_choice']}): a {resolved} trade is already open on this account", flush=True)
             st["phase"] = None  # something is open: next tick adopts/manages it
             return
         sl = round(fill - sl_dist if direction == "BUY" else fill + sl_dist, decimals)

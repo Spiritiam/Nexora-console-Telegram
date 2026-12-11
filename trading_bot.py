@@ -8415,14 +8415,15 @@ async def _sc_auto_targets(a):
     _held = [p for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS
              if (_SC["st"].get((uid, p)) or {}).get("mode") == mode and (_SC["st"].get((uid, p)) or {}).get("phase") in ("open", "cool")]
     if _held:
-        if SC_M4X and not SC_M4_ENTRY and SC_FROM_SIGNALS and mode in SC_SIG_PAIRS and not (
+        if SC_FROM_SIGNALS and mode in SC_SIG_PAIRS and not (
                 mode == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY):
-            # a trade is running on another market: a 4-hour manipulation on a market with no trade may still open
+            # 11 Dec 2026 (Henry): one trade per market, not one trade overall. A trade on one market does not stop a signal (requested, scheduled or
+            # 4-hour manipulation) on another market; the same market stays blocked.
             _closed = _xc_market_closed()
             for p in SC_SIG_PAIRS[mode]:
                 if p in _held or (_closed and p not in WEEKEND_PAIRS):
                     continue
-                if await _sc_signal_for(dict(a, pair_choice=p, _m4x_only=True), p, peek=True):
+                if await _sc_signal_for(dict(a, pair_choice=p), p, peek=True):
                     _held.append(p)
                     _SC_M4X_EXTRA.setdefault(uid, set()).add(p)
         return _held
@@ -8475,7 +8476,7 @@ async def _sc_tick_auto(context, a):
             if not _pos:
                 continue
         _ex = _SC_M4X_EXTRA.get(uid) or set()
-        await _sc_tick_one(context, dict(a, pair_choice=p, _m4x_only=(p in _ex)))
+        await _sc_tick_one(context, dict(a, pair_choice=p))
         if (_SC["st"].get((uid, p)) or {}).get("phase") == "open" and not _ex:
             break
 

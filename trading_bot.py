@@ -6856,6 +6856,13 @@ async def _bank_raw(pair_key, pair_config):
                 candles = c15
                 if c15 and c1h:
                     res = await asyncio.to_thread(price_action_bank.evaluate_pa, c1h, c15, c5 or [], d1 or [], None, BANK_PULLBACK and pair_key in BANK_PULLBACK_PAIRS, pair_key in BANK_SPIKE_PAIRS)
+                    try:
+                        import mood_router
+                        res, _mnote = await asyncio.to_thread(mood_router.route, res, c1h, c15, pair_key)
+                        if _mnote and not _mnote.endswith("trending") and "unchanged" not in _mnote:
+                            print(f"[MOOD] {pair_key}: {_mnote}", flush=True)
+                    except Exception as _me:
+                        print(f"[MOOD] {pair_key} skipped: {type(_me).__name__}: {str(_me)[:80]}", flush=True)
             else:
                 candles = await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "15min", outputsize=300, max_age=(time.time() % 900) + 3)
                 if candles:

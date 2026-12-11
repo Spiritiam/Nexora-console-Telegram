@@ -7504,8 +7504,22 @@ async def _sc_quote(resolved):
             return hit[1]
         if time.time() - _qf.get(resolved, 0) < 4:
             return _stale
+        # Dec 11: a PrimeXBT symbol (BTC/USD) has no Exness quote of its own: price it from the same market's Exness symbol (BTCUSD).
+        # PrimeXBT then adjusts the stop/take profit for its own price gap when the order is placed. US30 / USTEC have no Exness API quote
+        # (get_quote_exness skips them), so they are priced from the MT5 platform with the broker's own symbol (US30m / USTECm).
+        _qsym = resolved
+        try:
+            import pxt_api as _pxa
+            _rev = {v: k for k, v in _pxa.PXT_SYMBOLS.items()}
+            if resolved in _rev:
+                _qsym = _rev[resolved]
+        except Exception:
+            pass
+        _qu = str(_qsym).upper()
+        if _qu in ("US30", "USTEC", "NAS100"):
+            _qsym = "US30m" if _qu == "US30" else "USTECm"
         # Fast path: Exness quote only (in-memory while it is resting after a 429).
-        q = await asyncio.to_thread(get_quote_exness, resolved)
+        q = await asyncio.to_thread(get_quote_exness, _qsym) if _qsym == resolved or _qsym.upper().startswith(("BTC", "XAU", "XAG", "ETH", "GBP", "EUR", "USD", "AUD", "NZD", "CRUDE", "USOIL", "UKOIL")) else None
         if q:
             q = (float(q[0]), float(q[1]))
         elif _stale:
@@ -7514,7 +7528,7 @@ async def _sc_quote(resolved):
             _qf[resolved] = time.time() - 2
             return _stale
         else:
-            q = await asyncio.to_thread(_xc_fetch_quote, resolved)
+            q = await asyncio.to_thread(_xc_fetch_quote, _qsym)
         if q:
             _SC["q"][resolved] = (time.time(), q)
             if len(_SC["q"]) > 200:

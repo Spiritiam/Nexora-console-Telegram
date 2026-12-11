@@ -405,7 +405,8 @@ def _fill_exness_watched(best, now, store):
             c = _sb_bal_cache.get(ref)
             if not c or (now - c[0]) > timedelta(minutes=10):
                 b = _d["broker"](ref)
-                v = (b.account_info() or {}).get("balance") if b else None
+                import journal as _jn
+                v = (_jn.account_usd_info(b) or {}).get("balance") if b else None
                 if v is None:
                     continue
                 c = _sb_bal_cache[ref] = (now, float(v))
@@ -569,7 +570,8 @@ def _forex_sync(best, now, save_cb=None):
             st["tr"] = [x for x in st["tr"] if x[0] >= cut]
             st["dp"] = [x for x in st["dp"] if x[0] >= cut]
             b = _d["broker"](ref)
-            bal = (b.account_info() or {}).get("balance") if b else None
+            import journal as _jn2
+            bal = (_jn2.account_usd_info(b) or {}).get("balance") if b else None
             if bal is None:
                 raise RuntimeError("balance 429")
             st.update(uid=str(r["user_id"]), bot=BOT_LABELS.get(r["bot_choice"], "Auto trading"), at=now.isoformat(), bal=float(bal))

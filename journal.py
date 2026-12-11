@@ -177,7 +177,7 @@ def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None, cove
             seen.add(k)
             items.append(x)
             if deposits_out is not None and str(x.get("type")).lower() == "balance":
-                deposits_out.append((_deal_time(x), _num(x.get("profit"))))
+                deposits_out.append((_deal_time(x), _money_usd(x.get("profit"))))
         first_chunk = False
         if covered_out is not None:
             covered_out.append(cs)
@@ -194,7 +194,7 @@ def _exness_account_trades_sync(ref, start_utc, end_utc, deposits_out=None, cove
         if not pid or pid in ("0", "None"):
             continue          # deposits, withdrawals and balance entries are never trading results
         p = pos.setdefault(pid, {"pnl": 0.0, "close": None, "sym": ""})
-        p["pnl"] += _num(x.get("profit")) + _num(x.get("commission")) + _num(x.get("swap"))
+        p["pnl"] += _money_usd(x.get("profit")) + _money_usd(x.get("commission")) + _money_usd(x.get("swap"))
         p["sym"] = str(x.get("symbol") or x.get("instrument") or p["sym"])[:14]
         if str(x.get("type")).lower() == "close":
             p["close"] = _deal_time(x) or p["close"]
@@ -243,7 +243,7 @@ def _balance_sync(user_id, key):
         for ref in refs:
             def one(ref=ref):
                 b = _d["broker"](ref)
-                v = (b.account_info() or {}).get("balance") if b else None
+                v = (account_usd_info(b) or {}).get("balance") if b else None
                 return v
             v = _cached(f"bal:{ref}", 60, one)
             if v is not None:
@@ -396,6 +396,42 @@ def _usd_rate(ccy):
     except Exception:
         pass
     return hit[0] if hit else None
+
+
+
+def _money_usd(v):
+    """An Exness money field ({"amount": "12.5", "currency": "NGN"}) as US dollars. Plain numbers are taken as dollars."""
+    if isinstance(v, dict):
+        r = _usd_rate(v.get("currency"))
+        a = _num(v, 0.0)
+        return a / r if r else 0.0
+    return _num(v, 0.0)
+
+
+_acct_keys_logged = [False]
+
+
+def account_usd_info(b):
+    """Balance and equity of an Exness account in US dollars (some accounts are kept in naira etc.), plus the account currency.
+    Read-only; falls back to the broker's own numbers when the currency is not given."""
+    st = (b.snapshot().get("account_state") or {})
+    if not _acct_keys_logged[0]:
+        _acct_keys_logged[0] = True
+        print(f"[LEDGER] account_state keys: {sorted(st.keys())}", flush=True)
+    ccy = ""
+    for k in ("currency", "account_currency", "ccy"):
+        if st.get(k):
+            ccy = str(st[k]).upper()
+            break
+    if not ccy and isinstance(st.get("balance"), dict):
+        ccy = str(st["balance"].get("currency") or "").upper()
+    rate = _usd_rate(ccy) if ccy else 1.0
+    def f(k):
+        try:
+            return _num(st.get(k), None) / (rate or 1.0)
+        except Exception:
+            return None
+    return {"balance": f("balance"), "equity": f("equity"), "ccy": ccy or None, "ok": bool(rate)}
 
 
 _det_err_logged = [0.0]
@@ -552,12 +588,12 @@ def balance_daily_sync(max_accts=10):
         n += 1
         try:
             b = _d["broker"](ref)
-            info = b.account_info() if b else None
+            info = account_usd_info(b) if b else None
             if not info or info.get("balance") is None:
                 continue
             _rest("POST", "account_balance_daily?on_conflict=account_id,day",
                   json={"account_id": acct, "day": day, "broker": ref.split(":", 1)[0], "user_id": str(a["user_id"]),
-                        "balance": info.get("balance"), "equity": info.get("equity")},
+                        "balance": info.get("balance"), "equity": info.get("equity"), "ccy": info.get("ccy")},
                   headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
         except Exception:
             pass
@@ -664,7 +700,7 @@ def exness_record_sync():
             _bal = None
             if _newp:                                           # ledger: log every new trade at its entry (direction, lot, entry, stop, target, balance)
                 try:
-                    _bo = b.account_info().get("balance")
+                    _bo = account_usd_info(b).get("balance")
                 except Exception:
                     _bo = None
                 for pid in _newp:
@@ -677,7 +713,7 @@ def exness_record_sync():
                                "balance_open": (_bo if (_ot and (now - _ot) < timedelta(minutes=5)) else None)}, merge=False)
             if gone or _missed:
                 try:
-                    _bal = b.account_info().get("balance")     # one extra look, only when a trade has just closed
+                    _bal = account_usd_info(b).get("balance")     # one extra look, only when a trade has just closed
                 except Exception:
                     _bal = None
             for pid, v in gone:

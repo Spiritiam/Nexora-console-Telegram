@@ -1815,9 +1815,14 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
         kind = "pxtperm"
         text = (
             "⚠️ <b>Your trade was not placed</b>\n\n"
-            "<b>Why?</b> The PrimeXBT key you connected can only look at your account. It was not given permission to trade.\n\n"
-            "Your money is safe. Please make a new key on the PrimeXBT website with <b>Trade</b> permission turned on, "
-            "then connect it again here.\n\n"
+            "<b>What happened:</b> The PrimeXBT key you connected is set to <b>Read</b> only. "
+            "That lets the bot see your account, but not place trades.\n\n"
+            "<b>What it should be:</b> The key must also have the <b>Trade</b> permission turned on.\n\n"
+            "<b>How to fix it:</b>\n"
+            "1. Log in to the PrimeXBT website.\n"
+            "2. Make a new API key and turn on <b>Trade</b> (not only Read).\n"
+            "3. Come back here and connect your PrimeXBT account again with the new key.\n\n"
+            "Your money is safe. The bot will trade from the next signal after you reconnect.\n"
             "Still see this message after that? Please contact support."
         )
     elif "AUTH_PERMISSION_DENIED" in reason:

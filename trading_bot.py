@@ -339,6 +339,10 @@ for _bk in SC_SIG_PAIRS:
 SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
+# 11 Dec 2026 (Henry): Account Flip's take profit is 3x its stop (1 to 3) instead of the signal's TP2, because break-even, trailing and extra entries already protect the
+# trades. Account Flip only (Aggressive Scalper has no take profit; Full Signal Coverage / SpiritFX Signals Only keep TP1 / TP2). 0 = back to the signal's TP2.
+# A user's own take-profit setting is kept.
+FLIP_TP_RR = float(os.getenv("FLIP_TP_RR", "3"))
 SC_SIG_MAX_AGE_S = int(os.getenv("SC_SIG_MAX_AGE_S", "300"))   # a posted signal can still be taken for this long
 AUTO_LABEL = "\U0001F500 Auto (all pairs)"
 
@@ -8349,6 +8353,9 @@ async def _sc_tick_one(context, account):
                     print(f"[SC] signal {_srow['id']} {pair_key} skipped for {user_id}: price is no longer between its stop and TP2", flush=True)
                     st["phase"] = "arm"
                     return
+        if _srow and account["bot_choice"] == "flip_sr" and FLIP_TP_RR > 0 and not account.get("tp_override_pips") and abs(fill - sl) > 0:
+            _rk = abs(fill - sl) * FLIP_TP_RR
+            _tp_order = round(fill + _rk if direction == "BUY" else fill - _rk, decimals)
         if account.get("risk_mode") == "percent":
             account["_live_balance"] = await get_client_mt5_balance(acct_id)
         volume = compute_lot_size(account, fill, sl, pair_key)

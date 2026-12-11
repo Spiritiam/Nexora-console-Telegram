@@ -67,7 +67,12 @@ def agg(t, o, h, l, c, secs):
 
 
 # ---------------------------------------------------------------- mood
-VARIANTS = {"A strict": (0.25, 1.5, 0.25, 4), "B relaxed": (0.18, 1.2, 0.20, 6)}
+VARIANTS = {"A strict": (0.25, 1.5, 0.25, 4), "B relaxed": (0.18, 1.2, 0.20, 6),
+            "C wild day": (0.18, 1.3, -9.0, 6)}   # C: any 24h range of 1.3x the normal day counts as 'reversing' (wild), direction ignored
+_only = os.getenv("MOOD_VARIANTS_ONLY", "")
+if _only:
+    VARIANTS = {k: v for k, v in VARIANTS.items() if k in [x.strip() for x in _only.split(",")]}
+_KEY = os.getenv("MOOD_KEY_PREFIX", "mood_res_")
 
 
 def mood_series(H, er_t, bigk, frac, back):
@@ -573,7 +578,7 @@ def main():
         out("\n".join(lines))
         out(fmt(allrows, f"MOOD TEST [{vn}], gold + Bitcoin + US oil together, ~{DAYS} days", since, vn))
     for nm in perday:
-        out(fmt([r for r in allrows if r[5] == nm], f"MOOD TEST [B relaxed], {nm} only", since, "B relaxed"))
+        out(fmt([r for r in allrows if r[5] == nm], f"MOOD TEST [{list(VARIANTS)[0]}], {nm} only", since, list(VARIANTS)[0]))
     # keep a copy where I can read it
     try:
         url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY")
@@ -581,7 +586,7 @@ def main():
              "Prefer": "resolution=merge-duplicates,return=minimal"}
         for i, m in enumerate(saved):
             requests.post(f"{url}/rest/v1/app_push_state?on_conflict=key", headers=h, timeout=15,
-                          json={"key": f"mood_res_{i:02d}", "value": m, "updated_at": datetime.utcnow().isoformat() + "Z"})
+                          json={"key": f"{_KEY}{i:02d}", "value": m, "updated_at": datetime.utcnow().isoformat() + "Z"})
         log(f"saved {len(saved)} result blocks")
     except Exception as e:
         log(f"could not save results: {type(e).__name__}")

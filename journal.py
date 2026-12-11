@@ -382,7 +382,7 @@ def _exness_position_detail(b, position_id, closed_at=None):
     now = datetime.now(timezone.utc)
     from urllib.parse import urlencode
     ca = closed_at or now
-    frm = max(ca - timedelta(days=3), now - timedelta(days=6))      # Exness only answers inside a short recent window (a 30-day ask gets HTTP 400)
+    frm = max(ca - timedelta(hours=12), now - timedelta(days=6))    # Exness only answers inside a short recent window and 200 deals a page: look right around the close
     q = urlencode({"from": frm.strftime("%Y-%m-%dT%H:%M:%SZ"),
                    "to": min(now, ca + timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 200})
     code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
@@ -444,8 +444,10 @@ def ledger_exact_sync(max_rows=10):
         return
     done = ok = 0
     pxt_cache = {}
-    for x in rows:
-        if done >= max_rows:
+    _px = [x for x in rows if x.get("broker") == "pxt"][:3]          # PrimeXBT gets its own turns so Exness rows never crowd it out
+    _ex = [x for x in rows if x.get("broker") != "pxt"][:max_rows]
+    for x in _px + _ex:
+        if done >= max_rows + 3:
             break
         tries = int(x.get("exact_tries") or 0)
         t = _parse(x.get("closed_at"))

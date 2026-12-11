@@ -899,8 +899,6 @@ def _today_trades_sync(user_id, day_start_utc):
     out = []
     _recap_brokers[str(user_id)] = []
     for key in connected_platforms_sync(user_id):
-        if key == "pxt":
-            continue
         try:
             _got = _platform_trades_sync(user_id, key, day_start_utc, day_start_utc + timedelta(days=1), ttl=60)
             if _got:

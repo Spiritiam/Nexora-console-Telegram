@@ -7078,6 +7078,7 @@ def _h4_dir(h4, now, sessions=True, lookback=int(os.getenv("M4_LOOKBACK", "500")
 NEW_MANIP_TIERS = os.getenv("NEW_MANIP_TIERS", "1") == "1"   # strategies with the 1-hour and 30-minute manipulation (Dec 2); 0 = off
 M1H_BARS = int(os.getenv("M1H_BARS", "8"))     # 1-hour manipulation counts when it happened within the last 8 one-hour bars
 M30_BARS = int(os.getenv("M30_BARS", "24"))    # 30-minute manipulation counts within the last 24 half-hour bars (12 hours)
+M15_BARS = int(os.getenv("M15_BARS", "48"))    # 15-minute manipulation counts within the last 48 quarter-hour bars (12 hours), Dec 11
 
 
 def _tf_manip_dir(bars, now, secs, lookback, sessions=True):
@@ -7124,6 +7125,23 @@ def _bars30_from_5m(c5):
     return out
 
 
+def _bars15_from_5m(c5):
+    g = {}
+    for b in _bars_from(c5):
+        g.setdefault(int(b[0] // 900), []).append(b)
+    out = []
+    for k in sorted(g):
+        x = g[k]
+        if len(x) == 3:
+            out.append((k * 900, x[0][1], max(y[2] for y in x), min(y[3] for y in x), x[-1][4]))
+    return out
+
+
+def _m15_gate(g):
+    """Strategy with the 15-minute manipulation: ML + 5-minute zone + 50 EMA + 15-minute manipulation in the ML direction, or None."""
+    return dict(g, ok=False, ok2=False, tf="15-minute") if g and g.get("ok_m15") else None
+
+
 def _m1h_gate(g):
     """Strategy with the 1-hour manipulation: ML + 5-minute zone + 50 EMA + 1-hour manipulation in the ML direction, or None."""
     return dict(g, ok=False, ok2=False, tf="1-hour") if g and g.get("ok_h1") else None
@@ -7141,8 +7159,9 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None):
     try:
         out["m1h"] = _tf_manip_dir(_bars_from(h1), time.time(), 3600, M1H_BARS, kind == "exness")
         out["m30"] = _tf_manip_dir(_bars30_from_5m(c5), time.time(), 1800, M30_BARS, kind == "exness")
+        out["m15"] = _tf_manip_dir(_bars15_from_5m(c5), time.time(), 900, M15_BARS, kind == "exness")
     except Exception:
-        out["m1h"], out["m30"] = None, None
+        out["m1h"], out["m30"], out["m15"] = None, None, None
     # 4th condition (Dec 2): the latest 4-hour manipulation must point the same way as the ML side.
     m4 = _h4_dir(h4m or h4, time.time(), sessions=(kind == "exness"))
     out["m4"] = m4
@@ -7254,6 +7273,7 @@ async def _zone_gate(key, cfg):
                 _base = bool(res["pos"] and res["at"] and res["ema_ok"])
                 res["ok_h1"] = bool(NEW_MANIP_TIERS and _base and res.get("m1h") == res["side"])
                 res["ok_m30"] = bool(NEW_MANIP_TIERS and _base and res.get("m30") == res["side"])
+                res["ok_m15"] = bool(NEW_MANIP_TIERS and _base and res.get("m15") == res["side"])
                 print(f"[ZONE GATE] {key}: ML {res['side']} edge {res['ev']:+.3f} ({'positive' if res['pos'] else 'not positive'}), "
                       f"5m {res['where'] or 'not at a zone'}, 50 EMA {'on the right side' if res['ema_ok'] else 'on the wrong side'}"
                       + (f" {res['zone'][0]:.3f}-{res['zone'][1]:.3f}" if res.get("zone") else "")
@@ -30705,6 +30725,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
     _zg = None        # gate result when tier 1 (ML positive + 5m key level) or tier 2 (ML positive) decides this signal
     _zg_ema = False   # tier 2: the 3 EMA flow (no strategy bank, no negative-edge ML)
     _g_saved = None   # gate result of the asked pair, kept for the last tier (ML alone)
+    _need_aligned = None   # Dec 11: 3 EMA + ML alignment tier on another pair: the 3 EMA must point the same way as this ML side
+    _manual_ema = False    # manual request: the asked pair already took the 3 EMA step
     # Market mood (Dec 11): reversing / choppy markets skip the normal strategies and use their own entries, then the fallbacks
     # 3 EMA + ML agreeing -> 3 EMA alone -> ML alone, so there is always a signal. Trending markets are untouched.
     _mood_mode, _mood_idea = None, None
@@ -30734,6 +30756,11 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                         _zg = _m1h_gate(_g)
                     elif _zg_tier == 7 and _m30_gate(_g) and not _busy:
                         _zg = _m30_gate(_g)
+                    elif _zg_tier == 8 and _m15_gate(_g) and not _busy:
+                        _zg = _m15_gate(_g)
+                    elif _zg_tier == 9 and not _busy:
+                        _zg_ema = True
+                        _need_aligned = _g.get("side")
                     elif _zg_tier == 2 and _g["pos"] and not _busy:
                         _zg = _g
                     elif _zg_tier == 3:
@@ -30752,26 +30779,34 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                         # Only when no pair has any of the four does the ML model decide, on the pair that was asked for.
                         _manual_handled = True
                         if not _busy:
-                            if _m4_alone_gate(_g):
-                                _zg = _m4_alone_gate(_g)
-                                print(f"[SIGNAL] {pair_name}: strategy 2 on the asked pair (4-hour manipulation alone)", flush=True)
-                            elif _m1h_gate(_g):
+                            if _m1h_gate(_g):
                                 _zg = _m1h_gate(_g)
-                                print(f"[SIGNAL] {pair_name}: strategy 3 on the asked pair (ML + zone + 50 EMA + 1-hour manipulation)", flush=True)
-                            elif _g.get("ok2"):
-                                _zg = _g
-                                print(f"[SIGNAL] {pair_name}: strategy 4 on the asked pair (ML + zone + 50 EMA)", flush=True)
+                                print(f"[SIGNAL] {pair_name}: strategy 2 on the asked pair (ML + zone + 50 EMA + 1-hour manipulation)", flush=True)
                             elif _m30_gate(_g):
                                 _zg = _m30_gate(_g)
-                                print(f"[SIGNAL] {pair_name}: strategy 5 on the asked pair (ML + zone + 50 EMA + 30-minute manipulation)", flush=True)
+                                print(f"[SIGNAL] {pair_name}: strategy 3 on the asked pair (ML + zone + 50 EMA + 30-minute manipulation)", flush=True)
+                            elif _m15_gate(_g):
+                                _zg = _m15_gate(_g)
+                                print(f"[SIGNAL] {pair_name}: strategy 4 on the asked pair (ML + zone + 50 EMA + 15-minute manipulation)", flush=True)
+                            elif _m4_alone_gate(_g):
+                                _zg = _m4_alone_gate(_g)
+                                print(f"[SIGNAL] {pair_name}: strategy 5 on the asked pair (4-hour manipulation alone)", flush=True)
+                            elif _g.get("ok2"):
+                                _zg = _g
+                                print(f"[SIGNAL] {pair_name}: strategy 6 on the asked pair (ML + zone + 50 EMA)", flush=True)
                             else:
                                 try:
                                     _e_asked = await _ema5_exness(matched_key, config)
                                 except Exception:
                                     _e_asked = None
-                                if _ema_trend_dir(_e_asked):
+                                _te = _ema_trend_dir(_e_asked)
+                                if _te:
                                     _zg_ema = True
-                                    print(f"[SIGNAL] {pair_name}: strategy 6 on the asked pair (3 EMA)", flush=True)
+                                    _manual_ema = True
+                                    if _te == _g.get("side"):
+                                        print(f"[SIGNAL] {pair_name}: strategy 7 on the asked pair (3 EMA + ML agree)", flush=True)
+                                    else:
+                                        print(f"[SIGNAL] {pair_name}: strategy 8 on the asked pair (3 EMA alone)", flush=True)
                         if _zg is None and not _zg_ema:
                             _closed = is_forex_market_closed()
                             _order = [k for k in MANUAL_SWAP_ORDER if k in FX_SCAN_KEYS] + [k for k in FX_SCAN_KEYS if k not in MANUAL_SWAP_ORDER]
@@ -30783,7 +30818,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                         continue
                                 except Exception:
                                     continue
-                                for _t in ((1, 5, 6, 4, 7, 3) if NEW_MANIP_TIERS else (1, 5, 4, 3)):
+                                for _t in ((1, 6, 7, 8, 5, 4, 9, 3) if NEW_MANIP_TIERS else (1, 5, 4, 9, 3)):
                                     _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
                                                                        _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=_t)
                                     if _res and _res[3] is not None:
@@ -30810,18 +30845,6 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                            _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=1)
                         if _res and _res[3] is not None:
                             return _res
-                    if _zg is None and not _busy and not _manual_handled:
-                        # Second strategy: the 4-hour manipulation on its own (asked pair first, then the rest).
-                        if _m4_alone_gate(_g):
-                            _zg = _m4_alone_gate(_g)
-                            print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA + 4H -> second strategy on this pair (4-hour manipulation alone)", flush=True)
-                        else:
-                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="m4_alone")):
-                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (4-hour manipulation alone)", flush=True)
-                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
-                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=5)
-                                if _res and _res[3] is not None:
-                                    return _res
                     if _zg is None and not _busy and not _manual_handled and NEW_MANIP_TIERS:
                         # Strategy with the 1-hour manipulation (asked pair first, then the rest).
                         if _m1h_gate(_g):
@@ -30832,18 +30855,6 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                 print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA + 1H)", flush=True)
                                 _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
                                                                    _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=6)
-                                if _res and _res[3] is not None:
-                                    return _res
-                    if _zg is None and not _busy and not _manual_handled:
-                        # Third strategy: ML + 5-minute key level + 50 EMA, without the 4-hour manipulation (asked pair first, then the rest).
-                        if _g.get("ok2"):
-                            _zg = _g
-                            print(f"[SIGNAL] {pair_name}: 4-hour manipulation alone has nothing -> third strategy on this pair (ML + zone + 50 EMA)", flush=True)
-                        else:
-                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="ok2")):
-                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA)", flush=True)
-                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
-                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=4)
                                 if _res and _res[3] is not None:
                                     return _res
                     if _zg is None and not _busy and not _manual_handled and NEW_MANIP_TIERS:
@@ -30858,9 +30869,45 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                                    _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=7)
                                 if _res and _res[3] is not None:
                                     return _res
+                    if _zg is None and not _busy and not _manual_handled and NEW_MANIP_TIERS:
+                        # Strategy with the 15-minute manipulation (asked pair first, then the rest).
+                        if _m15_gate(_g):
+                            _zg = _m15_gate(_g)
+                            print(f"[SIGNAL] {pair_name}: 15-minute manipulation strategy on this pair (ML + zone + 50 EMA + 15m)", flush=True)
+                        else:
+                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="ok_m15")):
+                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA + 15m)", flush=True)
+                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=8)
+                                if _res and _res[3] is not None:
+                                    return _res
+                    if _zg is None and not _busy and not _manual_handled:
+                        # Second strategy: the 4-hour manipulation on its own (asked pair first, then the rest).
+                        if _m4_alone_gate(_g):
+                            _zg = _m4_alone_gate(_g)
+                            print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA + 4H -> second strategy on this pair (4-hour manipulation alone)", flush=True)
+                        else:
+                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="m4_alone")):
+                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (4-hour manipulation alone)", flush=True)
+                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=5)
+                                if _res and _res[3] is not None:
+                                    return _res
+                    if _zg is None and not _busy and not _manual_handled:
+                        # Third strategy: ML + 5-minute key level + 50 EMA, without the 4-hour manipulation (asked pair first, then the rest).
+                        if _g.get("ok2"):
+                            _zg = _g
+                            print(f"[SIGNAL] {pair_name}: 4-hour manipulation alone has nothing -> third strategy on this pair (ML + zone + 50 EMA)", flush=True)
+                        else:
+                            for _alt in (await _zone_pick_pairs(matched_key, _sched, need_zone=True, flag="ok2")):
+                                print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (ML + zone + 50 EMA)", flush=True)
+                                _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                                   _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=4)
+                                if _res and _res[3] is not None:
+                                    return _res
                     if _zg is None and not _zg_ema and not _manual_handled:
                         _zg_ema = True
-                        print(f"[SIGNAL] {pair_name}: no pair has ML + zone + 50 EMA (with or without 4H), nor a 4H manipulation -> fourth strategy, the 3 EMA", flush=True)
+                        print(f"[SIGNAL] {pair_name}: no pair has any ML + zone + 50 EMA strategy or a 4H manipulation -> 3 EMA + ML agree, then 3 EMA alone", flush=True)
         except Exception as _e:
             print(f"[SIGNAL] zone gate skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
             _zg = None
@@ -30879,6 +30926,18 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             _busy = await _pair_busy(matched_key, _sched)
             if _busy:
                 print(f"[SIGNAL] {pair_name}: {_BUSY_WHY.get(matched_key, 'busy')} - no double entry", flush=True)
+            if _need_aligned and _ema_trend_dir(_ema) != _need_aligned:
+                return None, None, None, None   # 3 EMA + ML alignment tier on another pair: they do not point the same way here
+            if _zg_ema and _zg is None and not _swapped_from and not _mood_mode and not _manual_ema and not _busy:
+                # Strategy 7 (Dec 11): 3 EMA + ML pointing the same way. The asked pair first, then the other pairs; only when none has it, the 3 EMA alone decides.
+                _te_here = _ema_trend_dir(_ema)
+                if not (_te_here and _g_saved and _g_saved.get("side") == _te_here):
+                    for _alt in (await _ema5_pick_pairs(matched_key, _sched, False, ema_only=True))[:6]:
+                        print(f"[SIGNAL] {pair_name} -> trying {_alt.upper()} (3 EMA + ML agree)", flush=True)
+                        _res = await build_signal_response(_alt, user_id=user_id, retry_mismatch=retry_mismatch,
+                                                           _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=9)
+                        if _res and _res[3] is not None:
+                            return _res
             if not _bank_best and not _busy and not _swapped_from and not _zg_ema and not _mood_mode:
                 # The bank has nothing for this pair right now (strategies not lined up / pullback not over): first look for
                 # another fast pair where the bank does line up. Only when none does, the 3 EMA and then the ML model decide.
@@ -31347,8 +31406,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         if _tdir != direction:
             direction = _tdir
             agreeing_strategies = []
-        reason = (f"Backed by: 3 EMA + ML agree \u2192 {direction}." if (_mood_mode and _agree) else
-                  f"Backed by: 3 EMA \u2192 {direction}." if _mood_mode else f"Backed by: trend model \u2192 {direction}.")
+        reason = (f"Backed by: 3 EMA + ML agree \u2192 {direction}." if ((_mood_mode or _zg_ema) and _agree) else
+                  f"Backed by: 3 EMA \u2192 {direction}." if (_mood_mode or _zg_ema) else f"Backed by: trend model \u2192 {direction}.")
     else:
         # No trend: ML fallback; a manual request keeps the pair's recent signal direction (consistency).
         _reuse = await asyncio.to_thread(_recent_signal_direction, pair_name) if user_id is not None else None

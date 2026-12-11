@@ -3,14 +3,16 @@
 Read this BEFORE any strategy test or answer about strategies.
 
 ## Trending market (and any market whose mood is not reversing/choppy)
-Scheduled and manual Forex/crypto signals, first one that fires wins (build_signal_response, zone gate tiers):
+Order set by Henry on 11 Dec 2026. Scheduled and manual Forex/crypto signals, first one that fires wins (build_signal_response, zone gate tiers):
 1. ML + 5-minute demand/supply zone + 50 EMA + 4-hour manipulation
-2. 4-hour manipulation alone
-3. ML + zone + 50 EMA + 1-hour manipulation
-4. ML + zone + 50 EMA
-5. ML + zone + 50 EMA + 30-minute manipulation
-6. 3 EMA
-7. ML alone
+2. ML + zone + 50 EMA + 1-hour manipulation
+3. ML + zone + 50 EMA + 30-minute manipulation
+4. ML + zone + 50 EMA + 15-minute manipulation
+5. 4-hour manipulation alone
+6. ML + zone + 50 EMA
+7. 3 EMA + ML agree (same direction)
+8. 3 EMA alone
+Hidden safety net (not on his list, keeps signals from ever being skipped): ML alone.
 (Manual requests run the same strategies pair by pair.)
 
 ## Reversing market (mood_router.py, from 11 Dec 2026)

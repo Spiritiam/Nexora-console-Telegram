@@ -219,3 +219,20 @@ def mood_and_idea(c1h, c15):
     if d in ("BUY", "SELL") and (time.time() - H[-1]["ct"]) <= 1200:
         return m, _idea_dict("r4_structure", "First structure break", d), f"First structure break {d}"
     return m, None, "no structure break, fallbacks"
+
+
+def day_size(c1h):
+    """How big the last 24 hours are against the pair's normal day: (ratio, "quiet" | "normal" | "wild" | "unknown").
+    quiet = under 0.8 of a normal day, wild = 1.3 or more. Only a label (logged); it does not change any signal."""
+    try:
+        H = _clean(c1h, 3600)
+        if len(H) < 30:
+            return None, "unknown"
+        adr = _adr(H)
+        if not adr:
+            return None, "unknown"
+        w = H[-24:]
+        r = (max(x["h"] for x in w) - min(x["l"] for x in w)) / adr
+        return r, ("wild" if r >= 1.3 else "quiet" if r < 0.8 else "normal")
+    except Exception:
+        return None, "unknown"

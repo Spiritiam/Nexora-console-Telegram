@@ -6904,7 +6904,8 @@ async def _mood_info(pair_key, pair_config):
         c15 = None if isinstance(c15, Exception) else c15
         if c1h and c15:
             mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
-            print(f"[MOOD] {pair_key}: {mood}" + (f" -> {note}" if note else ""), flush=True)
+            _r, _w = mood_router.day_size(c1h)
+            print(f"[MOOD] {pair_key}: {mood}" + (f" -> {note}" if note else "") + (f" | day {_w} ({_r:.2f}x normal)" if _r is not None else ""), flush=True)
     except Exception as e:
         print(f"[MOOD] {pair_key} skipped: {type(e).__name__}: {str(e)[:80]}", flush=True)
     _MOOD_CACHE[pair_key] = (slot, mood, idea)

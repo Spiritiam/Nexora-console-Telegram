@@ -409,6 +409,20 @@ def _money_usd(v):
 
 
 _acct_keys_logged = [False]
+_ccy_cache = {"at": 0.0, "map": {}}
+
+
+def _known_ccy(account_id):
+    """Account currency learned from its deal history (trade_ledger.ccy). Refreshed every 10 minutes. '' = not known (then dollars)."""
+    if time.time() - _ccy_cache["at"] > 600:
+        try:
+            m = {}
+            for x in _get("trade_ledger?ccy=not.is.null&select=account_id,ccy&limit=3000"):
+                m[str(x["account_id"])] = str(x["ccy"]).upper()
+            _ccy_cache.update(at=time.time(), map=m)
+        except Exception:
+            _ccy_cache["at"] = time.time() - 540
+    return _ccy_cache["map"].get(account_id, "")
 
 
 def account_usd_info(b):
@@ -425,6 +439,8 @@ def account_usd_info(b):
             break
     if not ccy and isinstance(st.get("balance"), dict):
         ccy = str(st["balance"].get("currency") or "").upper()
+    if not ccy:
+        ccy = _known_ccy(str(getattr(b, "account_id", "")))     # learned from the account's own deals
     rate = _usd_rate(ccy) if ccy else 1.0
     def f(k):
         try:
@@ -478,7 +494,7 @@ def _exness_position_detail(b, position_id, closed_at=None):
     rate = _usd_rate(ccy)
     if rate is None:
         return None                                              # cannot turn it into dollars safely: keep the last seen result
-    out = {"pnl": round(total / rate, 2)}
+    out = {"pnl": round(total / rate, 2), "ccy": ccy or "USD"}
     op = [x for x in deals if str(x.get("type")).lower() in ("open", "in")]
     if op:
         o = op[0]
@@ -500,7 +516,7 @@ def _exness_position_detail(b, position_id, closed_at=None):
     return out
 
 
-def ledger_exact_sync(max_rows=10):
+def ledger_exact_sync(max_rows=5):
     """Every ~2 min: swaps the last seen result of recently closed trades for the broker's exact final one (result + commission + swap),
     and fills entry details the watcher missed. Exness may refuse (busy): the trade keeps its last seen result and is tried again later."""
     now = datetime.now(timezone.utc)
@@ -566,7 +582,7 @@ def ledger_exact_sync(max_rows=10):
         print(f"[LEDGER] exact results: tried {done}, filled {ok}", flush=True)
 
 
-def balance_daily_sync(max_accts=10):
+def balance_daily_sync(max_accts=4):
     """Once a day per active Forex account (Lagos day): saves the balance and equity, so account size is our own record too."""
     day = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d")
     try:

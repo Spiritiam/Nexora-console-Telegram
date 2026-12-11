@@ -25715,11 +25715,20 @@ async def journal_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Open my journal", url=(f"{journal.SHORT_URL}/j/{_short_code(uid)}" if journal.SHORT_URL else f"{journal.SITE_URL}/journal?t={_contest_tg_sign(uid)}"))]]))
 
 
+import concurrent.futures as _cf
+_JOURNAL_POOL = _cf.ThreadPoolExecutor(max_workers=3, thread_name_prefix="journal")
+
+
+async def _journal_run(fn, *a):
+    """Runs a journal/ledger job on its own small pool (never on the shared one the trading jobs use)."""
+    return await asyncio.get_running_loop().run_in_executor(_JOURNAL_POOL, lambda: fn(*a))
+
+
 async def journal_pxt_tick(context):
     """Every minute: records PrimeXBT trades as they close (see journal.pxt_record_sync). Read-only."""
     import journal
     try:
-        await asyncio.to_thread(journal.pxt_record_sync)
+        await _journal_run(journal.pxt_record_sync)
     except Exception as e:
         print(f"[JOURNAL] pxt tick error {type(e).__name__}: {str(e)[:100]}")
 
@@ -25747,7 +25756,7 @@ async def journal_exness_tick(context):
     """Every minute: records Exness trades as they close (see journal.exness_record_sync). Read-only, separate from auto trading."""
     import journal
     try:
-        await asyncio.to_thread(journal.exness_record_sync)
+        await _journal_run(journal.exness_record_sync)
     except Exception as e:
         print(f"[JOURNAL] exness tick error {type(e).__name__}: {str(e)[:100]}")
 
@@ -25756,8 +25765,8 @@ async def journal_ledger_tick(context):
     """Every 2 minutes: exact final results for recently closed trades, and the once-a-day balance record (see journal.ledger_exact_sync)."""
     import journal
     try:
-        await asyncio.to_thread(journal.ledger_exact_sync)
-        await asyncio.to_thread(journal.balance_daily_sync)
+        await _journal_run(journal.ledger_exact_sync, 5)
+        await _journal_run(journal.balance_daily_sync, 4)
     except Exception as e:
         print(f"[LEDGER] tick error {type(e).__name__}: {str(e)[:100]}")
 

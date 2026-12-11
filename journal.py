@@ -428,7 +428,8 @@ def _known_ccy(account_id):
 def account_usd_info(b):
     """Balance and equity of an Exness account in US dollars (some accounts are kept in naira etc.), plus the account currency.
     Read-only; falls back to the broker's own numbers when the currency is not given."""
-    st = (b.snapshot().get("account_state") or {})
+    snap = b.snapshot() or {}
+    st = snap.get("account_state") or (snap if snap.get("balance") is not None else {})   # Exness nests it, PrimeXBT answers it at the top level (PrimeXBT is always dollars)
     if not _acct_keys_logged[0]:
         _acct_keys_logged[0] = True
         print(f"[LEDGER] account_state keys: {sorted(st.keys())}", flush=True)

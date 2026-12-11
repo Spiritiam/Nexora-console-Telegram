@@ -8719,7 +8719,7 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 elif plan == "single_tp1":
                     tp_txt = f"TP: {tp1}"
                 elif plan == "single_tp2":
-                    tp_txt = f"TP: {acct_tp}\nWhen the trade is in profit by the same amount as your stop, the stop moves to break-even."
+                    tp_txt = f"TP: {acct_tp}\nWhen the trade is in profit by the same amount as your stop, the stop moves up to lock in most of that profit."
                 else:
                     tp_txt = f"TP: {acct_tp}"
                 try:
@@ -34824,6 +34824,7 @@ _CBE_STATE = {"loaded": False}
 # 11 Dec 2026 (Henry): 0.01-lot copy trades (cannot be split) now aim at TP2. Once the trade is in profit by the same
 # distance as its stop (100% of the stop), the stop moves to break-even (entry + 5% of the stop). SINGLE_TP2=0 restores TP1-only.
 SINGLE_TP2 = os.getenv("SINGLE_TP2", "1") != "0"
+SINGLE_LOCK = float(os.getenv("SINGLE_LOCK", "0.9"))   # when in profit by 100% of the stop, the stop moves to +90% of the stop distance in profit
 _SBE_PENDING = {}   # position id -> info
 
 
@@ -34861,16 +34862,17 @@ async def _sbe_process_account(context, acct_id, infos):
         except Exception:
             continue
         is_buy = "BUY" in str(pos.get("type", "")).upper()
-        if (sl >= open_p) if is_buy else (sl <= open_p):   # stop already at or past entry
+        dist = abs(open_p - sl)
+        lock_p = (open_p + dist * SINGLE_LOCK) if is_buy else (open_p - dist * SINGLE_LOCK)
+        if (sl >= open_p) if is_buy else (sl <= open_p):   # stop already at or past entry (moved earlier)
             _SBE_PENDING.pop(oid, None)
             await asyncio.to_thread(_cbe_finish_sync, oid)
             continue
-        dist = abs(open_p - sl)
         gain = (cur_p - open_p) if is_buy else (open_p - cur_p)
         if dist <= 0 or gain < dist:
             continue
         decimals = max(_decimals_of(pos.get("openPrice")), _decimals_of(pos.get("stopLoss")), 2)
-        be_price = round(open_p + dist * BE_BUFFER_FRACTION if is_buy else open_p - dist * BE_BUFFER_FRACTION, decimals)
+        be_price = round(lock_p, decimals)
         payload = {"actionType": "POSITION_MODIFY", "positionId": oid, "stopLoss": be_price}
         tp_keep = pos.get("takeProfit") or info.get("tp2")
         if tp_keep:
@@ -34883,12 +34885,18 @@ async def _sbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Your stop is now at break-even ({be_price}), so this trade can no longer lose.")
+                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Your stop moved up to {be_price} to lock in most of that profit, so this trade can no longer lose.")
             except Exception as e:
                 print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue
         info["fails"] += 1
         print(f"[SINGLE BREAK-EVEN] signal {info['sig']}: stop move failed ({detail[:100]}), try {info['fails']}")
+        if (cur_p <= be_price) if is_buy else (cur_p >= be_price):   # price already fell back past the lock level: take the profit now
+            ok2, _d2 = await _metaapi_trade_action({"actionType": "POSITION_CLOSE_ID", "positionId": oid}, acct_id)
+            if ok2:
+                _SBE_PENDING.pop(oid, None)
+                await asyncio.to_thread(_cbe_finish_sync, oid)
+                continue
         if info["fails"] >= 30:
             _SBE_PENDING.pop(oid, None)
 

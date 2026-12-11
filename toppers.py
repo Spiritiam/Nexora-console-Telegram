@@ -463,7 +463,22 @@ def _fill_exness_watched(best, now, store):
             except Exception:
                 shown = False
             if shown and (st.get("ex") or (st.get("from") or 10**12) <= since + 86400):
-                continue                          # broker history covers this period in full: no need for our own records
+                # broker history covers this period in full, but only up to the last time Exness answered (it often refuses for hours):
+                # add what our own records saw close after that, so today's trades are never missing
+                try:
+                    at_ep = _ep(datetime.fromisoformat(st["at"]))
+                except Exception:
+                    continue
+                extra = [x for x in e["tr"] if x[0] > at_ep + 60 and x[0] >= since]
+                if not extra:
+                    continue
+                base = [x for x in (st.get("tr") or []) if x[0] >= since]
+                pnl = sum(x[1] for x in base) + sum(x[1] for x in extra)
+                sb = _anchored_start("fx", e["uid"], st.get("bal"), since, st.get("tr") or [], st.get("dp") or [], 0.0)
+                best["forex"][key].pop(str(e["uid"]), None)
+                _add(best, "forex", key, e["uid"], pnl, len(base) + len(extra), sum(1 for x in base + extra if x[1] > 0), sb, bot, "Exness")
+                _stat(("forex", key), e["uid"], len(extra), sum(1 for x in extra if x[1] > 0))
+                continue
             win = [x for x in e["tr"] if x[0] >= since]
             if not win:
                 continue

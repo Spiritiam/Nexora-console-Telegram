@@ -9765,6 +9765,12 @@ async def nexora_app_chat_handler(request):
                 reply = "Here is a setup. Always size your trade to a risk you can afford."
                 suggestions = ["Explain the risk", "Another pair", "Any news for this pair?"]
                 counted_signal = True
+                # 11 Dec 2026 (Henry): a signal asked for in the app counts as Full Signal Coverage like a Telegram request:
+                # it is logged as a manual signal, which Full Signal Coverage, Aggressive Scalper and Account Flip all read.
+                try:
+                    await asyncio.to_thread(log_signal, sdata, "manual")
+                except Exception as _le:
+                    print(f"[NEXORA APP] could not log app signal: {type(_le).__name__}", flush=True)
             if not counted_signal:
                 # No signal was delivered, so give the request back.
                 back = await asyncio.to_thread(_napp_usage_bump_sync, user_key, -1, 0)

@@ -371,6 +371,7 @@ def _led_open_ids(broker):
 
 
 _raw_deal_logged = [False]
+_raw_pxt_logged = [False]
 
 
 _det_err_logged = [0.0]
@@ -425,13 +426,13 @@ def _exness_position_detail(b, position_id, closed_at=None):
                     if v is not None:
                         out[k_out] = v
                         break
-        _t = _parse(o.get("time") or o.get("execution_time") or o.get("created_at"))
+        _t = _parse(o.get("create_time") or o.get("time") or o.get("event_time") or o.get("execution_time"))
         if _t:
             out["opened_at"] = _iso(_t)
     return out
 
 
-def ledger_exact_sync(max_rows=6):
+def ledger_exact_sync(max_rows=10):
     """Every ~2 min: swaps the last seen result of recently closed trades for the broker's exact final one (result + commission + swap),
     and fills entry details the watcher missed. Exness may refuse (busy): the trade keeps its last seen result and is tried again later."""
     now = datetime.now(timezone.utc)
@@ -463,7 +464,8 @@ def ledger_exact_sync(max_rows=6):
                     frm = int((now - timedelta(days=14)).timestamp() * 1000)
                     pxt_cache[acct] = b.order_history(from_ms=frm, to_ms=int(now.timestamp() * 1000) + 60000, max_rows=1500) if b else []
                 tot, hit = 0.0, False
-                if pxt_cache[acct] and not _raw_deal_logged[0]:
+                if pxt_cache[acct] and not _raw_pxt_logged[0]:
+                    _raw_pxt_logged[0] = True
                     import json as _j2
                     print("[LEDGER] RAW pxt order " + _j2.dumps(pxt_cache[acct][0], separators=(",", ":"))[:500], flush=True)
                 for o in pxt_cache[acct]:

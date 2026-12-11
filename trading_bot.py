@@ -8089,6 +8089,11 @@ async def _sc_tick_one(context, account):
             return  # paused for the Aggressive Scalper: no new entries on this pair
         quote = await _sc_quote(resolved)
         if not quote:
+            if SC_FROM_SIGNALS and account["bot_choice"] in SC_SIG_PAIRS and await _sc_signal_for(account, pair_key, peek=True):
+                _k = (user_id, "noquote", pair_key)
+                if time.time() - _SC.setdefault("dbg", {}).get(_k, 0) > 60:
+                    _SC["dbg"][_k] = time.time()
+                    print(f"[SC] signal waiting on {pair_key} for {user_id} ({account['bot_choice']}) but no price quote for {resolved}", flush=True)
             return
         bid, ask = quote
         if (ask - bid) / pip > pc["max_spread_pips"]:
@@ -8111,6 +8116,8 @@ async def _sc_tick_one(context, account):
             if not _srow:
                 st["phase"] = "armed"
                 return
+            if account["bot_choice"] == "flip_sr":
+                print(f"[SC] Account Flip sees signal {_srow['id']} {pair_key} {_srow['direction']} for {user_id}", flush=True)
         _pk = None if _srow else _pick_strategy(account, cfg, pair_key)
         _p = None
         if _pk:
@@ -8213,6 +8220,8 @@ async def _sc_tick_one(context, account):
         # Enter even if price already ran past the level: the stop loss is set from the real entry price.
         positions = await _xc_get_positions(acct_id, resolved)
         if positions is None:
+            if _srow:
+                print(f"[SC] signal {_srow['id']} {pair_key} for {user_id} ({account['bot_choice']}): could not read open trades from the broker, will retry", flush=True)
             return
         if positions:
             if _srow:

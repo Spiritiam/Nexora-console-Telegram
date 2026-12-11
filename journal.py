@@ -374,6 +374,30 @@ _raw_deal_logged = [False]
 _raw_pxt_logged = [False]
 
 
+_FX = {}
+
+
+def _usd_rate(ccy):
+    """How many units of this currency make 1 USD (USD = 1, US cents = 100). None if unknown. Cached for an hour."""
+    c = str(ccy or "USD").upper()
+    if c in ("", "USD", "USDT", "USDC"):
+        return 1.0
+    if c in ("USC", "USCENT"):
+        return 100.0
+    hit = _FX.get(c)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    try:
+        r = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
+        v = float((r.json().get("rates") or {}).get(c))
+        if v > 0:
+            _FX[c] = (v, time.time())
+            return v
+    except Exception:
+        pass
+    return hit[0] if hit else None
+
+
 _det_err_logged = [0.0]
 
 
@@ -410,7 +434,15 @@ def _exness_position_detail(b, position_id, closed_at=None):
         import json as _j
         print("[LEDGER] RAW deal " + _j.dumps(deals[0], separators=(",", ":"))[:500], flush=True)
     total = sum(_num(x.get(k), 0.0) for x in deals for k in ("profit", "commission", "swap"))
-    out = {"pnl": round(total, 2)}
+    ccy = ""
+    for x in deals:                                              # Exness reports money in the ACCOUNT's currency (some accounts are NGN etc.): turn it into USD
+        for k in ("profit", "commission", "swap"):
+            if isinstance(x.get(k), dict) and x[k].get("currency"):
+                ccy = str(x[k]["currency"]).upper()
+    rate = _usd_rate(ccy)
+    if rate is None:
+        return None                                              # cannot turn it into dollars safely: keep the last seen result
+    out = {"pnl": round(total / rate, 2)}
     op = [x for x in deals if str(x.get("type")).lower() in ("open", "in")]
     if op:
         o = op[0]
@@ -491,7 +523,7 @@ def ledger_exact_sync(max_rows=10):
               json={"user_id": str(x["user_id"]), "account_id": acct, "position_id": pid, "symbol": x.get("symbol"),
                     "pnl": det["pnl"], "closed_at": x["closed_at"]},
               headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
-        _rest("PATCH", f"acct_trade_results?order_id=eq.{pid}&acct_ref=eq.{br}:{acct}&profit=is.null", json={"profit": det["pnl"]},
+        _rest("PATCH", f"acct_trade_results?order_id=eq.{pid}&acct_ref=eq.{br}:{acct}", json={"profit": det["pnl"]},
               headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
         time.sleep(0.4)
     if done:

@@ -293,6 +293,12 @@ SC_AUTO_PAIRS = ["xauusd", "btcusd", "usoil"]
 # Dec 4: Aggressive Scalper trades the 4-hour manipulation (details below at SC_SIG_PAIRS). SC_M4_ENTRY=0 = back to posted signals.
 # Dec 8 (Henry): back to the posted signals (Full Signal Coverage feed) for Aggressive Scalper and Account Flip; the 4-hour manipulation entry stays in the code, SC_M4_ENTRY=1 turns it back on.
 SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "0") == "1"
+# 11 Dec 2026 (Henry): the standalone 4-hour manipulation (strategy 2) is one more entry source for Aggressive Scalper and Account Flip, next to the
+# requested / scheduled signals. Every 30 minutes, per account and market, when no trade is open on that market: the latest 4-hour manipulation
+# (08/12/16 UTC candles, same rule as the signal strategy) is taken once, if it closed within SC_M4X_MAX_AGE_H hours. Other markets may still run.
+# Their own stops, break-even, trailing and layers are unchanged. SC_M4X=0 switches it off.
+SC_M4X = os.getenv("SC_M4X", "1") == "1"
+SC_M4X_MAX_AGE_S = float(os.getenv("SC_M4X_MAX_AGE_H", "8")) * 3600
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
 SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247" if not SC_M4_ENTRY else "").split(",") if x.strip()]
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
@@ -7899,6 +7905,71 @@ async def _sc_m4_rows(pair_key, flip=False):
     return rows
 
 
+_SC_M4X_SLOT = {}    # (user, pair) -> (30-minute slot, row or None): one look per 30 minutes
+_SC_M4X_CACHE = {}   # pair -> (time, (direction, candle open time, close) or None)
+_SC_M4X_LAST = {}    # (user, pair) -> open time of the last 4-hour candle this account took (kept in app_push_state)
+_SC_M4X_EXTRA = {}   # user -> pairs ticked only for a 4-hour manipulation entry while another market has a trade
+
+
+def _h4_dir_t(h4, now, lookback=500):
+    """Same rule as _h4_dir (latest 4-hour manipulation on a 08/12/16 UTC candle) but also returns that candle's open time and close."""
+    try:
+        cs = []
+        for x in h4 or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None and t + 14400 <= now + 1:
+                cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+        cs.sort()
+        for i in range(len(cs) - 1, max(len(cs) - 1 - lookback, 0), -1):
+            t, o, h, l, c = cs[i]
+            if t - cs[i - 1][0] > 14400 + 60 or datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+                continue
+            ph, pl = cs[i - 1][2], cs[i - 1][3]
+            if h > ph and c < ph and c < o:
+                return "SELL", t, c
+            if l < pl and c > pl and c > o:
+                return "BUY", t, c
+        return None
+    except Exception:
+        return None
+
+
+async def _sc_m4x_row(account, pair_key):
+    """Entry row from the standalone 4-hour manipulation, looked at once per 30 minutes per account and market, or None."""
+    uid = str(account["user_id"])
+    k = (uid, pair_key)
+    now = time.time()
+    slot = int(now // 1800)
+    sv = _SC_M4X_SLOT.get(k)
+    if sv and sv[0] == slot:
+        return sv[1]
+    row = None
+    try:
+        if pair_key in SC_PAIR_CFG and not (account.get("bot_choice") == "aggressive_scalper"
+                                            and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key)):
+            hit = _SC_M4X_CACHE.get(pair_key)
+            if not hit or now - hit[0] > 120:
+                h4 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "4h", outputsize=61, max_age=900)
+                hit = _SC_M4X_CACHE[pair_key] = (now, _h4_dir_t(h4, now))
+            d = hit[1]
+            if d and now - (d[1] + 14400) <= SC_M4X_MAX_AGE_S:
+                if k not in _SC_M4X_LAST:
+                    _v = await asyncio.to_thread(_napp_state_get, f"m4x_{uid}_{pair_key}")
+                    try:
+                        _SC_M4X_LAST[k] = float(_v) if _v else 0.0
+                    except Exception:
+                        _SC_M4X_LAST[k] = 0.0
+                if _SC_M4X_LAST[k] < d[1]:
+                    dist = FLIP_SIGNAL_SL_PIPS.get(pair_key, 25) * SC_PAIR_CFG[pair_key]["pip"]
+                    sgn = 1 if d[0] == "BUY" else -1
+                    row = {"id": f"m4x-{pair_key}-{int(d[1])}", "direction": d[0], "entry_price": d[2], "stop_loss": d[2] - sgn * dist,
+                           "take_profit": d[2] + sgn * 2 * dist, "tp1": d[2] + sgn * dist, "source": "m4x", "_t": d[1]}
+    except Exception as e:
+        print(f"[SC M4X] {pair_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    _SC_M4X_SLOT[k] = (slot, row)
+    return row
+
+
 async def _sc_signal_for(account, pair_key, peek=False):
     """Newest posted signal for this pair (any source, like Full Signal Coverage) that this account has not handled yet and that is
     still fresh, or None. peek=True does not mark it as handled."""
@@ -7906,6 +7977,11 @@ async def _sc_signal_for(account, pair_key, peek=False):
         name = PAIR_CONFIG[pair_key].get("pair_name")
         if str(name).upper() in NO_AUTO_TRADE_PAIRS:
             return None  # Aggressive Scalper / Account Flip never open trades on this pair
+        _m4x_ok = SC_M4X and not SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr")
+        if account.get("_m4x_only"):
+            # an extra market ticked only for the 4-hour manipulation while another market has a trade: no posted signals here
+            _r = await _sc_m4x_row(account, pair_key) if _m4x_ok else None
+            return _r if _r and (str(account["user_id"]), _r["id"]) not in _SC_SIGSEEN else None
         if SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr"):
             hit = (time.time(), await _sc_m4_rows(pair_key, account.get("bot_choice") == "flip_sr"))
         else:
@@ -7930,6 +8006,10 @@ async def _sc_signal_for(account, pair_key, peek=False):
             if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
                 continue  # this account's own trades hit 2+ stop losses in a row on this pair
             return row
+        if _m4x_ok:
+            _r = await _sc_m4x_row(account, pair_key)
+            if _r and (uid, _r["id"]) not in _SC_SIGSEEN:
+                return _r
     except Exception as e:
         print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
     return None
@@ -8239,7 +8319,10 @@ async def _sc_tick_one(context, account):
             return
         if positions:
             if _srow:
-                _SC_SIGSEEN.add((user_id, _srow["id"]))
+                if str(_srow["id"]).startswith("m4x-"):
+                    _SC_M4X_SLOT[(user_id, pair_key)] = (int(now // 1800), None)   # trade open on this market: look again in 30 minutes
+                else:
+                    _SC_SIGSEEN.add((user_id, _srow["id"]))
                 print(f"[SC] signal {_srow['id']} {pair_key} not taken for {user_id} ({account['bot_choice']}): a {resolved} trade is already open on this account", flush=True)
             st["phase"] = None  # something is open: next tick adopts/manages it
             return
@@ -8248,7 +8331,7 @@ async def _sc_tick_one(context, account):
         if _srow:
             _SC_SIGSEEN.add((user_id, _srow["id"]))   # handled once, whatever happens below
             _e, _s = float(_srow["entry_price"]), float(_srow["stop_loss"])
-            if abs(fill - _e) > 0.5 * abs(_e - _s) and ((direction == "BUY" and fill > _e) or (direction == "SELL" and fill < _e)):
+            if not str(_srow["id"]).startswith("m4x-") and abs(fill - _e) > 0.5 * abs(_e - _s) and ((direction == "BUY" and fill > _e) or (direction == "SELL" and fill < _e)):
                 print(f"[SC] signal {_srow['id']} {pair_key} skipped for {user_id}: price already ran {abs(fill - _e):.5f} past the signal entry", flush=True)
                 st["phase"] = "arm"
                 return
@@ -8257,7 +8340,9 @@ async def _sc_tick_one(context, account):
                 sl, _tp_order = round(float(_s2), decimals), round(float(_t2), decimals)
                 if pair_key in SC_GOLD_TRAIL and not account.get("sl_override_pips"):
                     sl = round(fill - sl_dist if direction == "BUY" else fill + sl_dist, decimals)   # gold: Flip's own 50-pip stop
-                if _srow.get("source") == "m4":
+                if _srow.get("source") == "m4x":
+                    sl = round(fill - sl_dist if direction == "BUY" else fill + sl_dist, decimals)   # the manipulation is only the trigger: Flip's own stop from the real entry
+                if _srow.get("source") in ("m4", "m4x"):
                     # Dec 4: manipulation entries are only the trigger. Flip keeps its own exits: its own stop, no fixed take profit (protect + trail + layers).
                     _tp_order = None
                 elif (direction == "BUY" and not (sl < fill < _tp_order)) or (direction == "SELL" and not (_tp_order < fill < sl)):
@@ -8276,6 +8361,10 @@ async def _sc_tick_one(context, account):
         st.update({"phase": "open", "pids": [str(order_id)], "dir": direction, "trailed": False,
                    "strat": (_p or {}).get("name") or ("signal" if _srow else ("ema5" if ml_used else "other")), "opened_ts": now,
                    "tp2": _tp_order})
+        if _srow and str(_srow.get("id", "")).startswith("m4x-"):
+            _SC_M4X_LAST[(user_id, pair_key)] = float(_srow["_t"])
+            await asyncio.to_thread(_napp_state_set, f"m4x_{user_id}_{pair_key}", int(_srow["_t"]))
+            print(f"[SC] 4-hour manipulation entry {pair_key} {direction} for {user_id} ({account['bot_choice']}) on the 4-hour candle opened {datetime.utcfromtimestamp(_srow['_t']).strftime('%d %b %H:%M')} UTC", flush=True)
         if _srow and account["bot_choice"] == "flip_sr":
             _n = await asyncio.to_thread(_flip_day_inc_sync, user_id)
             print(f"[SC] Account Flip signal {_srow['id']} {pair_key} {direction} user={user_id}: signal {_n}/{FLIP_MAX_PER_DAY} today", flush=True)
@@ -8315,10 +8404,21 @@ async def _sc_auto_targets(a):
     """Auto accounts: stay on the pair with a live trade; otherwise fire the first of the four pairs
     that shows an EMA bounce on the last closed 5-minute bar. One trade at a time."""
     uid, mode = str(a["user_id"]), a["bot_choice"]
-    for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS:
-        st = _SC["st"].get((uid, p))
-        if st and st.get("mode") == mode and st.get("phase") in ("open", "cool"):
-            return [p]
+    _SC_M4X_EXTRA.pop(uid, None)
+    _held = [p for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS
+             if (_SC["st"].get((uid, p)) or {}).get("mode") == mode and (_SC["st"].get((uid, p)) or {}).get("phase") in ("open", "cool")]
+    if _held:
+        if SC_M4X and not SC_M4_ENTRY and SC_FROM_SIGNALS and mode in SC_SIG_PAIRS and not (
+                mode == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY):
+            # a trade is running on another market: a 4-hour manipulation on a market with no trade may still open
+            _closed = _xc_market_closed()
+            for p in SC_SIG_PAIRS[mode]:
+                if p in _held or (_closed and p not in WEEKEND_PAIRS):
+                    continue
+                if await _sc_signal_for(dict(a, pair_choice=p, _m4x_only=True), p, peek=True):
+                    _held.append(p)
+                    _SC_M4X_EXTRA.setdefault(uid, set()).add(p)
+        return _held
     if uid not in _SC_AUTO_ADOPTED:      # after a restart: let the normal code adopt any live position
         _SC_AUTO_ADOPTED.add(uid)
         return list(SC_AUTO_PAIRS) + list(SC_EXTRA_PAIRS) + list(SC_LEGACY_PAIRS)
@@ -8367,8 +8467,9 @@ async def _sc_tick_auto(context, a):
                 _pos = None
             if not _pos:
                 continue
-        await _sc_tick_one(context, dict(a, pair_choice=p))
-        if (_SC["st"].get((uid, p)) or {}).get("phase") == "open":
+        _ex = _SC_M4X_EXTRA.get(uid) or set()
+        await _sc_tick_one(context, dict(a, pair_choice=p, _m4x_only=(p in _ex)))
+        if (_SC["st"].get((uid, p)) or {}).get("phase") == "open" and not _ex:
             break
 
 

@@ -41486,19 +41486,17 @@ def _inact_warning_markup():
 
 def _inact_removed_text(reverify_days):
     return (
-        "ℹ️ <b>Your Nexora AI account is now unverified</b>\n\n"
-        "We didn't see trading activity on your Exness account after our reminder, "
-        "so your verified access has been paused and you've been removed from the "
-        "<b>Inner Circle</b> channel.\n\n"
-        "━━━━━━━━━━━━━━━━━━━━━\n"
-        "🔁 <b>HOW TO GET BACK IN:</b>\n"
-        "━━━━━━━━━━━━━━━━━━━━━\n\n"
-        "1️⃣ Make sure you have an Exness trading account created with our link: "
-        f"{EXNESS_LINK}\n"
-        f"2️⃣ Fund it and place a trade (we need to see a trade within the last {reverify_days} days - "
-        "it can take up to 24 hours to show).\n"
-        "3️⃣ Send your Exness email address here and you'll be verified automatically "
-        "with a fresh Inner Circle invite. 🚀"
+        "ℹ️ <b>Your Nexora AI access is now paused</b>\n\n"
+        "We reminded you to trade, but we did not see any trade on your Exness account. "
+        "So your access has been paused, and you have been removed from the <b>Inner Circle</b> channel.\n\n"
+        "Don't worry, you can get it back any time. Here is how:\n\n"
+        "1️⃣ Use an Exness account that was opened with our link:\n"
+        f"{EXNESS_LINK}\n\n"
+        "2️⃣ Add money to the account and place one trade. "
+        f"Any trade made in the last {reverify_days} days counts. "
+        "It can take up to 24 hours for the trade to show on our side.\n\n"
+        "3️⃣ Send the email address of your Exness account here. "
+        "We will switch your access back on and send you a new Inner Circle invite. 🚀"
     )
 
 

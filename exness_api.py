@@ -344,13 +344,27 @@ class ExnessBroker(ExnessClient):
         return out
 
     # -- trading -----------------------------------------------------------
-    def place_trade(self, symbol, direction, volume, stop_loss, take_profit, comment="Nexora AI"):
+    def place_trade(self, symbol, direction, volume, stop_loss, take_profit, comment="Nexora AI", ref_entry=None):
         """Returns (position_id_or_None, detail). One idempotency key is reused
         across retries so a retried request can never open a second position."""
         cond = self.cond(symbol)
         digits = cond.get("point_digits", 5)
         vol = self.quantize_volume(symbol, volume)
         buy = str(direction).upper() == "BUY"
+        if ref_entry:
+            # signal entry vs the price this account really gets now: move the stop and targets by the same gap,
+            # so the stop stays the distance the signal set (and the targets keep their ratio) whatever the fill.
+            try:
+                live = float(self.price(symbol, "ask" if buy else "bid", max_age=0))
+                off = live - float(ref_entry)
+                if abs(off) <= 0.05 * live:
+                    if stop_loss:
+                        stop_loss = float(stop_loss) + off
+                    if take_profit:
+                        take_profit = float(take_profit) + off
+                    print(f"[EXNESS] {symbol} {direction}: fill {live} vs signal entry {ref_entry} (gap {off:+.3f}); stop and target moved by the same gap", flush=True)
+            except Exception as _e:
+                print(f"[EXNESS] {symbol}: could not match the signal entry ({type(_e).__name__}); levels left as the signal set them", flush=True)
         sl = self.fmt_price(stop_loss, digits) if stop_loss else None
         tp = self.fmt_price(take_profit, digits) if take_profit else None
         price = None

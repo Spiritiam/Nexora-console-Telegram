@@ -1911,7 +1911,7 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
         print(f"[MT5 AUTOTRADE FOLLOW] Couldn't send the trade-not-opened notice to {user_id}: {e}")
 
 
-async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volume, stop_loss, take_profit, trade_comment=None):
+async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volume, stop_loss, take_profit, trade_comment=None, ref_entry=None):
     """
     Generalizes place_mt5_trade for an arbitrary CLIENT account
     rather than the bot's single own account - same proven REST
@@ -1950,6 +1950,8 @@ async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volu
     """
     if _is_exness_ref(metaapi_account_id):
         _px_extra = {}
+        if ref_entry and not str(metaapi_account_id).startswith("pxt:"):
+            _px_extra["ref_entry"] = float(ref_entry)   # keep the stop / targets the same distance from the REAL fill as the signal set
         if str(metaapi_account_id).startswith("pxt:"):
             # PrimeXBT only: its prices can differ from the Exness feed signals are built on
             try:
@@ -1971,6 +1973,8 @@ async def place_client_mt5_trade(metaapi_account_id, mt5_symbol, direction, volu
                         print(f"[PXT] no Exness reference price for {_cfg['mt5_symbol']} right now")
             except Exception as e:
                 print(f"[PXT] reference price unavailable: {e}")
+            if ref_entry:
+                _px_extra["ref_price"] = float(ref_entry)   # distances measured from the signal's entry, not from the latest candle
         try:
             pid, detail = await _exness_call(
                 metaapi_account_id, "place_trade", mt5_symbol, direction, volume,
@@ -6800,6 +6804,7 @@ MANUAL_PAIR_FIRST = os.getenv("MANUAL_PAIR_FIRST", "1") == "1"   # manual reques
 PRIORITY_KEYS = ["xauusd", "btcusd", "usoil", "ethusd", "xagusd", "gbpjpy", "gbpusd", "eurjpy", "nas100", "us30", "usdjpy"]
 _PRIO = {k: i for i, k in enumerate(PRIORITY_KEYS)}
 MANUAL_SWAP_ORDER = list(PRIORITY_KEYS) if os.getenv("PRIORITY_PAIRS", "1") == "1" else ["xagusd", "usoil", "btcusd", "ethusd"]
+NEVER_SKIP = os.getenv("NEVER_SKIP", "1") == "1"   # Dec 11: a signal is never skipped for "no entry"; the last fallback is the ML direction
 NO_ML_MANUAL = os.getenv("NO_ML_MANUAL", "1") == "1"   # manual request with no good entry anywhere: say so instead of an ML guess
 # "pa" = price-action bank checked on 1h / 15m / 5m (default). "exness" = the earlier bank built from the Exness cards.
 BANK_MODE = os.getenv("BANK_MODE", "pa")
@@ -8686,11 +8691,11 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 leg_a = round(volume - leg_b, 2)
                 order_id = await place_client_mt5_trade(
                     metaapi_account_id, resolved_symbol, direction,
-                    leg_a, acct_sl, tp1, trade_comment=f"NexoraAI-{signal_id}-T1")
+                    leg_a, acct_sl, tp1, trade_comment=f"NexoraAI-{signal_id}-T1", ref_entry=entry_price)
                 if order_id:
                     order_b = await place_client_mt5_trade(
                         metaapi_account_id, resolved_symbol, direction,
-                        leg_b, acct_sl, acct_tp, trade_comment=f"NexoraAI-{signal_id}-T2")
+                        leg_b, acct_sl, acct_tp, trade_comment=f"NexoraAI-{signal_id}-T2", ref_entry=entry_price)
                     if order_b:
                         split_ids = (str(order_id), str(order_b))
                         await asyncio.to_thread(
@@ -8706,7 +8711,7 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                     # (short, numeric) - safe within MT5's comment length
                     # limit, and a genuinely meaningful identifier here
                     # since this call copies an actual logged signal.
-                    trade_comment=f"NexoraAI-{signal_id}"
+                    trade_comment=f"NexoraAI-{signal_id}", ref_entry=entry_price
                 )
             MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
             if order_id and plan == "single_tp2":
@@ -30762,7 +30767,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                                                                        _swapped_from=pair_name, _swap_bank=True, _asked=_asked, _zg_tier=2)
                                     if _res and _res[3] is not None:
                                         return _res
-                            if _zg is None and NO_ML_MANUAL:
+                            if _zg is None and NO_ML_MANUAL and not NEVER_SKIP:
                                 _NO_ENTRY_INFO[user_id] = (display, _asked or "")
                                 await asyncio.to_thread(_trend_alert_register, user_id, matched_key)
                                 print(f"[SIGNAL] {pair_name}: no good entry anywhere -> told the user, alert saved", flush=True)
@@ -30870,11 +30875,11 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                             return _res
             if _busy and _sched and _zg is None:
                 return None, None, "PAIR_BUSY", None
-            if _zg_ema and _zg is None and _sched and not _swapped_from and not _ema_trend_dir(_ema):
+            if _zg_ema and _zg is None and _sched and not _swapped_from and not _ema_trend_dir(_ema) and not NEVER_SKIP:
                 print(f"[SIGNAL] {pair_name}: no tier has an entry -> scheduled signal skipped", flush=True)
                 return None, None, "NO_ZONE_ENTRY", None
             if (user_id is not None and not _swapped_from and not _busy and not _bank_best and _zg is None
-                    and not _ema_trend_dir(_ema) and NO_ML_MANUAL):
+                    and not _ema_trend_dir(_ema) and NO_ML_MANUAL and not NEVER_SKIP):
                 # Manual request, nothing at a good entry anywhere: say so (no ML guess) and alert the person later.
                 _NO_ENTRY_INFO[user_id] = (display, _asked or "")
                 await asyncio.to_thread(_trend_alert_register, user_id, matched_key)
@@ -31294,7 +31299,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         else:
             reason = f"Backed by: ML model \u2192 {direction}."
         _tdir = None
-    elif _zg_ema and not _tdir:
+    elif _zg_ema and not _tdir and not NEVER_SKIP:
         return None, None, None, None
     elif _bank_use:
         # Strategy bank decides the DIRECTION only; stop loss and take profits stay our normal fixed distances.

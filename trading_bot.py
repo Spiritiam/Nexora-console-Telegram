@@ -9739,6 +9739,11 @@ async def nexora_app_chat_handler(request):
                 suggestions = ["Signal for Gold", "Signal for Bitcoin"]
             elif text == "PRICE_SOURCE_MISMATCH":
                 reply = "The price feeds disagree right now, so I will not give you a signal I cannot stand behind. Try again in a few minutes."
+            elif text == "NO_CLEAN_ENTRY":
+                _d, _sd = _NO_ENTRY_INFO.pop(NAPP_SIGNAL_USER, ("this pair", ""))
+                reply = (f"Now is not a good time to {_sd.lower() or 'trade'} {_napp_clean_label(_d)}. I don't see a good entry on it right now, "
+                         "and no other pair is at a good entry either, so I won't give you a weak signal. Please try again a little later.")
+                suggestions = ["Another pair", "Market news"]
             elif not sdata or not direction:
                 reply = "I could not build a reliable signal for that right now. Try again shortly or pick another pair."
             else:

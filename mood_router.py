@@ -215,10 +215,17 @@ def mood_and_idea(c1h, c15):
             if d in ("BUY", "SELL"):
                 return m, _idea_dict(name, label, d), f"{label} {d}"
         return m, None, "no reversal entry, fallbacks"
-    d = idea_r4(H)
-    if d in ("BUY", "SELL") and (time.time() - H[-1]["ct"]) <= 1200:
-        return m, _idea_dict("r4_structure", "First structure break", d), f"First structure break {d}"
-    return m, None, "no structure break, fallbacks"
+    # choppy (Dec 11, Henry): range edge (added in trading_bot, runs before this), then failed breakout, pivot reversal, first structure break
+    for fn, name, label in ((lambda: idea_r5(Q), "r5_failed_break", "Failed breakout reversal"),
+                            (lambda: idea_pivot(c15), "pivotrev", "Pivot reversal"),
+                            (lambda: idea_r4(H) if (time.time() - H[-1]["ct"]) <= 1200 else None, "r4_structure", "First structure break")):
+        try:
+            d = fn()
+        except Exception:
+            d = None
+        if d in ("BUY", "SELL"):
+            return m, _idea_dict(name, label, d), f"{label} {d}"
+    return m, None, "no range entry, fallbacks"
 
 
 def day_size(c1h):

@@ -6883,6 +6883,52 @@ async def _bank_raw(pair_key, pair_config):
 _MOOD_CACHE = {}
 
 
+def _range_edge_dir(c5):
+    """Choppy market, strategy A (Dec 11): price sits at a 5-minute demand zone / support and the last closed candle turns up = BUY;
+    at a supply zone / resistance and the last closed candle turns down = SELL. Same zone and level finder the live strategies use.
+    Returns (side, where) or None."""
+    try:
+        closed = c5[:-1]
+        cc = [{"time": _mlema_ts(x.get("time")), "open": float(x["open"]), "high": float(x["high"]),
+               "low": float(x["low"]), "close": float(x["close"])} for x in closed]
+        if len(cc) < 100 or any(x["time"] is None for x in cc):
+            return None
+        tf = _KLTF(cc, 300)
+        n = len(cc)
+        a = tf.atr[n - 1]
+        if not a:
+            return None
+        price = float(c5[-1]["close"])
+        last = cc[-1]
+        up, down = last["close"] > last["open"], last["close"] < last["open"]
+
+        def _origin(z):
+            b = z.get("b")
+            if b is None or b < 6:
+                return True
+            lo, hi = max(0, b - 24), b
+            if z["k"] == "D":
+                return z["bot"] <= min(cc[t]["low"] for t in range(lo, hi)) + 0.25 * a
+            return z["top"] >= max(cc[t]["high"] for t in range(lo, hi)) - 0.25 * a
+
+        zs = [z for z in _zones_5m(cc, tf.atr) if not (z["c"] > n - 4 or z["inv"] < n or n - z["c"] > 300)]
+        for z in zs:
+            if z["bot"] - 0.3 * a <= price <= z["top"] + 0.3 * a and _origin(z):
+                if z["k"] == "D" and up:
+                    return "BUY", "demand zone"
+                if z["k"] == "S" and down:
+                    return "SELL", "supply zone"
+        lv, _a = tf.levels(n - 1)
+        for l in lv:
+            if l - 0.1 * a <= price <= l + 0.3 * a and up:
+                return "BUY", "support"
+            if l - 0.3 * a <= price <= l + 0.1 * a and down:
+                return "SELL", "resistance"
+    except Exception:
+        return None
+    return None
+
+
 async def _mood_info(pair_key, pair_config):
     """(mood, idea) for a Forex/crypto market, refreshed every 5 minutes. mood: trending / reversing / choppy / unknown.
     idea: {"direction","label","name"} when a reversing / choppy entry fires on the latest closed candle, else None."""
@@ -6904,6 +6950,17 @@ async def _mood_info(pair_key, pair_config):
         c15 = None if isinstance(c15, Exception) else c15
         if c1h and c15:
             mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
+            if mood == "choppy":
+                # Strategy A first: range edge (zone / support / resistance with a turn-back candle); then failed breakout, pivot reversal, structure break
+                try:
+                    _c5 = await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "5min", outputsize=600, max_age=(_now % 300) + 3)
+                    _re = await asyncio.to_thread(_range_edge_dir, _c5) if _c5 and len(_c5) > 120 else None
+                except Exception:
+                    _re = None
+                if _re:
+                    _lb = f"Range edge at {_re[1]}"
+                    idea = {"name": "range_edge", "family": "reversal", "direction": _re[0], "label": _lb, "agree_labels": [_lb]}
+                    note = f"{_lb} {_re[0]}"
             _r, _w = mood_router.day_size(c1h)
             print(f"[MOOD] {pair_key}: {mood}" + (f" -> {note}" if note else "") + (f" | day {_w} ({_r:.2f}x normal)" if _r is not None else ""), flush=True)
     except Exception as e:

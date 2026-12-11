@@ -19,8 +19,10 @@ Hidden safety net (not on his list, keeps signals from ever being skipped): ML a
 Own entries first: sell the bounce / buy the dip, failed breakout, pivot reversal. Then fallbacks:
 3 EMA + ML agree (same direction) -> 3 EMA alone -> ML alone. Zone/manipulation tiers are not used here. Never skipped.
 
-## Choppy market
-First structure break first, then the same fallbacks.
+## Choppy market (order set by Henry, 11 Dec 2026)
+A. Range edge: 5-minute demand zone / support + turn-up candle = BUY, supply zone / resistance + turn-down candle = SELL (trading_bot._range_edge_dir)
+B. Failed breakout   C. Pivot reversal   D. First structure break
+Then the same fallbacks: 3 EMA + ML agree -> 3 EMA alone -> ML alone.
 
 ## NOT LIVE (never use for tests unless asked)
 - strategy_bank.py (8-strategy bank) and price_action_bank.py: only reachable if the zone gate returns nothing; the zone tiers always end in the 3 EMA, so they do not decide live signals.

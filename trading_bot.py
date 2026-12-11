@@ -19000,12 +19000,46 @@ async def _deriv_m_refresh(index_key):
         print(f"[DERIV M] {index_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
 
 
+# 11 Dec 2026 (Henry): quiet-time fallback for the Deriv Aggressive Scalper and Account Flip. When no Deriv signal has reached the bots for
+# DERIV_EMA_QUIET_MIN minutes (default 30), every Deriv index is scanned on the 5-minute 25/50/100 EMA bounce and one signal is given to the bots;
+# then it waits another quiet period. Their stops, break-even, trailing and layers are untouched. DERIV_EMA_FALLBACK=0 switches it off.
+DERIV_EMA_FALLBACK = os.getenv("DERIV_EMA_FALLBACK", "1") == "1"
+DERIV_EMA_QUIET_S = int(os.getenv("DERIV_EMA_QUIET_MIN", "30")) * 60
+_DSIG_LAST = {"t": time.time()}   # last time any Deriv signal was generated (a restart counts as "just now")
+_DEMA_USED = {}
+
+
+async def run_deriv_ema_fallback(context):
+    try:
+        if not DERIV_EMA_FALLBACK:
+            return
+        now = time.time()
+        last = max([_DSIG_LAST["t"]] + [v[0] for v in _DSIG.values()])
+        if now - last < DERIV_EMA_QUIET_S:
+            return
+        import random
+        keys = list(DERIV_AUTOTRADE_PAIRS)
+        random.shuffle(keys)
+        for k in keys:
+            e = await _ema5_deriv(k, SYNTHETIC_CONFIG[k])
+            if e and e.get("direction") and e.get("bar_t") != _DEMA_USED.get(k):
+                _DEMA_USED[k] = e["bar_t"]
+                _DSIG[k] = (now, e["direction"])
+                _DSIG_LAST["t"] = now
+                print(f"[DERIV EMA] no Deriv signal for {int((now - last) // 60)} min: {k} {e['direction']} on the 5-minute 25/50/100 EMA bounce - Aggressive Scalper / Account Flip can take it", flush=True)
+                return
+    except Exception as ex:
+        print(f"[DERIV EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
     result = await _build_synthetic_signal_response_core(index_key, min_agree=min_agree, manual=manual)
     try:
         if result and isinstance(result, tuple) and len(result) >= 3 and isinstance(result[2], dict):
             _ctx = result[2]
             _ik, _dr = _ctx.get("index_key"), _ctx.get("direction")
+            if _ik and _dr in ("BUY", "SELL"):
+                _DSIG_LAST["t"] = time.time()   # any generated Deriv signal (manual or scheduled) restarts the quiet timer
             if _ik and _dr in ("BUY", "SELL") and not DERIV_M_ENTRY:
                 _DSIG[_ik] = (time.time(), _dr)
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
@@ -44708,6 +44742,7 @@ def main():
     job_queue.run_repeating(run_sc_tick, interval=5, first=58, name="aggressive_scalper_straddle")
     job_queue.run_repeating(run_bad_key_notify, interval=60, first=75, name="exness_bad_key_notify")
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
+    job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")
     job_queue.run_repeating(run_bot_migration, interval=600, first=20, name="bot_lineup_migration")

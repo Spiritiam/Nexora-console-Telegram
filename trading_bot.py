@@ -1807,18 +1807,38 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
     don't think the system is broken. At most one message per user per kind
     every 6 hours (a burst of manual signals must not spam them)."""
     reason = (_LAST_TRADE_FAIL.pop(str(account_ref), "") or "").upper()
-    if "AUTH_PERMISSION_DENIED" in reason:
+    _pxt = _is_pxt_ref(account_ref)
+    _broker = "PrimeXBT" if _pxt else "Exness"
+    if _pxt and ("NOT_PERMITTED" in reason or "NEEDS 'TRADE'" in reason):
+        kind = "pxtperm"
+        text = (
+            "⚠️ <b>Your trade was not placed</b>\n\n"
+            "<b>Why?</b> The PrimeXBT key you connected can only look at your account. It was not given permission to trade.\n\n"
+            "Your money is safe. Please make a new key on the PrimeXBT website with <b>Trade</b> permission turned on, "
+            "then connect it again here.\n\n"
+            "Still see this message after that? Please contact support."
+        )
+    elif "AUTH_PERMISSION_DENIED" in reason:
         kind = "perm"
         text = EXNESS_NO_TRADE_PERMISSION_TEXT
     elif "INSUFFICIENT_MARGIN" in reason or "NO_MONEY" in reason or "NOT ENOUGH MONEY" in reason or "MARGIN" in reason:
         kind = "margin"
         text = (
             "⚠️ <b>Your trade was not placed</b>\n\n"
-            f"<b>Why?</b> There is not enough money in your Exness account for the {display} trade.\n\n"
+            f"<b>Why?</b> There is not enough money in your {_broker} account for the {display} trade.\n\n"
             "<b>How to fix it:</b>\n"
-            "💰 Add money to your Exness account, or\n"
+            f"💰 Add money to your {_broker} account, or\n"
             "❌ Close some of your open trades to free up money.\n\n"
             "As soon as there is enough money, the bot will trade the next signal for you automatically."
+        )
+    elif _pxt:
+        kind = "other"
+        text = (
+            "⚠️ <b>Trade not opened</b>\n\n"
+            f"The {display} signal was not placed on your account this time.\n\n"
+            "Nothing is wrong with your account. Your money is safe. "
+            "The bot will trade the next signal for you as normal.\n\n"
+            "If you keep seeing this message on other signals too, please contact support and we will help you."
         )
     else:
         kind = "other"

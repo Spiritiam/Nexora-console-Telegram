@@ -8149,6 +8149,71 @@ def _utc_ts(iso):
 ATR_LOSS_BELOW = -0.10  # a closed trade counts as a loss only below this profit (a break-even close with a tiny fee is not a loss)
 
 
+SAMEDIR_ENABLE = os.getenv("SAMEDIR_ENABLE", "1") == "1"
+SAMEDIR_MAX = int(os.getenv("SAMEDIR_MAX", "3"))            # this many trades in a row, same direction, on one pair
+SAMEDIR_GAP_MIN = float(os.getenv("SAMEDIR_GAP_MIN", "40"))  # ...each opened within this many minutes of the one before
+SAMEDIR_PAUSE_MIN = float(os.getenv("SAMEDIR_PAUSE_MIN", "45"))  # then that direction on that pair waits this long
+_SAMEDIR_CACHE = {}
+
+
+def _samedir_record_sync(user_id, pair, direction):
+    """One row per trade a bot opened for this account (win or loss does not matter): used only for the same-direction pause."""
+    try:
+        h = dict(sb_headers())
+        h["Prefer"] = "return=minimal"
+        requests.post(f"{SUPABASE_URL}/rest/v1/acct_dir_log", headers=h,
+                      json={"user_id": str(user_id), "pair": str(pair).upper(), "direction": str(direction).upper()}, timeout=10)
+        _SAMEDIR_CACHE.pop((str(user_id), str(pair).upper()), None)
+    except Exception as e:
+        print(f"[SAMEDIR] could not record trade: {type(e).__name__}", flush=True)
+
+
+def _samedir_left_sync(user_id, pair, direction):
+    """Seconds this account must still wait before taking another `direction` trade on `pair`: its last SAMEDIR_MAX trades on the pair
+    were all this same direction, each opened within SAMEDIR_GAP_MIN minutes of the one before. After SAMEDIR_PAUSE_MIN minutes from the
+    newest of them the pause is over (either direction can be taken, and a new count starts). Other pairs / accounts are not affected."""
+    if not SAMEDIR_ENABLE or direction not in ("BUY", "SELL"):
+        return 0
+    key = (str(user_id), str(pair).upper())
+    now = time.time()
+    hit = _SAMEDIR_CACHE.get(key)
+    if hit and now - hit[0] < 20:
+        rows = hit[1]
+    else:
+        try:
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/acct_dir_log?user_id=eq.{key[0]}&pair=eq.{key[1]}&select=direction,opened_at"
+                             f"&order=opened_at.desc&limit={SAMEDIR_MAX + 2}", headers=sb_headers(), timeout=10)
+            rows = r.json() if r.status_code == 200 else None
+        except Exception:
+            rows = None
+        if not isinstance(rows, list):
+            return 0
+        _SAMEDIR_CACHE[key] = (now, rows)
+    if len(rows) < SAMEDIR_MAX:
+        return 0
+    try:
+        ts = [_utc_ts(x["opened_at"]) for x in rows]
+    except Exception:
+        return 0
+    d0 = rows[0].get("direction")
+    if d0 != direction:
+        return 0
+    n = 1
+    for i in range(1, len(rows)):
+        if rows[i].get("direction") != d0 or ts[i - 1] - ts[i] > SAMEDIR_GAP_MIN * 60:
+            break
+        n += 1
+    if n < SAMEDIR_MAX:
+        return 0
+    left = ts[0] + SAMEDIR_PAUSE_MIN * 60 - now
+    if left > 0:
+        lk = ("samedir", key, ts[0])
+        if lk not in _COOLOFF_LOGGED:
+            _COOLOFF_LOGGED[lk] = 1
+            print(f"[SAMEDIR] {key[1]} user={key[0]}: {n} {d0} trades in a row - next {d0} paused for {int(left // 60)} more min", flush=True)
+    return max(0, int(left))
+
+
 def _atr_insert_sync(user_id, pair, won=None, profit=None, order_id=None, acct_ref=None, status="CLOSED"):
     """One row per trade an account opened (Aggressive Scalper / Full Signal Coverage): the cool-off reads these."""
     try:
@@ -8378,7 +8443,7 @@ async def _sc_signal_for(account, pair_key, peek=False):
         if account.get("_m4x_only"):
             # an extra market ticked only for the 4-hour manipulation while another market has a trade: no posted signals here
             _r = await _sc_m4x_row(account, pair_key) if _m4x_ok else None
-            return _r if _r and (str(account["user_id"]), _r["id"]) not in _SC_SIGSEEN else None
+            return _r if _r and (str(account["user_id"]), _r["id"]) not in _SC_SIGSEEN and not await asyncio.to_thread(_samedir_left_sync, str(account["user_id"]), name, _r.get("direction")) else None
         if SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr"):
             hit = (time.time(), await _sc_m4_rows(pair_key, account.get("bot_choice") == "flip_sr"))
         else:
@@ -8402,10 +8467,12 @@ async def _sc_signal_for(account, pair_key, peek=False):
                 continue
             if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
                 continue  # this account's own trades hit 2+ stop losses in a row on this pair
+            if await asyncio.to_thread(_samedir_left_sync, uid, name, row.get("direction")):
+                continue  # 3 trades in a row the same direction on this pair: this direction waits a while
             return row
         if _m4x_ok:
             _r = await _sc_m4x_row(account, pair_key)
-            if _r and (uid, _r["id"]) not in _SC_SIGSEEN:
+            if _r and (uid, _r["id"]) not in _SC_SIGSEEN and not await asyncio.to_thread(_samedir_left_sync, uid, name, _r.get("direction")):
                 return _r
     except Exception as e:
         print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
@@ -8758,6 +8825,7 @@ async def _sc_tick_one(context, account):
             st["backoff_until"] = now + cfg["fail_backoff_s"]
             st["phase"] = "arm"
             return
+        await asyncio.to_thread(_samedir_record_sync, user_id, PAIR_CONFIG[pair_key].get("pair_name") or pair_key, direction)
         st.update({"phase": "open", "pids": [str(order_id)], "dir": direction, "trailed": False,
                    "strat": (_p or {}).get("name") or ("signal" if _srow else ("ema5" if ml_used else "other")), "opened_ts": now,
                    "tp2": _tp_order})
@@ -8969,6 +9037,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair
+            if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_samedir_left_sync, user_id, pair_name, str(signal.get("direction") or "").upper()):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # Full Signal Coverage: 3 trades in a row the same direction on this pair, so this direction waits a while
             if not _pxt_pair_ok(metaapi_account_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # PrimeXBT does not offer this market (US30 / USTEC): skip quietly, no notice
@@ -9070,6 +9141,8 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 log_mt5_autotrade_order(user_id, metaapi_account_id, order_id, pair_config["display"], direction)
                 if account.get("bot_choice") == "follow_channel":
                     await asyncio.to_thread(_atr_insert_sync, user_id, pair_name, None, None, order_id, metaapi_account_id, "OPEN")
+                if account.get("bot_choice") == "follow_channel":
+                    await asyncio.to_thread(_samedir_record_sync, user_id, pair_name, direction)
                 mode_header = (
                     "📻 Channel Signals Only — Trade Opened" if account.get("bot_choice") == "copy_channel"
                     else "📡 Full Signal Coverage — Trade Opened"

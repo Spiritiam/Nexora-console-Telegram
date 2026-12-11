@@ -6624,6 +6624,8 @@ def _pair_key_from_name(pair_name):
 
 
 def _trend_alert_register(user_id, pair_key):
+    if user_id == NAPP_SIGNAL_USER:
+        return   # app requests have no Telegram chat to alert
     try:
         h = sb_headers()
         r = requests.get(f"{SUPABASE_URL}/rest/v1/trend_alerts?user_id=eq.{user_id}&pair_key=eq.{pair_key}"
@@ -9371,6 +9373,9 @@ def _napp_strip_html(text):
     return unescape(re.sub(r"<[^>]+>", "", text or "")).strip()
 
 
+NAPP_SIGNAL_USER = -7   # stands in for "a person asked" when the app requests a signal (no Telegram user behind it)
+
+
 def _napp_pair_list():
     try:
         return [cfg["display"] for cfg in PAIR_CONFIG.values() if cfg.get("display")][:12]
@@ -9721,8 +9726,10 @@ async def nexora_app_chat_handler(request):
                 _napp_signal_sem = asyncio.Semaphore(3)
             try:
                 async with _napp_signal_sem:
+                    # 11 Dec 2026: handled as a MANUAL request (same rules as Telegram): never blocked/swapped by "busy" or one-per-day,
+                    # and a pair asked a few minutes ago keeps its direction. -7 is a marker, not a Telegram user.
                     image, direction, text, sdata = await _napp_run_on_main(
-                        build_signal_response(message, user_id=None), 100
+                        build_signal_response(message, user_id=NAPP_SIGNAL_USER), 100
                     )
             except Exception as e:
                 print(f"[NEXORA APP] signal error: {type(e).__name__}: {e}")
@@ -9763,6 +9770,13 @@ async def nexora_app_chat_handler(request):
                     "chart_url": chart_url,
                 })
                 reply = "Here is a setup. Always size your trade to a risk you can afford."
+                try:
+                    _asked_name = (PAIR_CONFIG.get(pair_key) or {}).get("pair_name") if pair_key else None
+                    if _asked_name and sdata.get("pair_name") and _asked_name != sdata.get("pair_name"):
+                        reply = (f"{_napp_clean_label((PAIR_CONFIG[pair_key].get('display') or _asked_name))} has no clean entry right now, "
+                                 "so here is a setup on another pair instead. Always size your trade to a risk you can afford.")
+                except Exception:
+                    pass
                 suggestions = ["Explain the risk", "Another pair", "Any news for this pair?"]
                 counted_signal = True
                 # 11 Dec 2026 (Henry): a signal asked for in the app counts as Full Signal Coverage like a Telegram request:

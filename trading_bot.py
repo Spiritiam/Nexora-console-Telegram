@@ -12391,6 +12391,10 @@ def _exness_is_demo_sync(account_ref):
     try:
         if not _is_exness_ref(account_ref) or _is_pxt_ref(account_ref):
             return None
+        _saved = _napp_state_get(f"exkind_{account_ref}")      # remembered across restarts, so a restart never has to ask Exness again
+        if _saved in ("real", "demo"):
+            _EXNESS_KIND_CACHE[account_ref] = (_saved == "demo")
+            return _EXNESS_KIND_CACHE[account_ref]
         b = _exness_broker_sync(account_ref)
         if not b:
             return None
@@ -12402,6 +12406,7 @@ def _exness_is_demo_sync(account_ref):
             return None
         val = ("demo" in t) or ("trial" in t) or ("contest" in t)
         _EXNESS_KIND_CACHE[account_ref] = val
+        _napp_state_set(f"exkind_{account_ref}", "demo" if val else "real")
         return val
     except Exception:
         return None

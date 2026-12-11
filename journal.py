@@ -403,7 +403,9 @@ def exness_record_sync():
                 continue
             cur = {}
             for p in b.positions_metaapi():
-                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("profit"))}
+                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("profit")),
+                                         "d": ("BUY" if "BUY" in str(p.get("type")).upper() else "SELL"), "v": p.get("volume"),
+                                         "e": p.get("openPrice"), "sl": p.get("stopLoss"), "tp": p.get("takeProfit"), "t": p.get("time")}
             snap = _get(f"exness_open_snapshot?account_id=eq.{acct}&select=positions,updated_at")
             old = (snap[0].get("positions") or {}) if snap else {}
             fresh = False
@@ -411,10 +413,25 @@ def exness_record_sync():
                 t0 = _parse(snap[0].get("updated_at"))
                 fresh = bool(t0) and (now - t0) < timedelta(minutes=15)
             gone = [(pid, v) for pid, v in old.items() if pid not in cur] if fresh else []
+            _bal = None
+            if gone:
+                try:
+                    _bal = b.account_info().get("balance")     # one extra look, only when a trade has just closed
+                except Exception:
+                    _bal = None
             for pid, v in gone:
+                _row = {"user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                        "pnl": round(_num(v.get("p")), 2), "closed_at": _iso(now)}
+                try:                                            # the extra detail: direction, lot size, entry, stop, target, open time, balance after
+                    _row.update({"direction": v.get("d"), "volume": v.get("v"), "entry_price": v.get("e"), "stop_loss": v.get("sl"),
+                                 "take_profit": v.get("tp"), "balance_after": _bal})
+                    _ot = _parse(v.get("t")) if v.get("t") else None
+                    if _ot:
+                        _row["opened_at"] = _iso(_ot)
+                except Exception:
+                    pass
                 _rest("POST", "exness_closed_trades?on_conflict=account_id,position_id",
-                      json={"user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
-                            "pnl": round(_num(v.get("p")), 2), "closed_at": _iso(now)},
+                      json=_row,
                       headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
             rec += len(gone)
             if cur or old or not snap:

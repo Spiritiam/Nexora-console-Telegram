@@ -8668,7 +8668,7 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if tp1 and not has_custom_tp and CLIENT_TP_SPLIT_ENABLED:
                 try:
                     tp1 = float(tp1)
-                    plan = "single_tp1" if volume < 0.02 else "split"
+                    plan = ("single_tp2" if SINGLE_TP2 else "single_tp1") if volume < 0.02 else "split"
                 except Exception:
                     plan = "legacy"
             print(f"[MT5 AUTOTRADE FOLLOW] Attempting to copy signal {signal_id} ({pair_name} {direction}) for user {user_id}, volume={volume}, symbol={resolved_symbol}, plan={plan}")
@@ -8702,6 +8702,8 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                     trade_comment=f"NexoraAI-{signal_id}"
                 )
             MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+            if order_id and plan == "single_tp2":
+                await asyncio.to_thread(_register_single_be, user_id, metaapi_account_id, signal_id, str(order_id), acct_tp, direction)
             if order_id:
                 log_mt5_autotrade_order(user_id, metaapi_account_id, order_id, pair_config["display"], direction)
                 if account.get("bot_choice") == "follow_channel":
@@ -8716,6 +8718,8 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                     tp_txt = f"TP: {tp1}"
                 elif plan == "single_tp1":
                     tp_txt = f"TP: {tp1}"
+                elif plan == "single_tp2":
+                    tp_txt = f"TP: {acct_tp}\nWhen the trade is in profit by the same amount as your stop, the stop moves to break-even."
                 else:
                     tp_txt = f"TP: {acct_tp}"
                 try:
@@ -34817,6 +34821,100 @@ _CBE_PENDING = {}   # order_a -> info
 _CBE_STATE = {"loaded": False}
 
 
+# 11 Dec 2026 (Henry): 0.01-lot copy trades (cannot be split) now aim at TP2. Once the trade is in profit by the same
+# distance as its stop (100% of the stop), the stop moves to break-even (entry + 5% of the stop). SINGLE_TP2=0 restores TP1-only.
+SINGLE_TP2 = os.getenv("SINGLE_TP2", "1") != "0"
+_SBE_PENDING = {}   # position id -> info
+
+
+def _register_single_be(user_id, acct_id, signal_id, order_id, tp2, direction):
+    _SBE_PENDING[order_id] = {"user": str(user_id), "acct": acct_id, "sig": signal_id, "id": order_id, "tp2": tp2, "fails": 0, "gone": 0}
+    try:
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/mt5_split_trades", headers=sb_headers(), json={
+            "user_id": str(user_id), "metaapi_account_id": acct_id, "signal_id": str(signal_id),
+            "order_a": order_id, "order_b": "single", "tp2": tp2, "direction": direction, "be_done": False,
+        }, timeout=10)
+        if r.status_code not in (200, 201):
+            print(f"[SINGLE BREAK-EVEN] could not save record: {r.status_code} {r.text[:120]}")
+    except Exception as e:
+        print(f"[SINGLE BREAK-EVEN] save error: {type(e).__name__}")
+
+
+async def _sbe_process_account(context, acct_id, infos):
+    positions = await _fetch_open_positions(acct_id)
+    if positions is None:
+        return
+    by_id = {str(p.get("id")): p for p in positions if isinstance(p, dict)}
+    for info in infos:
+        oid = info["id"]
+        pos = by_id.get(oid)
+        if not pos:
+            info["gone"] += 1
+            if info["gone"] >= 3:   # closed (target, stop or by hand): nothing left to manage
+                _SBE_PENDING.pop(oid, None)
+                await asyncio.to_thread(_cbe_finish_sync, oid)
+            continue
+        info["gone"] = 0
+        try:
+            open_p = float(pos.get("openPrice")); cur_p = float(pos.get("currentPrice"))
+            sl = float(pos.get("stopLoss"))
+        except Exception:
+            continue
+        is_buy = "BUY" in str(pos.get("type", "")).upper()
+        if (sl >= open_p) if is_buy else (sl <= open_p):   # stop already at or past entry
+            _SBE_PENDING.pop(oid, None)
+            await asyncio.to_thread(_cbe_finish_sync, oid)
+            continue
+        dist = abs(open_p - sl)
+        gain = (cur_p - open_p) if is_buy else (open_p - cur_p)
+        if dist <= 0 or gain < dist:
+            continue
+        decimals = max(_decimals_of(pos.get("openPrice")), _decimals_of(pos.get("stopLoss")), 2)
+        be_price = round(open_p + dist * BE_BUFFER_FRACTION if is_buy else open_p - dist * BE_BUFFER_FRACTION, decimals)
+        payload = {"actionType": "POSITION_MODIFY", "positionId": oid, "stopLoss": be_price}
+        tp_keep = pos.get("takeProfit") or info.get("tp2")
+        if tp_keep:
+            payload["takeProfit"] = tp_keep
+        ok, detail = await _metaapi_trade_action(payload, acct_id)
+        if ok:
+            _SBE_PENDING.pop(oid, None)
+            await asyncio.to_thread(_cbe_finish_sync, oid)
+            print(f"[SINGLE BREAK-EVEN] signal {info['sig']}: stop moved to break-even for {info['user']}.")
+            try:
+                await context.bot.send_message(
+                    chat_id=int(info["user"]),
+                    text=f"🔒 Your trade on signal #{info['sig']} is in profit. Your stop is now at break-even ({be_price}), so this trade can no longer lose.")
+            except Exception as e:
+                print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
+            continue
+        info["fails"] += 1
+        print(f"[SINGLE BREAK-EVEN] signal {info['sig']}: stop move failed ({detail[:100]}), try {info['fails']}")
+        if info["fails"] >= 30:
+            _SBE_PENDING.pop(oid, None)
+
+
+async def manage_single_break_even(context: ContextTypes.DEFAULT_TYPE):
+    if not METAAPI_TOKEN and not _SBE_PENDING:
+        return
+    if not _CBE_STATE["loaded"]:
+        return   # the split job loads saved records (single ones included) first
+    if not _SBE_PENDING:
+        return
+    by_acct = {}
+    for info in list(_SBE_PENDING.values()):
+        by_acct.setdefault(info["acct"], []).append(info)
+    sem = asyncio.Semaphore(6)
+
+    async def one(acct_id, infos):
+        async with sem:
+            try:
+                await _sbe_process_account(context, acct_id, infos)
+            except Exception as e:
+                print(f"[SINGLE BREAK-EVEN] error: {type(e).__name__}")
+
+    await asyncio.gather(*(one(k, v) for k, v in by_acct.items()))
+
+
 def _register_client_split(user_id, acct_id, signal_id, order_a, order_b, tp2, direction):
     _CBE_PENDING[order_a] = {
         "user": str(user_id), "acct": acct_id, "sig": signal_id, "a": order_a, "b": order_b,
@@ -34843,6 +34941,11 @@ def _cbe_load_sync():
             return False
         for row in rows:
             a = str(row["order_a"])
+            if str(row.get("order_b")) == "single":
+                if a not in _SBE_PENDING:
+                    _SBE_PENDING[a] = {"user": str(row["user_id"]), "acct": row["metaapi_account_id"], "sig": row.get("signal_id"),
+                                       "id": a, "tp2": row.get("tp2"), "fails": 0, "gone": 0}
+                continue
             if a not in _CBE_PENDING:
                 _CBE_PENDING[a] = {"user": str(row["user_id"]), "acct": row["metaapi_account_id"],
                                    "sig": row.get("signal_id"), "a": a, "b": str(row["order_b"]),
@@ -44992,6 +45095,7 @@ def main():
         first=45,
         name="client_be_manager"
     )
+    job_queue.run_repeating(manage_single_break_even, interval=10, first=50, name="single_be_manager")
     job_queue.run_repeating(run_aggressive_entry_scan, interval=60, first=50, name="aggressive_entry_scan")
     job_queue.run_repeating(manage_aggressive_positions, interval=5, first=55, name="aggressive_manager")
     job_queue.run_repeating(run_sc_tick, interval=5, first=58, name="aggressive_scalper_straddle")

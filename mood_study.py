@@ -67,7 +67,10 @@ def agg(t, o, h, l, c, secs):
 
 
 # ---------------------------------------------------------------- mood
-def mood_series(H):
+VARIANTS = {"A strict": (0.25, 1.5, 0.25, 4), "B relaxed": (0.18, 1.2, 0.20, 6)}
+
+
+def mood_series(H, er_t, bigk, frac, back):
     """Mood label (0 trending, 1 reversing, 2 choppy) for every closed 1-hour candle. Label is valid from H['ct'][i]."""
     n = len(H["c"])
     c, h, l, t = H["c"], H["h"], H["l"], H["t"]
@@ -93,19 +96,19 @@ def mood_series(H):
         w = slice(i - 23, i + 1)
         hi, lo = h[w].max(), l[w].min()
         rng = hi - lo
-        big = rng >= BIG * adr
+        big = rng >= bigk * adr
         big_arr[i] = big
         rev = False
         if big:
             ih = i - 23 + int(np.argmax(h[w]))
             il = i - 23 + int(np.argmin(l[w]))
             up_impulse = ih > il          # the low came first, then the high
-            last4 = c[i] - c[i - 4]
+            last4 = c[i] - c[i - back]
             against = (-last4 if up_impulse else last4)
-            rev = against >= 0.25 * rng
+            rev = against >= frac * rng
         if rev:
             mood[i] = 1
-        elif er >= ER_T:
+        elif er >= er_t:
             mood[i] = 0
         else:
             mood[i] = 2
@@ -419,8 +422,13 @@ def collect(name, M1, stop_d, t1d, t2d, usd):
     Q = agg(t1, o1, h1, l1, c1, 900)
     H = agg(t1, o1, h1, l1, c1, 3600)
     X4 = agg(t1, o1, h1, l1, c1, 14400)
-    mood, er, big = mood_series(H)
-    log(f"{name}: mood share trending {np.mean(mood == 0) * 100:.0f}%, reversing {np.mean(mood == 1) * 100:.0f}%, choppy {np.mean(mood == 2) * 100:.0f}%")
+    moods = {}
+    for vn, prm in VARIANTS.items():
+        mood, er, big = mood_series(H, *prm)
+        moods[vn] = mood
+        log(f"{name} [{vn}]: mood share trending {np.mean(mood == 0) * 100:.0f}%, reversing {np.mean(mood == 1) * 100:.0f}%, choppy {np.mean(mood == 2) * 100:.0f}%")
+    q = np.nanpercentile(er, [25, 50, 75])
+    log(f"{name}: efficiency ratio quartiles {q[0]:.2f} / {q[1]:.2f} / {q[2]:.2f}")
     sigs = {}
     try:
         for k, v in sig_bank(Q).items():
@@ -448,7 +456,7 @@ def collect(name, M1, stop_d, t1d, t2d, usd):
                 continue
             last = ts
             j = int(np.searchsorted(hc, ts, side="right")) - 1
-            if j < 0 or j >= len(mood) or np.isnan(er[j]):
+            if j < 0 or j >= len(hc) or np.isnan(er[j]):
                 continue
             i0 = int(np.searchsorted(t1, ts))
             if i0 >= len(t1) - 31:
@@ -457,20 +465,21 @@ def collect(name, M1, stop_d, t1d, t2d, usd):
             r = sim((o1, h1, l1, c1), i0, d, entry, stop_d, t1d, t2d)
             if r is None:
                 continue
-            rows.append((sname, int(mood[j]), r[0], r[1] * usd, ts, name))
+            rows.append((sname, {vn: int(m[j]) for vn, m in moods.items()}, r[0], r[1] * usd, ts, name))
     # mood by day for the sanity check against what we saw (last 8 days)
-    days = {}
-    for j in range(len(mood)):
-        if np.isnan(er[j]):
-            continue
-        days.setdefault(int(H["t"][j] // 86400), []).append(int(mood[j]))
+    days = {vn: {} for vn in moods}
+    for vn, m in moods.items():
+        for j in range(len(m)):
+            if np.isnan(er[j]):
+                continue
+            days[vn].setdefault(int(H["t"][j] // 86400), []).append(int(m[j]))
     return rows, days, t_end
 
 
-def table(rows, mood_i, min_n=15, since=None):
+def table(rows, mood_i, vn, since=None):
     by = {}
     for s, m, code, usd, ts, nm in rows:
-        if m != mood_i:
+        if m[vn] != mood_i:
             continue
         by.setdefault(s, []).append((code, usd, ts))
     out = []
@@ -487,11 +496,11 @@ def table(rows, mood_i, min_n=15, since=None):
     return out
 
 
-def fmt(rows, title, since):
+def fmt(rows, title, since, vn):
     lines = [title, "(won = hit the first target; big = hit the second target; lost = stop first; $ per trade on 0.01 lot after spread; last 30d = same, newest month only)", ""]
     for mi, mn in enumerate(MOODS):
         lines.append(f"== {mn.upper()} market ==")
-        tb = table(rows, mi, since=since)
+        tb = table(rows, mi, vn, since=since)
         if not tb:
             lines.append("  no trades")
         for s, n, won, big, lost, per, rper in tb:
@@ -545,22 +554,37 @@ def main():
         send("Mood study: no data, nothing tested.")
         return
     since = t_end - 30 * 86400
-    # 1) sanity: mood by day, last 8 days
-    lines = ["Mood by day (share of the day's hours), last 8 days", ""]
-    for nm, days in perday.items():
-        lines.append(nm)
-        for d in sorted(days)[-8:]:
-            v = days[d]
-            t, rv, ch = (np.mean(np.array(v) == k) * 100 for k in range(3))
-            from datetime import datetime, timezone
-            lines.append(f"  {datetime.fromtimestamp(d * 86400, timezone.utc):%a %d %b}: trending {t:.0f}%, reversing {rv:.0f}%, choppy {ch:.0f}%")
-        lines.append("")
-    send("\n".join(lines))
-    # 2) all three markets together
-    send(fmt(allrows, f"MOOD TEST, gold + Bitcoin + US oil together, ~{DAYS} days", since))
-    # 3) each market alone
+    saved = []
+    from datetime import datetime, timezone
+
+    def out(msg):
+        saved.append(msg)
+        send(msg)
+
+    for vn in VARIANTS:
+        lines = [f"Mood label '{vn}' (efficiency {VARIANTS[vn][0]}, big move {VARIANTS[vn][1]}x, turn-back {VARIANTS[vn][2]} over {VARIANTS[vn][3]}h). Share of each day's hours, last 8 days", ""]
+        for nm, dv in perday.items():
+            lines.append(nm)
+            for d in sorted(dv[vn])[-8:]:
+                v = np.array(dv[vn][d])
+                t, rv, ch = (np.mean(v == k) * 100 for k in range(3))
+                lines.append(f"  {datetime.fromtimestamp(d * 86400, timezone.utc):%a %d %b}: trending {t:.0f}%, reversing {rv:.0f}%, choppy {ch:.0f}%")
+            lines.append("")
+        out("\n".join(lines))
+        out(fmt(allrows, f"MOOD TEST [{vn}], gold + Bitcoin + US oil together, ~{DAYS} days", since, vn))
     for nm in perday:
-        send(fmt([r for r in allrows if r[5] == nm], f"MOOD TEST, {nm} only", since))
+        out(fmt([r for r in allrows if r[5] == nm], f"MOOD TEST [B relaxed], {nm} only", since, "B relaxed"))
+    # keep a copy where I can read it
+    try:
+        url, key = os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY")
+        h = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json",
+             "Prefer": "resolution=merge-duplicates,return=minimal"}
+        for i, m in enumerate(saved):
+            requests.post(f"{url}/rest/v1/app_push_state?on_conflict=key", headers=h, timeout=15,
+                          json={"key": f"mood_res_{i:02d}", "value": m, "updated_at": datetime.utcnow().isoformat() + "Z"})
+        log(f"saved {len(saved)} result blocks")
+    except Exception as e:
+        log(f"could not save results: {type(e).__name__}")
 
 
 if __name__ == "__main__":

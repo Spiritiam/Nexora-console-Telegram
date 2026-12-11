@@ -25752,6 +25752,16 @@ async def journal_exness_tick(context):
         print(f"[JOURNAL] exness tick error {type(e).__name__}: {str(e)[:100]}")
 
 
+async def journal_ledger_tick(context):
+    """Every 2 minutes: exact final results for recently closed trades, and the once-a-day balance record (see journal.ledger_exact_sync)."""
+    import journal
+    try:
+        await asyncio.to_thread(journal.ledger_exact_sync)
+        await asyncio.to_thread(journal.balance_daily_sync)
+    except Exception as e:
+        print(f"[LEDGER] tick error {type(e).__name__}: {str(e)[:100]}")
+
+
 def _toppers_deriv_balance_sync(uid):
     """Live USD balance of a live Deriv account for the Top Performers board (None = demo, not connected or Deriv busy)."""
     loop = _main_loop
@@ -45577,6 +45587,13 @@ def main():
         )
     except Exception as _je:
         print(f"[JOURNAL] could not schedule exness watcher: {type(_je).__name__}: {_je}")
+    try:
+        job_queue.run_repeating(
+            journal_ledger_tick, interval=120, first=150, name="journal_ledger",
+            job_kwargs={"max_instances": 1, "coalesce": True, "misfire_grace_time": 120},
+        )
+    except Exception as _je:
+        print(f"[LEDGER] could not schedule ledger job: {type(_je).__name__}: {_je}")
 
     # Trading journal: ONE recap message per user per day (see journal.py).
     try:

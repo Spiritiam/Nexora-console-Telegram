@@ -348,11 +348,169 @@ def pxt_fills_sync(days=3, compare=False):
     return lines
 
 
+def _led_post(row, merge=True):
+    """One row into trade_ledger (our own full record of every trade: entry, stop, target, balances, result). Never raises."""
+    try:
+        row = {k: v for k, v in row.items() if v is not None}
+        pref = "resolution=merge-duplicates,return=minimal" if merge else "resolution=ignore-duplicates,return=minimal"
+        _rest("POST", "trade_ledger?on_conflict=account_id,position_id", json=row, headers={"Prefer": pref, "Content-Type": "application/json"})
+    except Exception as e:
+        print(f"[LEDGER] write error {type(e).__name__}: {str(e)[:80]}")
+
+
+def _led_open_ids(broker):
+    """{account_id: {position ids we logged as open}} or None if the read failed (then nothing is closed by guess this round)."""
+    try:
+        out = {}
+        for x in _get(f"trade_ledger?broker=eq.{broker}&status=eq.OPEN&select=account_id,position_id&limit=5000"):
+            out.setdefault(str(x["account_id"]), set()).add(str(x["position_id"]))
+        return out
+    except Exception as e:
+        print(f"[LEDGER] open read error {type(e).__name__}: {str(e)[:80]}")
+        return None
+
+
+_raw_deal_logged = [False]
+
+
+def _exness_position_detail(b, position_id):
+    """From Exness deal history (one position): final result incl. commission and swap, plus entry details when the deals carry them."""
+    now = datetime.now(timezone.utc)
+    from urllib.parse import urlencode
+    q = urlencode({"from": (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   "to": (now + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 200})
+    code, d = b._call("GET", f"/v1/history/accounts/{b.account_id}/deals?{q}")
+    if code != 200:
+        return None
+    deals = [x for x in (d.get("items") or d.get("deals") or []) if str(x.get("position_id")) == str(position_id)]
+    if not any(str(x.get("type")).lower() == "close" for x in deals):
+        return None
+    if not _raw_deal_logged[0] and deals:
+        _raw_deal_logged[0] = True
+        import json as _j
+        print("[LEDGER] RAW deal " + _j.dumps(deals[0], separators=(",", ":"))[:500], flush=True)
+    total = sum(_num(x.get(k), 0.0) for x in deals for k in ("profit", "commission", "swap"))
+    out = {"pnl": round(total, 2)}
+    op = [x for x in deals if str(x.get("type")).lower() in ("open", "in")]
+    if op:
+        o = op[0]
+        for k_out, ks in (("direction", ("side", "direction", "order_type", "action")), ("entry_price", ("price", "open_price")),
+                          ("volume", ("volume", "lots", "quantity"))):
+            for k in ks:
+                v = o.get(k)
+                if v is not None:
+                    if k_out == "direction":
+                        v = "BUY" if "BUY" in str(v).upper() else ("SELL" if "SELL" in str(v).upper() else None)
+                    else:
+                        v = _num(v, None)
+                    if v is not None:
+                        out[k_out] = v
+                        break
+        _t = _parse(o.get("time") or o.get("execution_time") or o.get("created_at"))
+        if _t:
+            out["opened_at"] = _iso(_t)
+    return out
+
+
+def ledger_exact_sync(max_rows=6):
+    """Every ~2 min: swaps the last seen result of recently closed trades for the broker's exact final one (result + commission + swap),
+    and fills entry details the watcher missed. Exness may refuse (busy): the trade keeps its last seen result and is tried again later."""
+    now = datetime.now(timezone.utc)
+    try:
+        rows = _get("trade_ledger?status=eq.CLOSED&pnl_exact=eq.false&exact_tries=lt.12&closed_at=gte." + _iso(now - timedelta(days=14))
+                    + "&select=id,broker,user_id,account_id,position_id,symbol,closed_at,exact_tries&order=closed_at.desc&limit=80")
+    except Exception as e:
+        print(f"[LEDGER] exact read error {type(e).__name__}: {str(e)[:80]}")
+        return
+    done = ok = 0
+    pxt_cache = {}
+    for x in rows:
+        if done >= max_rows:
+            break
+        tries = int(x.get("exact_tries") or 0)
+        t = _parse(x.get("closed_at"))
+        if t and (now - t).total_seconds() < min(tries, 10) * 240:
+            continue
+        done += 1
+        acct, pid, br = str(x["account_id"]), str(x["position_id"]), x["broker"]
+        det = None
+        try:
+            if br == "exness":
+                b = _d["broker"]("exness:" + acct)
+                det = _exness_position_detail(b, pid) if b else None
+            elif br == "pxt":
+                if acct not in pxt_cache:
+                    b = _d["broker"]("pxt:" + acct)
+                    frm = int((now - timedelta(days=14)).timestamp() * 1000)
+                    pxt_cache[acct] = b.order_history(from_ms=frm, to_ms=int(now.timestamp() * 1000) + 60000, max_rows=1500) if b else []
+                tot, hit = 0.0, False
+                for o in pxt_cache[acct]:
+                    if str(o.get("positionId") or o.get("position_id") or o.get("posId")) == pid and o.get("rpl") is not None:
+                        tot += _num(o.get("rpl"), 0.0) - abs(_num(o.get("fee"), 0.0))
+                        hit = True
+                det = {"pnl": round(tot, 2)} if hit else None
+        except Exception:
+            det = None
+        if det is None:
+            _rest("PATCH", f"trade_ledger?id=eq.{x['id']}", json={"exact_tries": tries + 1}, headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
+            time.sleep(0.4)
+            continue
+        ok += 1
+        patch = dict(det)
+        patch.update({"pnl_exact": True})
+        _rest("PATCH", f"trade_ledger?id=eq.{x['id']}", json=patch, headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
+        legacy = "exness_closed_trades" if br == "exness" else "pxt_closed_trades"
+        _rest("POST", f"{legacy}?on_conflict=account_id,position_id",
+              json={"user_id": str(x["user_id"]), "account_id": acct, "position_id": pid, "symbol": x.get("symbol"),
+                    "pnl": det["pnl"], "closed_at": x["closed_at"]},
+              headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+        _rest("PATCH", f"acct_trade_results?order_id=eq.{pid}&acct_ref=eq.{br}:{acct}&profit=is.null", json={"profit": det["pnl"]},
+              headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
+        time.sleep(0.4)
+    if done:
+        print(f"[LEDGER] exact results: tried {done}, filled {ok}", flush=True)
+
+
+def balance_daily_sync(max_accts=10):
+    """Once a day per active Forex account (Lagos day): saves the balance and equity, so account size is our own record too."""
+    day = (datetime.now(timezone.utc) + timedelta(hours=1)).strftime("%Y-%m-%d")
+    try:
+        accts = _get("mt5_auto_trade_accounts?is_active=eq.true&select=user_id,metaapi_account_id&limit=1000")
+        have = {str(x["account_id"]) for x in _get(f"account_balance_daily?day=eq.{day}&select=account_id&limit=3000")}
+    except Exception as e:
+        print(f"[LEDGER] balance read error {type(e).__name__}: {str(e)[:80]}")
+        return
+    n = 0
+    for a in accts:
+        ref = str(a.get("metaapi_account_id") or "")
+        if not (ref.startswith("exness:") or ref.startswith("pxt:")):
+            continue
+        acct = ref.split(":", 1)[1]
+        if acct in have:
+            continue
+        if n >= max_accts:
+            break
+        n += 1
+        try:
+            b = _d["broker"](ref)
+            info = b.account_info() if b else None
+            if not info or info.get("balance") is None:
+                continue
+            _rest("POST", "account_balance_daily?on_conflict=account_id,day",
+                  json={"account_id": acct, "day": day, "broker": ref.split(":", 1)[0], "user_id": str(a["user_id"]),
+                        "balance": info.get("balance"), "equity": info.get("equity")},
+                  headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
+        except Exception:
+            pass
+        time.sleep(0.4)
+
+
 def pxt_record_sync():
     """Every minute: remember the user's open PrimeXBT positions; when one has gone, store it as a closed trade
     with its last seen result. Read-only toward PrimeXBT (one positions call per account)."""
     try:
         rows = _get("pxt_api_accounts?select=user_id,account_id&limit=500")
+        led = _led_open_ids("pxt")
     except Exception as e:
         print(f"[JOURNAL] pxt record: accounts read error {type(e).__name__}: {str(e)[:100]}")
         return
@@ -364,18 +522,45 @@ def pxt_record_sync():
                 continue
             cur = {}
             for p in b._positions_raw():
-                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("upl"))}
+                cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("upl")),
+                                         "d": str(p.get("side") or "").upper(), "v": p.get("qty"), "e": p.get("openPrice"),
+                                         "sl": p.get("stopLossPrice"), "tp": p.get("takeProfitPrice"), "t": p.get("openTime")}
             snap = _get(f"pxt_open_snapshot?account_id=eq.{acct}&select=positions")
             old = (snap[0].get("positions") or {}) if snap else None
+            _lids = led.get(acct, set()) if led is not None else None
+            _bo = None
+            for pid in [x for x in cur if _lids is not None and x not in _lids]:     # ledger: every new trade at its entry
+                v = cur[pid]
+                try:
+                    _ot = datetime.fromtimestamp(int(v["t"]) / 1000 if int(v["t"]) > 1e11 else int(v["t"]), timezone.utc) if v.get("t") else None
+                except Exception:
+                    _ot = None
+                if _bo is None and _ot and (datetime.now(timezone.utc) - _ot) < timedelta(minutes=5):
+                    try:
+                        _bo = b.account_info().get("balance")
+                    except Exception:
+                        _bo = None
+                _led_post({"broker": "pxt", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                           "direction": v.get("d"), "volume": _num(v.get("v"), None), "entry_price": _num(v.get("e"), None),
+                           "stop_loss": _num(v.get("sl"), None), "take_profit": _num(v.get("tp"), None), "status": "OPEN",
+                           "opened_at": _iso(_ot) if _ot else None, "balance_open": (_bo if _ot and (datetime.now(timezone.utc) - _ot) < timedelta(minutes=5) else None)}, merge=False)
+            _seen_gone = set()
             if old:
                 gone = [(pid, v) for pid, v in old.items() if pid not in cur]
                 for pid, v in gone:
+                    _seen_gone.add(pid)
+                    _led_post({"broker": "pxt", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                               "status": "CLOSED", "closed_at": _iso(datetime.now(timezone.utc)), "pnl": round(_num(v.get("p")), 2),
+                               "direction": v.get("d"), "volume": _num(v.get("v"), None), "entry_price": _num(v.get("e"), None)})
                     _rest("POST", "pxt_closed_trades?on_conflict=account_id,position_id",
                           json={"user_id": str(r["user_id"]), "account_id": acct, "position_id": pid,
                                 "symbol": v.get("s"), "pnl": round(_num(v.get("p")), 2), "closed_at": _iso(datetime.now(timezone.utc))},
                           headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
                 if gone:
                     print(f"[JOURNAL] pxt recorded {len(gone)} closed trade(s) for {r['user_id']}")
+            for pid in [x for x in (_lids or set()) if x not in cur and x not in _seen_gone]:      # went while we were not looking
+                _led_post({"broker": "pxt", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid,
+                           "status": "CLOSED", "closed_at": _iso(datetime.now(timezone.utc))})
             _rest("POST", "pxt_open_snapshot?on_conflict=account_id",
                   json={"account_id": acct, "positions": cur, "updated_at": _iso(datetime.now(timezone.utc))},
                   headers={"Prefer": "resolution=merge-duplicates,return=minimal", "Content-Type": "application/json"})
@@ -388,12 +573,13 @@ def exness_record_sync():
     last seen result (exness_closed_trades). Read-only: it only asks Exness for open positions, never for history, so Exness's
     history limit does not apply. Does not touch the auto-trade code. A position is only recorded when the previous look was recent."""
     try:
-        rows = _get("mt5_auto_trade_accounts?is_active=eq.true&metaapi_account_id=like.exness:*&select=user_id,metaapi_account_id&limit=1000")
+        rows = _get("mt5_auto_trade_accounts?is_active=eq.true&metaapi_account_id=like.exness:*&select=user_id,metaapi_account_id,bot_choice&limit=1000")
     except Exception as e:
         print(f"[JOURNAL] exness record: accounts read error {type(e).__name__}: {str(e)[:100]}")
         return
     now = datetime.now(timezone.utc)
     saw = rec = bad = 0
+    led = _led_open_ids("exness")
     for r in rows:
         ref = str(r.get("metaapi_account_id") or "")
         acct = ref.split(":", 1)[-1]
@@ -413,8 +599,24 @@ def exness_record_sync():
                 t0 = _parse(snap[0].get("updated_at"))
                 fresh = bool(t0) and (now - t0) < timedelta(minutes=15)
             gone = [(pid, v) for pid, v in old.items() if pid not in cur] if fresh else []
+            _lids = led.get(acct, set()) if led is not None else None
+            _newp = [pid for pid in cur if _lids is not None and pid not in _lids]
+            _missed = [pid for pid in (_lids or set()) if pid not in cur and pid not in {g[0] for g in gone}]
             _bal = None
-            if gone:
+            if _newp:                                           # ledger: log every new trade at its entry (direction, lot, entry, stop, target, balance)
+                try:
+                    _bo = b.account_info().get("balance")
+                except Exception:
+                    _bo = None
+                for pid in _newp:
+                    v = cur[pid]
+                    _ot = _parse(v.get("t")) if v.get("t") else None
+                    _led_post({"broker": "exness", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                               "direction": v.get("d"), "volume": v.get("v"), "entry_price": v.get("e"), "stop_loss": v.get("sl"),
+                               "take_profit": v.get("tp"), "bot_choice": r.get("bot_choice"), "status": "OPEN",
+                               "opened_at": _iso(_ot) if _ot else None,
+                               "balance_open": (_bo if (_ot and (now - _ot) < timedelta(minutes=5)) else None)}, merge=False)
+            if gone or _missed:
                 try:
                     _bal = b.account_info().get("balance")     # one extra look, only when a trade has just closed
                 except Exception:
@@ -433,7 +635,15 @@ def exness_record_sync():
                 _rest("POST", "exness_closed_trades?on_conflict=account_id,position_id",
                       json=_row,
                       headers={"Prefer": "resolution=ignore-duplicates,return=minimal", "Content-Type": "application/json"})
-            rec += len(gone)
+            for pid, v in gone:                                 # ledger: closed (last seen result for now, the exact one is filled in by ledger_exact_sync)
+                _led_post({"broker": "exness", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid, "symbol": v.get("s"),
+                           "status": "CLOSED", "closed_at": _iso(now), "pnl": round(_num(v.get("p")), 2), "balance_after": _bal,
+                           "direction": v.get("d"), "volume": v.get("v"), "entry_price": v.get("e"), "stop_loss": v.get("sl"),
+                           "take_profit": v.get("tp"), "bot_choice": r.get("bot_choice")})
+            for pid in _missed:                                 # went while we were not looking: closed now, result unknown until the exact one is read
+                _led_post({"broker": "exness", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid,
+                           "status": "CLOSED", "closed_at": _iso(now), "balance_after": _bal})
+            rec += len(gone) + len(_missed)
             if cur or old or not snap:
                 _rest("POST", "exness_open_snapshot?on_conflict=account_id",
                       json={"account_id": acct, "positions": cur, "updated_at": _iso(now)},

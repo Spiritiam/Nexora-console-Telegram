@@ -241,7 +241,7 @@ def _pxt_data(now):
     since = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, off = [], 0
     while True:
-        part = _get(f"pxt_closed_trades?closed_at=gte.{since}&select=user_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
+        part = _get(f"trade_ledger?broker=eq.pxt&status=eq.CLOSED&pnl=not.is.null&closed_at=gte.{since}&select=user_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
         rows += part
         if len(part) < 1000 or off > 50000:
             break
@@ -375,16 +375,18 @@ def _fill_exness_watched(best, now, store):
     since90 = (now - timedelta(days=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows, off = [], 0
     while True:
-        part = _get(f"exness_closed_trades?closed_at=gte.{since90}&select=user_id,account_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
+        part = _get(f"trade_ledger?broker=eq.exness&status=eq.CLOSED&pnl=not.is.null&closed_at=gte.{since90}&select=user_id,account_id,pnl,closed_at&order=closed_at.asc&limit=1000&offset={off}")
         rows += part
         if len(part) < 1000 or off > 50000:
             break
         off += 1000
     per = {}
+    watch_start = None
     for x in rows:
         try:
             t = datetime.fromisoformat(str(x["closed_at"]).replace("Z", "+00:00"))
             per.setdefault(str(x["account_id"]), {"uid": str(x["user_id"]), "tr": []})["tr"].append((_ep(t), _num(x["pnl"])))
+            watch_start = _ep(t) if watch_start is None else min(watch_start, _ep(t))
         except Exception:
             continue
     try:                                           # accounts the owner knows the starting balance of: profit = balance now - that start (periods that cover the whole time since it started)
@@ -462,6 +464,16 @@ def _fill_exness_watched(best, now, store):
                 shown = st.get("bal") is not None and (now - datetime.fromisoformat(st["at"])) <= timedelta(hours=60)
             except Exception:
                 shown = False
+            if watch_start is not None and since >= watch_start - 3600:
+                # our own full record (trade_ledger) covers this whole period: it comes first, the broker's history is not needed
+                win = [x for x in e["tr"] if x[0] >= since]
+                if win:
+                    had = best["forex"][key].pop(str(e["uid"]), None)
+                    sb = _anchored_start("fx", e["uid"], st.get("bal"), since, e["tr"], st.get("dp") or [], 0.0)
+                    _add(best, "forex", key, e["uid"], sum(x[1] for x in win), len(win), sum(1 for x in win if x[1] > 0), sb, bot, "Exness")
+                    if had is None:
+                        _stat(("forex", key), e["uid"], len(win), sum(1 for x in win if x[1] > 0))
+                continue
             if shown and (st.get("ex") or (st.get("from") or 10**12) <= since + 86400):
                 # broker history covers this period in full, but only up to the last time Exness answered (it often refuses for hours):
                 # add what our own records saw close after that, so today's trades are never missing

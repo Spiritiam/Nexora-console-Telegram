@@ -19040,7 +19040,7 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
             _ik, _dr = _ctx.get("index_key"), _ctx.get("direction")
             if _ik and _dr in ("BUY", "SELL"):
                 _DSIG_LAST["t"] = time.time()   # any generated Deriv signal (manual or scheduled) restarts the quiet timer
-            if _ik and _dr in ("BUY", "SELL") and not DERIV_M_ENTRY:
+            if _ik and _dr in ("BUY", "SELL"):   # 11 Dec 2026 (Henry): manual and scheduled signals feed the bots as well as the manipulation entries
                 _DSIG[_ik] = (time.time(), _dr)
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
     except Exception:

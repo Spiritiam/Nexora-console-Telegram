@@ -1236,6 +1236,17 @@ PXT_REF_PREFIX = "pxt:"      # PrimeXBT API accounts ride the same broker-API fl
 _EXNESS_BROKERS = {}
 
 
+def _pxt_pair_ok(account_ref, pair_name):
+    """False when this is a PrimeXBT account and PrimeXBT does not offer the market (US30, USTEC): nothing to place, nothing to tell the user."""
+    if not _is_pxt_ref(account_ref):
+        return True
+    try:
+        import pxt_api as _pa
+        return str(pair_name).upper() in _pa.PXT_SYMBOLS
+    except Exception:
+        return True
+
+
 def _is_pxt_ref(account_ref):
     return str(account_ref or "").startswith(PXT_REF_PREFIX)
 
@@ -1735,6 +1746,9 @@ async def resolve_client_symbol_map(metaapi_account_id):
     return symbol_map
 
 
+_SYMBOL_MAP_RECHECK = set()
+
+
 async def get_client_symbol_map(account):
     """
     Returns this account's real symbol_map, building and persisting it
@@ -1745,7 +1759,22 @@ async def get_client_symbol_map(account):
     multiple signals in one scan cycle only pays for this fetch once.
     """
     if account.get("symbol_map"):
-        return account["symbol_map"]
+        _sm = account["symbol_map"]
+        _ref = str(account.get("metaapi_account_id"))
+        if (("NAS100" not in _sm or "US30" not in _sm) and _ref not in _SYMBOL_MAP_RECHECK and _is_exness_ref(_ref) and not _is_pxt_ref(_ref)):
+            # 11 Dec 2026: maps saved before US30 / USTEC were added had no entry for them, so orders used the wrong name (USTECm). Look again once.
+            _SYMBOL_MAP_RECHECK.add(_ref)
+            try:
+                _new = await resolve_client_symbol_map(_ref)
+                if _new:
+                    _sm = {**_sm, **_new}
+                    account["symbol_map"] = _sm
+                    await asyncio.to_thread(lambda: requests.patch(
+                        f"{SUPABASE_URL}/rest/v1/mt5_auto_trade_accounts?user_id=eq.{account['user_id']}",
+                        headers=sb_headers(), json={"symbol_map": _sm}, timeout=10))
+            except Exception as _e:
+                print(f"[SYMBOL MAP] recheck failed for {account.get('user_id')}: {_e}")
+        return _sm
 
     symbol_map = await resolve_client_symbol_map(account["metaapi_account_id"])
     account["symbol_map"] = symbol_map  # cache on the in-memory dict for the rest of this scan cycle
@@ -1820,6 +1849,8 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
     every 6 hours (a burst of manual signals must not spam them)."""
     reason = (_LAST_TRADE_FAIL.pop(str(account_ref), "") or "").upper()
     _pxt = _is_pxt_ref(account_ref)
+    if _pxt and "NOT AVAILABLE ON THIS PRIMEXBT" in reason:
+        return  # PrimeXBT does not offer this market: nothing wrong, nothing to tell the user
     _broker = "PrimeXBT" if _pxt else "Exness"
     if _pxt and ("NOT_PERMITTED" in reason or "NEEDS 'TRADE'" in reason):
         kind = "pxtperm"
@@ -1852,21 +1883,19 @@ async def notify_trade_not_opened(bot, user_id, account_ref, display):
         kind = "other"
         text = (
             "⚠️ <b>Trade not opened</b>\n\n"
-            f"The {display} signal was not placed on your account this time.\n\n"
-            "Nothing is wrong with your account. Your money is safe. "
-            "The bot will trade the next signal for you as normal.\n\n"
-            "If you keep seeing this message on other signals too, please contact support and we will help you."
+            f"<b>What happened:</b> The {display} trade could not open on your PrimeXBT account this time. "
+            "This can happen for a moment when PrimeXBT is busy.\n\n"
+            "Your money is safe and nothing is wrong with your account. The bot will take the next signal for you.\n\n"
+            "If you see this on many signals in a row, please contact support."
         )
     else:
         kind = "other"
         text = (
             "⚠️ <b>Trade not opened</b>\n\n"
-            f"The {display} signal was not placed on your account this time.\n\n"
-            "<b>Why?</b> Sometimes Exness pauses trading on a market for a short time (oil is the most common one). "
-            "While it is paused, no trade can open on any account.\n\n"
-            "Nothing is wrong with your account. Your money is safe. "
-            "The bot will trade the next signal for you as normal.\n\n"
-            "If you keep seeing this message on other signals too, please contact support and we will help you."
+            f"<b>What happened:</b> The {display} trade could not open on your Exness account this time. "
+            "This can happen for a moment when Exness is busy or that market is paused.\n\n"
+            "Your money is safe and nothing is wrong with your account. The bot will take the next signal for you.\n\n"
+            "If you see this on many signals in a row, please contact support."
         )
     key = (str(user_id), kind)
     now = time.time()
@@ -7981,6 +8010,8 @@ async def _sc_signal_for(account, pair_key, peek=False):
         name = PAIR_CONFIG[pair_key].get("pair_name")
         if str(name).upper() in NO_AUTO_TRADE_PAIRS:
             return None  # Aggressive Scalper / Account Flip never open trades on this pair
+        if not _pxt_pair_ok(account.get("metaapi_account_id"), name):
+            return None  # PrimeXBT has no such market
         _m4x_ok = SC_M4X and not SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr")
         if account.get("_m4x_only"):
             # an extra market ticked only for the 4-hour manipulation while another market has a trade: no posted signals here
@@ -8576,6 +8607,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair
+            if not _pxt_pair_ok(metaapi_account_id, pair_name):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # PrimeXBT does not offer this market (US30 / USTEC): skip quietly, no notice
 
             symbol_map = await get_client_symbol_map(account)
             resolved_symbol = resolve_trade_symbol(symbol_map, pair_config)

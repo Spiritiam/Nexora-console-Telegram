@@ -442,15 +442,19 @@ class ExnessBroker(ExnessClient):
         names = self.instrument_names()
         upper = {n.upper(): n for n in names}
         out = {}
+        aliases = {"NAS100": ["USTEC"]}   # Exness calls the US Tech index USTEC
         for base in pair_names:
-            b = base.upper()
-            if b in upper:
-                out[base] = upper[b]
-                continue
-            hit = next((upper[b + s.upper()] for s in known_suffixes if (b + s.upper()) in upper), None)
-            if not hit:
-                cands = [n for n in names if n.upper().startswith(b) and len(n) - len(b) <= 5]
-                hit = min(cands, key=len) if cands else None
+            hit = None
+            for b in [base.upper()] + aliases.get(base.upper(), []):
+                if b in upper:
+                    hit = upper[b]
+                    break
+                hit = next((upper[b + s.upper()] for s in known_suffixes if (b + s.upper()) in upper), None)
+                if not hit:
+                    cands = [n for n in names if n.upper().startswith(b) and len(n) - len(b) <= 5]
+                    hit = min(cands, key=len) if cands else None
+                if hit:
+                    break
             if hit:
                 out[base] = hit
         return out

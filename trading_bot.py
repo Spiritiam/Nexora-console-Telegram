@@ -40954,7 +40954,7 @@ async def get_all_known_user_ids():
     # App users get no Telegram broadcasts.
     return {u for u in user_ids if not _is_app_synth(u)}
 
-async def _run_broadcast(bot, message_text, admin_chat_id, button_label=None, destination="exness", photo_file_ids=None):
+async def _run_broadcast(bot, message_text, admin_chat_id, button_label=None, destination="exness", photo_file_ids=None, btn2_label=None, btn2_url=None):
     user_ids = await get_all_known_user_ids()
     total = len(user_ids)
     print(f"[BROADCAST] Starting send to {total} users")
@@ -40977,9 +40977,10 @@ async def _run_broadcast(bot, message_text, admin_chat_id, button_label=None, de
             if destination == "nexora"
             else f"https://t.me/{BOT_USERNAME}?start=goto_{destination}"
         )
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton(button_label, url=button_url)
-        ]])
+        _rows = [[InlineKeyboardButton(button_label, url=button_url)]]
+        if btn2_label and btn2_url:
+            _rows.append([InlineKeyboardButton(btn2_label, url=btn2_url)])
+        markup = InlineKeyboardMarkup(_rows)
 
     # Per explicit instruction: two genuinely different paths now,
     # picked automatically based on whether an explicit button was
@@ -42837,8 +42838,19 @@ def parse_broadcast_button_syntax(message_text):
         "newscalendar": "newscalendar",
     }
 
+    btn2_label = None
+    btn2_url = None
     for line in lines:
         stripped = line.strip()
+        if stripped.lower().startswith("button2:"):
+            btn2_label = stripped[len("button2:"):].strip()
+            continue
+        if stripped.lower().startswith("link2:"):
+            raw2 = stripped[len("link2:"):].strip()
+            if raw2.lower() == "app":
+                raw2 = os.getenv("SITE_URL", "https://spiritfxtradingacademy.com").rstrip("/") + "/app"
+            btn2_url = raw2 if raw2.lower().startswith("http") else None
+            continue
         if stripped.lower().startswith("button:"):
             button_label = stripped[len("button:"):].strip()
             skip_next_link_check = True
@@ -42849,7 +42861,9 @@ def parse_broadcast_button_syntax(message_text):
             continue
         message_lines.append(line)
 
-    return "\n".join(message_lines).strip(), button_label, destination
+    if not (btn2_label and btn2_url):
+        btn2_label = btn2_url = None
+    return "\n".join(message_lines).strip(), button_label, destination, btn2_label, btn2_url
 
 
 async def _handle_broadcast_request(update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str, photo_file_ids=None):
@@ -42891,7 +42905,7 @@ async def _handle_broadcast_request(update: Update, context: ContextTypes.DEFAUL
         )
         return
 
-    message_text, button_label, destination = parse_broadcast_button_syntax(message_text)
+    message_text, button_label, destination, btn2_label, btn2_url = parse_broadcast_button_syntax(message_text)
 
     user_count = len(await get_all_known_user_ids())
     await update.effective_message.reply_text(
@@ -42901,7 +42915,7 @@ async def _handle_broadcast_request(update: Update, context: ContextTypes.DEFAUL
     )
 
     asyncio.create_task(
-        _run_broadcast(context.bot, message_text, update.effective_chat.id, button_label, destination, photo_file_ids)
+        _run_broadcast(context.bot, message_text, update.effective_chat.id, button_label, destination, photo_file_ids, btn2_label, btn2_url)
     )
 
 
@@ -42944,7 +42958,7 @@ async def _handle_broadcastchannels_request(update: Update, context: ContextType
         )
         return
 
-    message_text, button_label, destination = parse_broadcast_button_syntax(message_text)
+    message_text, button_label, destination, btn2_label, btn2_url = parse_broadcast_button_syntax(message_text)
 
     markup = None
     if button_label:
@@ -42953,9 +42967,10 @@ async def _handle_broadcastchannels_request(update: Update, context: ContextType
             if destination == "nexora"
             else f"https://t.me/{BOT_USERNAME}?start=goto_{destination}"
         )
-        markup = InlineKeyboardMarkup([[
-            InlineKeyboardButton(button_label, url=button_url)
-        ]])
+        _rows = [[InlineKeyboardButton(button_label, url=button_url)]]
+        if btn2_label and btn2_url:
+            _rows.append([InlineKeyboardButton(btn2_label, url=btn2_url)])
+        markup = InlineKeyboardMarkup(_rows)
 
     # Per explicit instruction: two genuinely different paths now,
     # picked automatically based on whether a button is present -

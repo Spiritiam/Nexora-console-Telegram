@@ -18189,6 +18189,10 @@ DSC_EXTRA_CONFIG = {
 # and the Aggressive Scalper takes NEW entries only on them (DSC_AGGR_EXTRA_ONLY=0 puts it back on the Volatility indices as well).
 DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom300,boom500,boom1000,crash300,crash500,crash1000")
 DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
+# Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
+# Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
+BC_TRAIL_START = float(os.getenv("BC_TRAIL_START", "2.5"))
+BC_TRAIL_GAP = float(os.getenv("BC_TRAIL_GAP", "0.5"))
 DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
 
@@ -22152,7 +22156,8 @@ async def _dsc_tick_one_inner(context, account):
                     return
             else:
                 st["peak"] = max(st.get("peak", 0.0), total)
-                if st["peak"] >= risk * mode["activate_mult"]:
+                _act, _trl = (BC_TRAIL_START, BC_TRAIL_GAP) if index_key in DSC_EXTRA_CONFIG else (mode["activate_mult"], mode["trail_mult"])
+                if st["peak"] >= risk * _act:
                     st["trailed"] = True
                     # Show it on Deriv's chart too: pull the red stop-loss line right up next to the entry
                     # (Deriv only allows a stop loss as a loss amount, so the profit trail stays in the bot).
@@ -22171,7 +22176,7 @@ async def _dsc_tick_one_inner(context, account):
                     # stop level = peak - trail, but never below break-even
                     # lock a small profit (10% of risk) so a slow check can't turn a winner into a loss
                     _n = len(st["cids"]) if mode.get("entry") == "sr" else 1
-                    floor = max(risk * 0.1 * _n, st["peak"] - risk * mode["trail_mult"] * _n)
+                    floor = max(risk * 0.1 * _n, st["peak"] - risk * _trl * _n)
                     if mode.get("entry") == "sr":
                         floor = max(floor, st.get("floor_hi", 0.0))   # never loosens when a layer is added
                         st["floor_hi"] = floor

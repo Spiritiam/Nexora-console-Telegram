@@ -19955,6 +19955,20 @@ async def run_dsc_bc_fallback(context):
                 _BC_LAST["t"] = now
                 print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {e['direction']} via the 5-minute 25/50/100 EMA bounce - Aggressive Scalper can take it", flush=True)
                 return
+        # last step (Henry, 12 Dec): nothing fresh above -> go with the 1-hour trend (price above its 50 EMA = BUY, below = SELL), so there is always an entry
+        for k in keys:
+            rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], 3600, 120, int(now))
+            cl = [r["close"] for r in sorted((rows or []), key=lambda r: int(r["time"])) if int(r["time"]) + 3600 <= now + 1]
+            if len(cl) < 60:
+                continue
+            ema = sum(cl[:50]) / 50.0
+            for x in cl[50:]:
+                ema = x * (2 / 51.0) + ema * (1 - 2 / 51.0)
+            d = "BUY" if cl[-1] > ema else "SELL"
+            _DSIG[k] = (now, d)
+            _BC_LAST["t"] = now
+            print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {d} via the 1-hour trend - Aggressive Scalper can take it", flush=True)
+            return
     except Exception as ex:
         print(f"[BC EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 

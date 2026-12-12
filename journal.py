@@ -517,6 +517,9 @@ def _exness_position_detail(b, position_id, closed_at=None):
     return out
 
 
+_BAD_KEY_ACCTS = {}   # account_id -> time until which exact-profit lookups are skipped (broker says the API key is invalid)
+
+
 def ledger_exact_sync(max_rows=5):
     """Every ~2 min: swaps the last seen result of recently closed trades for the broker's exact final one (result + commission + swap),
     and fills entry details the watcher missed. Exness may refuse (busy): the trade keeps its last seen result and is tried again later."""
@@ -538,6 +541,8 @@ def ledger_exact_sync(max_rows=5):
         t = _parse(x.get("closed_at"))
         if t and (now - t).total_seconds() < min(tries, 10) * 240:
             continue
+        if _BAD_KEY_ACCTS.get(str(x["account_id"]), 0) > time.time():
+            continue                                                   # revoked key: skip this account for a while so it does not use up the round
         done += 1
         acct, pid, br = str(x["account_id"]), str(x["position_id"]), x["broker"]
         det = None
@@ -562,6 +567,8 @@ def ledger_exact_sync(max_rows=5):
                 det = {"pnl": round(tot, 2)} if hit else None
         except Exception as _ex:
             print(f"[LEDGER] exact lookup error {br} {acct}: {type(_ex).__name__}: {str(_ex)[:120]}", flush=True)
+            if "AUTH_INVALID_API_KEY" in str(_ex) or "Invalid api_key" in str(_ex):
+                _BAD_KEY_ACCTS[acct] = time.time() + 6 * 3600
             det = None
         if det is None:
             _rest("PATCH", f"trade_ledger?id=eq.{x['id']}", json={"exact_tries": tries + 1}, headers={"Prefer": "return=minimal", "Content-Type": "application/json"})

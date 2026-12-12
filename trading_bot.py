@@ -22184,6 +22184,23 @@ async def _dsc_tick_auto(context, a):
             break
 
 
+async def run_deriv_dead_token_seed(context):
+    """12 Dec 2026: Deriv links already known to be expired (token_invalid_notified) are marked dead for 30 min, so a restart does not
+    re-check every one of them with a lookup that can only answer 401. User-facing checks and relinking are not affected."""
+    try:
+        accts = await asyncio.to_thread(get_all_deriv_accounts_with_token)
+        n = 0
+        for a in accts:
+            tk = a.get("api_token")
+            if tk and a.get("token_invalid_notified") and tk != DERIV_SERVICE_TOKEN and _DERIV_DEAD_TOKENS.get(tk, 0) < time.time() + 600:
+                _DERIV_DEAD_TOKENS[tk] = time.time() + 1800
+                n += 1
+        if n:
+            print(f"[DERIV] {n} expired Deriv link(s) skipped without a new lookup", flush=True)
+    except Exception as e:
+        print(f"[DERIV] dead-token seed failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+
+
 async def run_dsc_tick(context: ContextTypes.DEFAULT_TYPE):
     """Every 10s: arm/trigger the Deriv straddle and trail running trades."""
     try:
@@ -45748,6 +45765,7 @@ def main():
     job_queue.run_repeating(manage_aggressive_positions, interval=5, first=55, name="aggressive_manager")
     job_queue.run_repeating(run_sc_tick, interval=5, first=58, name="aggressive_scalper_straddle")
     job_queue.run_repeating(run_bad_key_notify, interval=60, first=75, name="exness_bad_key_notify")
+    job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")

@@ -18168,6 +18168,34 @@ AUTO_COPY_EXCLUDED_INDICES = set()
 DERIV_AUTOTRADE_PAIRS = [k for k in SYNTHETIC_CONFIG if k not in AUTO_COPY_EXCLUDED_INDICES]
 DERIV_PAIR_OPTS = ["auto"]
 
+# 12 Dec 2026 (Henry): Boom, Crash and Jump indices for the Deriv Aggressive Scalper ONLY (not Account Flip, not signals, not the Volatility list above).
+# Kept apart from SYNTHETIC_CONFIG on purpose so nothing that loops over the Volatility indices changes. An index only goes live after the startup check
+# (run_dsc_extra_probe) has seen Deriv quote a multiplier trade on it; that check also sets the lowest multiplier Deriv accepts. DSC_EXTRA=0 switches all of them off.
+DSC_EXTRA = os.getenv("DSC_EXTRA", "1") == "1"
+DSC_EXTRA_CONFIG = {
+    "boom300": {"symbol": "BOOM300N", "display": "Boom 300 Index", "default_multiplier": 100},
+    "boom500": {"symbol": "BOOM500", "display": "Boom 500 Index", "default_multiplier": 100},
+    "boom1000": {"symbol": "BOOM1000", "display": "Boom 1000 Index", "default_multiplier": 100},
+    "crash300": {"symbol": "CRASH300N", "display": "Crash 300 Index", "default_multiplier": 100},
+    "crash500": {"symbol": "CRASH500", "display": "Crash 500 Index", "default_multiplier": 100},
+    "crash1000": {"symbol": "CRASH1000", "display": "Crash 1000 Index", "default_multiplier": 100},
+    "jump10": {"symbol": "JD10", "display": "Jump 10 Index", "default_multiplier": 100},
+    "jump25": {"symbol": "JD25", "display": "Jump 25 Index", "default_multiplier": 100},
+    "jump50": {"symbol": "JD50", "display": "Jump 50 Index", "default_multiplier": 100},
+    "jump75": {"symbol": "JD75", "display": "Jump 75 Index", "default_multiplier": 100},
+    "jump100": {"symbol": "JD100", "display": "Jump 100 Index", "default_multiplier": 100},
+}
+_DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
+
+
+def _dsc_cfg_any(index_key):
+    """Config of a Volatility index, or of a confirmed Boom/Crash/Jump index (None if neither)."""
+    if index_key in SYNTHETIC_CONFIG:
+        return SYNTHETIC_CONFIG[index_key]
+    if index_key in _DSC_EXTRA_OK:
+        return DSC_EXTRA_CONFIG.get(index_key)
+    return None
+
 
 def deriv_pair_display(pair_key):
     return AUTO_LABEL if pair_key == "auto" else SYNTHETIC_CONFIG[pair_key]["display"]
@@ -19672,6 +19700,9 @@ DERIV_FROM_SIGNALS = os.getenv("DERIV_FROM_SIGNALS", "1") == "1"
 # DERIV_M_ENTRY=0 goes back to the posted Deriv signals.
 DERIV_M_ENTRY = os.getenv("DERIV_M_ENTRY", "1") == "1"
 DERIV_M_CFG = {"r10": (1800, "session"), "r25": (1800, "session"), "r50": (14400, "bot4h"), "r75": (1800, "session"), "r100": (1800, "session")}
+if DSC_EXTRA:      # Boom / Crash / Jump (Aggressive Scalper only): the 30-minute manipulation entry, same hours as most Volatility indices; not yet tested on them
+    for _k in DSC_EXTRA_CONFIG:
+        DERIV_M_CFG[_k] = (1800, "session")
 _DERIV_M_CACHE = {}
 
 
@@ -19737,14 +19768,16 @@ async def _deriv_m_refresh(index_key):
     """Looks at the last two closed candles of this index's chosen timeframe; a fresh manipulation becomes _DSIG[index] = (candle close time, direction)."""
     if not DERIV_M_ENTRY or index_key not in DERIV_M_CFG:
         return
+    if index_key in DSC_EXTRA_CONFIG and index_key not in _DSC_EXTRA_OK:
+        return
     last = _DERIV_M_CACHE.get(index_key, 0)
-    if time.time() - last < 20:
+    if time.time() - last < (20 if index_key in SYNTHETIC_CONFIG else 90):
         return
     _DERIV_M_CACHE[index_key] = time.time()
     secs, kind = DERIV_M_CFG[index_key]
     try:
         now = time.time()
-        rows = await deriv_get_historical_candles(SYNTHETIC_CONFIG[index_key]["symbol"], secs, 8, int(now))
+        rows = await deriv_get_historical_candles(_dsc_cfg_any(index_key)["symbol"], secs, 8, int(now))
         cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []) if int(r["time"]) + secs <= now + 1)
         if len(cs) < 2:
             return
@@ -19773,7 +19806,9 @@ _DERIV_M_TASKS = set()
 
 def _deriv_m_kick(index_key):
     """Starts _deriv_m_refresh for this index in the background (at most one at a time, and only when its 20-second gate is open)."""
-    if index_key in _DERIV_M_PENDING or time.time() - _DERIV_M_CACHE.get(index_key, 0) < 20:
+    if index_key in _DERIV_M_PENDING or time.time() - _DERIV_M_CACHE.get(index_key, 0) < (20 if index_key in SYNTHETIC_CONFIG else 90):
+        return
+    if index_key in DSC_EXTRA_CONFIG and index_key not in _DSC_EXTRA_OK:
         return
 
     async def _go():
@@ -19808,7 +19843,7 @@ async def run_deriv_ema_fallback(context):
         if not DERIV_EMA_FALLBACK:
             return
         now = time.time()
-        last = max([_DSIG_LAST["t"]] + [v[0] for v in _DSIG.values()])
+        last = max([_DSIG_LAST["t"]] + [v[0] for _k2, v in _DSIG.items() if _k2 in SYNTHETIC_CONFIG])   # Boom/Crash/Jump entries do not count as a Volatility entry
         if now - last < DERIV_EMA_QUIET_S:
             return
         import random
@@ -21880,7 +21915,7 @@ async def _dsc_tick_one_inner(context, account):
     mode = DSC_MODES[account["deriv_bot_choice"]]
     key = (user_id, index_key)
     try:
-        config = SYNTHETIC_CONFIG[index_key]
+        config = SYNTHETIC_CONFIG[index_key] if index_key in SYNTHETIC_CONFIG else DSC_EXTRA_CONFIG[index_key]
         symbol = config["symbol"]
         stake = float(account["deriv_bot_stake"])
         risk = float(account["deriv_bot_risk"]) if account.get("deriv_bot_risk") else float(DEFAULT_RISK)
@@ -22156,15 +22191,17 @@ async def _dsc_auto_targets(a):
     """Auto accounts: stay on the index with a live trade; otherwise fire the first index showing an
     EMA bounce on the last closed 5-minute bar. One trade at a time."""
     uid, mode = str(a["user_id"]), a["deriv_bot_choice"]
-    for p in DERIV_AUTOTRADE_PAIRS:
+    # Boom / Crash / Jump (confirmed ones only) are for the Aggressive Scalper alone; Account Flip keeps the Volatility indices
+    pairs = list(DERIV_AUTOTRADE_PAIRS) + ([k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK] if (DSC_EXTRA and mode == "aggressive") else [])
+    for p in pairs:
         st = _DSC["st"].get((uid, p))
         if st and st.get("mode") == mode and st.get("phase") == "open":
             return [p]
     if uid not in _DSC_AUTO_ADOPTED:     # after a restart: let the normal code adopt any live contract
         _DSC_AUTO_ADOPTED.add(uid)
-        return list(DERIV_AUTOTRADE_PAIRS)
+        return list(pairs)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
-        for p in DERIV_AUTOTRADE_PAIRS:
+        for p in pairs:
             _deriv_m_kick(p)
             _s = _DSIG.get(p)
             if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
@@ -22185,6 +22222,54 @@ async def _dsc_tick_auto(context, a):
         await _dsc_tick_one(context, dict(a, deriv_pair_choice=p))
         if (_DSC["st"].get((uid, p)) or {}).get("phase") == "open":
             break
+
+
+async def run_dsc_extra_probe(context=None):
+    """12 Dec 2026: asks Deriv (quote only, no trade, no money) whether each Boom / Crash / Jump index accepts a multiplier trade, and which multiplier is the lowest it allows.
+    Only the ones that answer yes are used by the Aggressive Scalper. Runs at start and every 6 hours."""
+    if not DSC_EXTRA or not DERIV_SERVICE_TOKEN:
+        return
+    try:
+        data = await deriv_get_options_accounts(DERIV_SERVICE_TOKEN)
+        lst = (data or {}).get("data")
+        if not isinstance(lst, list):
+            lst = (data or {}).get("accounts")
+        if not lst:
+            print("[DSC EXTRA] check skipped: Deriv account list not available", flush=True)
+            return
+        acct = lst[0].get("account_id") or lst[0].get("loginid") or lst[0].get("id")
+        cur = lst[0].get("currency") or "USD"
+        ws_url = await deriv_get_otp_url(DERIV_SERVICE_TOKEN, acct)
+        if not ws_url:
+            print("[DSC EXTRA] check skipped: no connection", flush=True)
+            return
+        ok, no = [], []
+        async with websockets.connect(ws_url, open_timeout=10, close_timeout=5) as ws:
+            for k, cfg in DSC_EXTRA_CONFIG.items():
+                req = {"proposal": 1, "amount": 5, "basis": "stake", "contract_type": "MULTUP", "currency": cur,
+                       "multiplier": 7, "underlying_symbol": cfg["symbol"]}
+                await ws.send(json.dumps(req))
+                r = json.loads(await asyncio.wait_for(ws.recv(), 12))
+                if "error" in r:
+                    err = r["error"].get("message", "")
+                    m = re.search(r"Accepts\s+([\d,\s]+)", err)
+                    vals = [int(v) for v in m.group(1).split(",") if v.strip().isdigit()] if (m and "multiplier" in err.lower()) else []
+                    if vals:
+                        cfg["default_multiplier"] = min(vals)
+                        _DSC_EXTRA_OK.add(k)
+                        ok.append(f"{k}=x{min(vals)}")
+                    else:
+                        _DSC_EXTRA_OK.discard(k)
+                        no.append(f"{k} ({err[:60]})")
+                else:
+                    cfg["default_multiplier"] = 7
+                    _DSC_EXTRA_OK.add(k)
+                    ok.append(f"{k}=x7")
+        print(f"[DSC EXTRA] Deriv accepts multiplier trades on: {', '.join(ok) or 'none'}", flush=True)
+        if no:
+            print(f"[DSC EXTRA] NOT used (Deriv did not accept): {'; '.join(no)}", flush=True)
+    except Exception as e:
+        print(f"[DSC EXTRA] check failed: {type(e).__name__}: {str(e)[:100]}", flush=True)
 
 
 async def run_deriv_dead_token_seed(context):
@@ -45828,6 +45913,7 @@ def main():
     job_queue.run_repeating(run_sc_tick, interval=5, first=58, name="aggressive_scalper_straddle")
     job_queue.run_repeating(run_bad_key_notify, interval=60, first=75, name="exness_bad_key_notify")
     job_queue.run_repeating(run_deriv_dead_link_notify, interval=600, first=200, name="deriv_dead_link_notify")
+    job_queue.run_repeating(run_dsc_extra_probe, interval=21600, first=25, name="dsc_extra_probe")   # Boom / Crash / Jump: ask Deriv which accept multiplier trades
     job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")

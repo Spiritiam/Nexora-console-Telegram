@@ -21997,6 +21997,15 @@ def _dsc_open_rows_sync(user_id, symbol):
         return None
 
 
+def _dsc_open_symbols_sync(user_id):
+    try:
+        url = f"{SUPABASE_URL}/rest/v1/auto_copy_trades?user_id=eq.{user_id}&status=eq.OPEN&select=symbol"
+        rows = requests.get(url, headers=sb_headers(), timeout=10).json()
+        return {r["symbol"] for r in rows} if isinstance(rows, list) else set()
+    except Exception:
+        return set()
+
+
 async def _dsc_tick_one(context, account):
     """One check per user at a time (two overlapping checks opened two trades)."""
     lock_key = (str(account["user_id"]), account.get("deriv_pair_choice"))
@@ -22198,6 +22207,9 @@ async def _dsc_tick_one_inner(context, account):
                     print(f"[DSC] ➕ layer {len(st['cids'])}/{mode['max_layers']} {index_key} user={user_id}")
             return
 
+        # Trial (Henry, 12 Dec): the Aggressive Scalper opens NEW trades only on Boom / Crash. Trades already open on any index were looked after above.
+        if mode is DSC_MODES["aggressive"] and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY and index_key not in DSC_EXTRA_CONFIG:
+            return
         # ---- stop conditions -------------------------------------------
         if account.get("trading_paused"):
             return
@@ -22371,7 +22383,10 @@ async def _dsc_auto_targets(a):
             return [p]
     if uid not in _DSC_AUTO_ADOPTED:     # after a restart: let the normal code adopt any live contract
         _DSC_AUTO_ADOPTED.add(uid)
-        return list(pairs)
+        # the index that already has a live trade goes first, so no second trade is opened on another index before it is picked up
+        _open_syms = await asyncio.to_thread(_dsc_open_symbols_sync, uid)
+        _sym_of = {k: (SYNTHETIC_CONFIG.get(k) or DSC_EXTRA_CONFIG.get(k))["symbol"] for k in pairs if (SYNTHETIC_CONFIG.get(k) or DSC_EXTRA_CONFIG.get(k))}
+        return sorted(pairs, key=lambda k: 0 if _sym_of.get(k) in _open_syms else 1)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
         # trial: the Aggressive Scalper takes new entries only on Boom / Crash (trades already open on any index are still looked after above)
         _new_pairs = [k for k in pairs if k in DSC_EXTRA_CONFIG] if (mode == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY) else pairs

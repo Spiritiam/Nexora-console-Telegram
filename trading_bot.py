@@ -40945,13 +40945,12 @@ async def _post_synthetic_signal_for_index(bot, index_key):
                 photo=signal_image_id,
                 caption=signal_message,
                 parse_mode=ParseMode.HTML,
+                # 12 Dec (Henry): scheduled Deriv signals carry just two buttons, side by side
                 reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton(
                         "🎯 Trade This Signal",
                         url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{signal_key}"
-                    )
-                ], [
-                    InlineKeyboardButton("Get More Signals", url=f"https://t.me/{BOT_USERNAME}?start=channelcta"),
+                    ),
                     InlineKeyboardButton("Get Signal App", url=SIGNAL_APP_URL)
                 ]])
             )

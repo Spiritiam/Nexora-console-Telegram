@@ -697,15 +697,15 @@ def exness_record_sync():
         print(f"[JOURNAL] exness record: accounts read error {type(e).__name__}: {str(e)[:100]}")
         return
     now = datetime.now(timezone.utc)
-    saw = rec = bad = 0
     led = _led_open_ids("exness")
-    for r in rows:
+    def _one(r):
+        out = [0, 0, 0]          # looked at, busy, recorded
         ref = str(r.get("metaapi_account_id") or "")
         acct = ref.split(":", 1)[-1]
         try:
             b = _d["broker"](ref)
             if b is None:
-                continue
+                return out
             cur = {}
             for p in b.positions_metaapi():
                 cur[str(p.get("id"))] = {"s": str(p.get("symbol") or "")[:14], "p": _num(p.get("profit")),
@@ -762,7 +762,7 @@ def exness_record_sync():
             for pid in _missed:                                 # went while we were not looking: closed now, result unknown until the exact one is read
                 _led_post({"broker": "exness", "user_id": str(r["user_id"]), "account_id": acct, "position_id": pid,
                            "status": "CLOSED", "closed_at": _iso(now), "balance_after": _bal})
-            rec += len(gone) + len(_missed)
+            out[2] += len(gone) + len(_missed)
             if cur or old or not snap:
                 _rest("POST", "exness_open_snapshot?on_conflict=account_id",
                       json={"account_id": acct, "positions": cur, "updated_at": _iso(now)},
@@ -770,10 +770,15 @@ def exness_record_sync():
             else:
                 _rest("PATCH", f"exness_open_snapshot?account_id=eq.{acct}", json={"updated_at": _iso(now)},
                       headers={"Prefer": "return=minimal", "Content-Type": "application/json"})
-            saw += 1
+            out[0] += 1
         except Exception:
-            bad += 1                      # Exness busy or refused: leave the last snapshot as it is, nothing is recorded wrongly
-        time.sleep(0.25)
+            out[1] += 1                      # Exness busy or refused: leave the last snapshot as it is, nothing is recorded wrongly
+        return out
+
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=4) as ex:       # 73 accounts one by one took longer than the minute, so a few run side by side
+        res = list(ex.map(_one, rows))
+    saw = sum(x[0] for x in res); bad = sum(x[1] for x in res); rec = sum(x[2] for x in res)
     if rec or bad > saw:
         print(f"[JOURNAL] exness watcher: looked at {saw} account(s), {bad} busy, recorded {rec} closed trade(s)")
 

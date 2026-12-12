@@ -19793,7 +19793,7 @@ def _deriv_m_kick(index_key):
 # then it waits another quiet period. Their stops, break-even, trailing and layers are untouched. DERIV_EMA_FALLBACK=0 switches it off.
 DERIV_EMA_FALLBACK = os.getenv("DERIV_EMA_FALLBACK", "1") == "1"
 DERIV_EMA_QUIET_S = int(os.getenv("DERIV_EMA_QUIET_MIN", "30")) * 60
-_DSIG_LAST = {"t": time.time()}   # last time any Deriv signal was generated (a restart counts as "just now")
+_DSIG_LAST = {"t": time.time() - DERIV_EMA_QUIET_S + 120}   # last time any Deriv signal was generated; after a restart the quiet-time backup starts looking within about 2 minutes instead of waiting the full 30
 _DEMA_USED = {}
 
 

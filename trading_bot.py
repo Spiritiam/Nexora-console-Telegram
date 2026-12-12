@@ -19675,6 +19675,64 @@ DERIV_M_CFG = {"r10": (1800, "session"), "r25": (1800, "session"), "r50": (14400
 _DERIV_M_CACHE = {}
 
 
+# 12 Dec 2026 (Henry): the trending / reversing / choppy mood, same detector and same ideas as the Forex signals, for the Deriv Aggressive Scalper and Account Flip only.
+# reversing: sell the bounce / buy the dip, then failed breakout, then pivot reversal; choppy: range edge, failed breakout, pivot reversal, first structure break; trending: nothing changes.
+# DERIV_BOT_MOOD=0 switches it off (back to the plain manipulation entry and fallback).
+DERIV_BOT_MOOD = os.getenv("DERIV_BOT_MOOD", "1") == "1"
+_DMOOD_CACHE = {}
+
+
+async def _deriv_mood(index_key):
+    """(mood, idea, impulse) for a Deriv index. idea is {"name","label","direction"} or None. Cached for 15 minutes."""
+    if not DERIV_BOT_MOOD or index_key not in SYNTHETIC_CONFIG:
+        return "unknown", None, 0
+    slot = int(time.time() // 900)
+    hit = _DMOOD_CACHE.get(index_key)
+    if hit and hit[0] == slot:
+        return hit[1], hit[2], hit[3]
+    mood, idea, imp = "unknown", None, 0
+    try:
+        import mood_router
+        sym = SYNTHETIC_CONFIG[index_key]["symbol"]
+        c1h, c15 = await asyncio.gather(
+            get_cached_synthetic_candles(index_key, sym, "1h", 3600, 400),
+            get_cached_synthetic_candles(index_key, sym, "15m", 900, 300), return_exceptions=True)
+        c1h = None if isinstance(c1h, Exception) else c1h
+        c15 = None if isinstance(c15, Exception) else c15
+        if c1h and c15:
+            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
+            try:
+                imp = mood_router.mood(mood_router._clean(c1h, 3600))[1]
+            except Exception:
+                imp = 0
+            if mood == "choppy":
+                try:
+                    c5 = await get_cached_synthetic_candles(index_key, sym, "5m", 300, 300)
+                    re_ = await asyncio.to_thread(_range_edge_dir, c5) if c5 and len(c5) > 120 else None
+                except Exception:
+                    re_ = None
+                if re_:
+                    lb = f"Range edge at {re_[1]}"
+                    idea = {"name": "range_edge", "family": "reversal", "direction": re_[0], "label": lb, "agree_labels": [lb]}
+                    note = f"{lb} {re_[0]}"
+            print(f"[DERIV MOOD] {index_key}: {mood}" + (f" -> {note}" if note else ""), flush=True)
+    except Exception as e:
+        print(f"[DERIV MOOD] {index_key} skipped: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    _DMOOD_CACHE[index_key] = (slot, mood, idea, imp)
+    return mood, idea, imp
+
+
+async def _deriv_mood_entry(index_key, d):
+    """The manipulation entry d (BUY/SELL) after the mood rules, same as the Forex router: reversing -> a reversal idea replaces it, otherwise an entry
+    in the direction of the big move is blocked; choppy -> a structure/range idea replaces it, otherwise it stays. Returns (direction or None, note)."""
+    mood, idea, imp = await _deriv_mood(index_key)
+    if mood in ("reversing", "choppy") and idea and idea.get("direction") in ("BUY", "SELL"):
+        return idea["direction"], f"{mood}: {idea['label']}"
+    if mood == "reversing" and imp and ((imp > 0 and d == "BUY") or (imp < 0 and d == "SELL")):
+        return None, "reversing: entry in the direction of the big move blocked"
+    return d, mood
+
+
 async def _deriv_m_refresh(index_key):
     """Looks at the last two closed candles of this index's chosen timeframe; a fresh manipulation becomes _DSIG[index] = (candle close time, direction)."""
     if not DERIV_M_ENTRY or index_key not in DERIV_M_CFG:
@@ -19697,6 +19755,11 @@ async def _deriv_m_refresh(index_key):
         if (kind == "bot4h" and hr not in (8, 12, 16)) or (kind == "session" and not (8 <= hr < 20)):
             return
         d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+        if d and DERIV_BOT_MOOD:
+            _d2, _why = await _deriv_mood_entry(index_key, d)
+            if _d2 != d:
+                print(f"[DERIV MOOD] {index_key}: manipulation {d} -> {_d2 or 'blocked'} ({_why})", flush=True)
+            d = _d2
         if d and (_DSIG.get(index_key) or (0, None))[0] != t + secs:
             _DSIG[index_key] = (t + secs, d)
             print(f"[DERIV M] {index_key} {d} on the closed {secs // 60}-minute candle - Aggressive Scalper / Account Flip can take it", flush=True)
@@ -19714,6 +19777,12 @@ _DEMA_USED = {}
 
 
 async def run_deriv_ema_fallback(context):
+    """Quiet-time entry for the Deriv Aggressive Scalper and Account Flip (12 Dec 2026, Henry). After DERIV_EMA_QUIET_MIN minutes with no Deriv entry, one is given in this order,
+    each step looking at all five indices before the next:
+      0) reversing / choppy index with its mood idea (bounce, failed breakout, pivot reversal, range edge, structure break)
+      1) 4-hour manipulation (latest one, trending or unknown indices)
+      2) 5-minute 25/50/100 EMA bounce
+      3) ML model alone (the index with the best edge), so there is always an entry."""
     try:
         if not DERIV_EMA_FALLBACK:
             return
@@ -19724,14 +19793,48 @@ async def run_deriv_ema_fallback(context):
         import random
         keys = list(DERIV_AUTOTRADE_PAIRS)
         random.shuffle(keys)
-        for k in keys:
+        mo = {k: await _deriv_mood(k) for k in keys}
+
+        def _give(k, direction, why, marker):
+            _DEMA_USED[(k, why.split(" ")[0])] = marker
+            _DSIG[k] = (now, direction)
+            _DSIG_LAST["t"] = now
+            print(f"[DERIV EMA] no Deriv entry for {int((now - last) // 60)} min: {k} {direction} via {why} - Aggressive Scalper / Account Flip can take it", flush=True)
+
+        if DERIV_BOT_MOOD:
+            for k in keys:                                     # 0) mood idea
+                m, idea, _i = mo[k]
+                if m in ("reversing", "choppy") and idea and idea.get("direction") in ("BUY", "SELL"):
+                    mk = (idea["name"], int(now // 900))
+                    if _DEMA_USED.get((k, "mood")) != mk:
+                        _give(k, idea["direction"], f"mood ({m}: {idea['label']})", mk)
+                        return
+            for k in keys:                                     # 1) 4-hour manipulation
+                if mo[k][0] in ("reversing", "choppy"):
+                    continue
+                g = await _zone_gate_deriv(k)
+                d4 = (g or {}).get("m4_alone")
+                if d4 in ("BUY", "SELL"):
+                    mk = (d4, int(now // 14400))
+                    if _DEMA_USED.get((k, "4-hour")) != mk:
+                        _give(k, d4, "4-hour manipulation", mk)
+                        return
+        for k in keys:                                         # 2) EMA bounce
             e = await _ema5_deriv(k, SYNTHETIC_CONFIG[k])
             if e and e.get("direction") and e.get("bar_t") != _DEMA_USED.get(k):
                 _DEMA_USED[k] = e["bar_t"]
                 _DSIG[k] = (now, e["direction"])
                 _DSIG_LAST["t"] = now
-                print(f"[DERIV EMA] no Deriv signal for {int((now - last) // 60)} min: {k} {e['direction']} on the 5-minute 25/50/100 EMA bounce - Aggressive Scalper / Account Flip can take it", flush=True)
+                print(f"[DERIV EMA] no Deriv entry for {int((now - last) // 60)} min: {k} {e['direction']} via the 5-minute 25/50/100 EMA bounce - Aggressive Scalper / Account Flip can take it", flush=True)
                 return
+        if DERIV_BOT_MOOD:                                     # 3) ML alone, best edge
+            best = None
+            for k in keys:
+                g = await _zone_gate_deriv(k)
+                if g and g.get("side") in ("BUY", "SELL") and (best is None or g.get("ev", -9) > best[0]):
+                    best = (g.get("ev", -9), k, g["side"])
+            if best:
+                _give(best[1], best[2], "ML model alone", int(now // 1800))
     except Exception as ex:
         print(f"[DERIV EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 

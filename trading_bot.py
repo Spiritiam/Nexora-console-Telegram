@@ -21625,7 +21625,8 @@ DSC_CFG = {
 # Scalper 15/20/10/10 pips -> 0.75 / 0.5 (break-even) / trail 1.0 behind peak.
 # Flip Fast 25/15/15/8 pips -> 1.67 / 1.0 / trail 0.53 behind peak, +1.0 per added trade.
 DSC_MODES = {
-    "aggressive": {"pending_mult": 0.75, "activate_mult": 0.5, "trail_mult": 0.15,
+    "aggressive": {"pending_mult": 0.75, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 125% of risk in profit, locks 100% of risk, then follows 25% of risk behind the peak
+                   
                    "max_layers": 1, "add_mult": 1.0, "label": "🐆 Aggressive Scalper"},
     "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.0, "trail_mult": 0.53,
                   "max_layers": 5, "add_mult": 1.0, "label": "⚡ Account Flip (Fast)"},

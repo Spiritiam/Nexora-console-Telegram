@@ -18192,7 +18192,7 @@ DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "a
 # Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
 # Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
 BC_TRAIL_START = float(os.getenv("BC_TRAIL_START", "1.0"))
-BC_TRAIL_GAP = float(os.getenv("BC_TRAIL_GAP", "0.5"))
+BC_TRAIL_GAP = float(os.getenv("BC_TRAIL_GAP", "0.25"))
 DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
 

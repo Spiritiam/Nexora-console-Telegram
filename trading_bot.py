@@ -14438,7 +14438,7 @@ def _napp_broker_label(cid):
 def _napp_push_split_for(cid, text):
     title, body = _napp_push_split(text)
     lab = _napp_broker_label(cid)
-    if lab and not title.lower().startswith(lab.lower()):
+    if lab and lab.lower() not in title.lower():   # 12 Dec: the broker may already be named in the title (e.g. "🔒 Exness · XAUUSD")
         title = f"{lab} · {title}"[:80]
     return title, body
 
@@ -22150,7 +22150,7 @@ async def _dsc_tick_one_inner(context, account):
             _cids = [str(r["contract_id"]) for r in rows if r.get("contract_id")]
             if _cids and st["phase"] != "open":
                 st.update({"phase": "open", "cids": _cids, "dir": rows[0].get("direction") or "BUY",
-                           "peak": 0.0, "trailed": False, "last_layer_profit": 0.0})
+                           "peak": 0.0, "trailed": False, "be_sent": False, "last_layer_profit": 0.0})
                 print(f"[DSC] picked up {len(_cids)} open trade(s) on {index_key} after restart")
 
         # ---- running trade(s): break-even then trail by profit pullback ---
@@ -22194,7 +22194,7 @@ async def _dsc_tick_one_inner(context, account):
                         await asyncio.to_thread(mark_auto_copy_trade_closed, _cid, total / max(1, len(st["cids"])))
                     except Exception:
                         pass
-                st.update({"phase": "arm", "cids": [], "trailed": False, "peak": 0.0, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
+                st.update({"phase": "arm", "cids": [], "trailed": False, "be_sent": False, "peak": 0.0, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
                 return
             if mode["max_layers"] > 1:
                 # Account Flip: first trade and every extra trade trail separately
@@ -22235,6 +22235,15 @@ async def _dsc_tick_one_inner(context, account):
                             await deriv_sell_contract(token, cid)
                         print(f"[DSC] trailing close {index_key} user={user_id} profit={total:.2f} peak={st['peak']:.2f}")
                         return
+            # 12 Dec 2026 (Henry): tell the user (Telegram and app push) once, when the trade's stop is first locked in profit; names the broker and the market
+            if st.get("trailed") and not st.get("be_sent"):
+                st["be_sent"] = True
+                try:
+                    await context.bot.send_message(
+                        chat_id=int(user_id),
+                        text=f"🔒 Deriv · {config['display']} {str(st.get('dir') or '').lower()}\nYour trade is in profit. Its stop is now locked in profit, so it can no longer lose.")
+                except Exception as _e:
+                    print(f"[DSC] could not send the stop-locked message: {type(_e).__name__}")
             # add another trade while the move runs (Account Flip Fast)
             if (mode["max_layers"] > 1 and len(st["cids"]) < mode["max_layers"] and st.get("trailed") and not _pm[st["cids"][0]][1]
                     and total - st.get("last_layer_profit", 0.0) >= risk * mode["add_mult"] * (len(st["cids"]) if mode.get("entry") == "sr" else 1)
@@ -22380,7 +22389,7 @@ async def _dsc_tick_one_inner(context, account):
             return
         cid = buy_data.get("contract_id")
         log_auto_copy_trade(user_id, symbol, cid, direction, stake, risk, None)
-        st.update({"phase": "open", "cids": [cid], "dir": direction, "peak": 0.0, "trailed": False, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
+        st.update({"phase": "open", "cids": [cid], "dir": direction, "peak": 0.0, "trailed": False, "be_sent": False, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
         if sig:
             st.update({"sr_bar": sig["bar_t"], "sr_level": sig["level"], "sr_level_at": now})
         print(f"[DSC] ✅ {account['deriv_bot_choice']} {direction} {index_key} user={user_id} stake={stake} risk={risk}")
@@ -35861,6 +35870,18 @@ def _register_single_be(user_id, acct_id, signal_id, order_id, tp2, direction):
 _SIG_PAIR_CACHE = {}
 
 
+def _bk_name(uid):
+    """Broker name for a user-facing line: PrimeXBT, Prop Firm, or Exness (Forex)."""
+    try:
+        if _is_pxt_id(uid):
+            return "PrimeXBT"
+        if _is_prop_id(uid):
+            return "Prop Firm"
+    except Exception:
+        pass
+    return "Exness"
+
+
 def _sig_pair_text_sync(signal_id):
     """'XAUUSD' (user-facing name) for a signal id, or 'signal #id' if it cannot be found."""
     if signal_id in _SIG_PAIR_CACHE:
@@ -35921,7 +35942,7 @@ async def _sbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade is in profit. Your trade now has its stop at break-even ({be_price}), so it can no longer lose.")
+                    text=f"🔒 {_bk_name(info['user'])} · {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])}\nYour trade is in profit. Its stop is now at break-even ({be_price}), so it can no longer lose.")
             except Exception as e:
                 print(f"[SINGLE BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue
@@ -36086,7 +36107,7 @@ async def _cbe_process_account(context, acct_id, infos):
             try:
                 await context.bot.send_message(
                     chat_id=int(info["user"]),
-                    text=f"🔒 Target 1 hit on your {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])} trade. The second half of your trade now has its stop at break-even ({be_price}), so it can no longer lose.")
+                    text=f"🔒 {_bk_name(info['user'])} · {await asyncio.to_thread(_sig_pair_text_sync, info['sig'])}\nTarget 1 hit. The second half of your trade now has its stop at break-even ({be_price}), so it can no longer lose.")
             except Exception as e:
                 print(f"[CLIENT BREAK-EVEN] could not notify user: {type(e).__name__}")
             continue

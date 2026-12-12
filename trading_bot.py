@@ -40979,7 +40979,7 @@ async def _run_broadcast(bot, message_text, admin_chat_id, button_label=None, de
         )
         _rows = [[InlineKeyboardButton(button_label, url=button_url)]]
         if btn2_label and btn2_url:
-            _rows.append([InlineKeyboardButton(btn2_label, url=btn2_url)])
+            _rows[0].append(InlineKeyboardButton(btn2_label, url=btn2_url))  # side by side
         markup = InlineKeyboardMarkup(_rows)
 
     # Per explicit instruction: two genuinely different paths now,
@@ -42969,7 +42969,7 @@ async def _handle_broadcastchannels_request(update: Update, context: ContextType
         )
         _rows = [[InlineKeyboardButton(button_label, url=button_url)]]
         if btn2_label and btn2_url:
-            _rows.append([InlineKeyboardButton(btn2_label, url=btn2_url)])
+            _rows[0].append(InlineKeyboardButton(btn2_label, url=btn2_url))  # side by side
         markup = InlineKeyboardMarkup(_rows)
 
     # Per explicit instruction: two genuinely different paths now,

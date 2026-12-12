@@ -18185,6 +18185,11 @@ DSC_EXTRA_CONFIG = {
     "jump75": {"symbol": "JD75", "display": "Jump 75 Index", "default_multiplier": 100},
     "jump100": {"symbol": "JD100", "display": "Jump 100 Index", "default_multiplier": 100},
 }
+# 12 Dec (Henry): trial. Only Boom and Crash are switched on for now (Jump stays off, ready to switch on later with DSC_EXTRA_KEYS=all),
+# and the Aggressive Scalper takes NEW entries only on them (DSC_AGGR_EXTRA_ONLY=0 puts it back on the Volatility indices as well).
+DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom300,boom500,boom1000,crash300,crash500,crash1000")
+DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
+DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
 
 
@@ -22240,7 +22245,9 @@ async def _dsc_auto_targets(a):
         _DSC_AUTO_ADOPTED.add(uid)
         return list(pairs)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
-        for p in pairs:
+        # trial: the Aggressive Scalper takes new entries only on Boom / Crash (trades already open on any index are still looked after above)
+        _new_pairs = [k for k in pairs if k in DSC_EXTRA_CONFIG] if (mode == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY) else pairs
+        for p in _new_pairs:
             _deriv_m_kick(p)
             _s = _DSIG.get(p)
             if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
@@ -22289,6 +22296,9 @@ async def run_dsc_extra_probe(context=None):
                        "multiplier": 7, "underlying_symbol": cfg["symbol"]}
                 await ws.send(json.dumps(req))
                 r = json.loads(await asyncio.wait_for(ws.recv(), 12))
+                if k not in DSC_EXTRA_ACTIVE:
+                    _DSC_EXTRA_OK.discard(k)
+                    continue
                 if "error" in r:
                     err = r["error"].get("message", "")
                     m = re.search(r"Accepts\s+([\d,\s]+)", err)

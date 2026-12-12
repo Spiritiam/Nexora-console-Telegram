@@ -21628,11 +21628,11 @@ DSC_MODES = {
     "aggressive": {"pending_mult": 0.75, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 125% of risk in profit, locks 100% of risk, then follows 25% of risk behind the peak
                    
                    "max_layers": 1, "add_mult": 1.0, "label": "🐆 Aggressive Scalper"},
-    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.0, "trail_mult": 0.53,
+    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper, as a share of the risk
                   "max_layers": 5, "add_mult": 1.0, "label": "⚡ Account Flip (Fast)"},
     # Account Flip: support/resistance entry (1-hour levels, 30-minute candle). Stop = your risk;
-    # at 40% of risk in profit -> break-even + trail 20% of risk behind; adds a trade every further 40%.
-    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 0.4, "trail_mult": 0.2,
+    # at 125% of risk in profit -> locks 100% of risk, then trails 25% of risk behind; adds a trade every further 40%.
+    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper
                 "max_layers": 5, "add_mult": 0.4, "label": "🚀 Account Flip"},
 }
 _DSC = {"subs": [], "subs_at": 0.0, "st": {}, "px": {}, "locks": {}}

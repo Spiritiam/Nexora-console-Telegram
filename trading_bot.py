@@ -19973,6 +19973,38 @@ async def run_dsc_bc_fallback(context):
         print(f"[BC EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
+async def run_bc_history_pull(context=None):
+    """12 Dec 2026 (Henry): collects the candle history of the Boom and Crash markets (1-hour, 15-minute, 5-minute) into the bc_candles table, once, so a Boom / Crash model can be
+    built and tested from it. Read-only on Deriv (candles only). Safe to repeat: rows are keyed by market, timeframe and time."""
+    try:
+        if await asyncio.to_thread(_napp_state_get, "bc_hist_pull_1"):
+            return
+        await asyncio.to_thread(_napp_state_set, "bc_hist_pull_1", "1")
+        total = 0
+        for k, cfg in DSC_EXTRA_CONFIG.items():
+            if k not in DSC_EXTRA_ACTIVE:
+                continue
+            for tf in (3600, 900, 300):
+                end = int(time.time())
+                for _page in range(3):
+                    rows = await deriv_get_historical_candles(cfg["symbol"], tf, 5000, end)
+                    if not rows:
+                        break
+                    body = [{"symbol": cfg["symbol"], "tf": tf, "t": int(r["time"]), "o": float(r["open"]), "h": float(r["high"]),
+                             "l": float(r["low"]), "c": float(r["close"])} for r in rows]
+                    for i in range(0, len(body), 1000):
+                        await asyncio.to_thread(lambda b=body[i:i + 1000]: requests.post(
+                            f"{SUPABASE_URL}/rest/v1/bc_candles", json=b, timeout=30,
+                            headers=dict(sb_headers(), Prefer="resolution=merge-duplicates,return=minimal")))
+                    total += len(body)
+                    end = min(int(r["time"]) for r in rows) - 1
+                    await asyncio.sleep(1)
+            print(f"[BC HIST] {k} saved ({total} candles so far)", flush=True)
+        print(f"[BC HIST] done: {total} candles saved", flush=True)
+    except Exception as ex:
+        print(f"[BC HIST] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
     result = await _build_synthetic_signal_response_core(index_key, min_agree=min_agree, manual=manual)
     try:
@@ -46038,7 +46070,8 @@ def main():
     job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
-    job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")   # Boom / Crash quiet-time entry
+    job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
+    job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")
     job_queue.run_repeating(run_bot_migration, interval=600, first=20, name="bot_lineup_migration")

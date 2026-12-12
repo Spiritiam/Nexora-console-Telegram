@@ -22311,6 +22311,9 @@ async def _dsc_tick_one_inner(context, account):
             st["phase"] = "arm"
             st["backoff_until"] = now + 30
             return
+        if snapshot["balance"] < stake and snapshot.get("open_contracts"):
+            st["backoff_until"] = now + 60    # money is tied up in trades that are already running: wait quietly, no warning
+            return
         if snapshot["balance"] < stake:
             if should_send_low_balance_notification(account):
                 try:
@@ -22377,6 +22380,23 @@ async def _dsc_auto_targets(a):
     uid, mode = str(a["user_id"]), a["deriv_bot_choice"]
     # Boom / Crash / Jump (confirmed ones only) are for the Aggressive Scalper alone; Account Flip keeps the Volatility indices
     pairs = list(DERIV_AUTOTRADE_PAIRS) + ([k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK] if (DSC_EXTRA and mode == "aggressive") else [])
+    if mode == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY:
+        # Boom / Crash trial (Henry, 12 Dec): one trade per market, but several markets at the same time, as long as the account has the money.
+        # Every live trade is looked after; every market with a fresh entry for its side gets a new trade.
+        if uid not in _DSC_AUTO_ADOPTED:
+            _DSC_AUTO_ADOPTED.add(uid)     # after a restart: pick up every live trade, on any market
+            return list(pairs)
+        _open = [p for p in pairs if (_DSC["st"].get((uid, p)) or {}).get("mode") == mode and (_DSC["st"].get((uid, p)) or {}).get("phase") == "open"]
+        _new = []
+        if DERIV_FROM_SIGNALS:
+            for p in pairs:
+                if p in _open or p not in DSC_EXTRA_CONFIG:
+                    continue
+                _deriv_m_kick(p)
+                _s = _DSIG.get(p)
+                if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
+                    _new.append(p)
+        return _open + _new
     for p in pairs:
         st = _DSC["st"].get((uid, p))
         if st and st.get("mode") == mode and st.get("phase") == "open":
@@ -22407,9 +22427,10 @@ async def _dsc_auto_targets(a):
 
 async def _dsc_tick_auto(context, a):
     uid = str(a["user_id"])
+    _multi = a["deriv_bot_choice"] == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY
     for p in await _dsc_auto_targets(a):
         await _dsc_tick_one(context, dict(a, deriv_pair_choice=p))
-        if (_DSC["st"].get((uid, p)) or {}).get("phase") == "open":
+        if not _multi and (_DSC["st"].get((uid, p)) or {}).get("phase") == "open":
             break
 
 

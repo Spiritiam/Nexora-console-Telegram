@@ -19993,6 +19993,44 @@ async def run_dsc_bc_fallback(context):
         print(f"[BC EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
+# 12 Dec 2026 (Henry): "market getting busy" entry for Boom / Crash. When the last 10 one-minute candles are much bigger than the last 60 (the top 5% busiest moments
+# in the 4-day study), the Aggressive Scalper gets an entry on that market's allowed side (Boom = BUY, Crash = SELL). The study did not prove it holds, so it is a trial.
+DSC_BC_BUSY = os.getenv("DSC_BC_BUSY", "1") == "1"
+_BC_BUSY_THR = {"boom300": 1.71, "boom500": 1.95, "boom1000": 2.32, "crash300": 1.69, "crash500": 1.88, "crash1000": 2.39}
+_BC_BUSY_LAST = {}
+_BC_BUSY_I = {"i": 0}
+
+
+async def run_dsc_bc_busy(context):
+    try:
+        if not (DSC_EXTRA and DSC_BC_BUSY):
+            return
+        keys = [k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK and k in _BC_BUSY_THR]
+        if not keys:
+            return
+        now = time.time()
+        for _ in range(2):    # two markets per minute, every market is looked at about every 3 minutes
+            k = keys[_BC_BUSY_I["i"] % len(keys)]
+            _BC_BUSY_I["i"] += 1
+            if now - _BC_BUSY_LAST.get(k, 0) < 900:     # one entry per market per 15 minutes (the study looked 15 minutes ahead)
+                continue
+            rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], 60, 70, int(now))
+            cs = sorted(((int(r["time"]), float(r["high"]) - float(r["low"])) for r in (rows or []) if int(r["time"]) + 60 <= now + 1))
+            if len(cs) < 60:
+                continue
+            rg = [x[1] for x in cs[-60:]]
+            base = sum(rg) / 60.0
+            ratio = (sum(rg[-10:]) / 10.0) / base if base > 0 else 0
+            if ratio >= _BC_BUSY_THR[k]:
+                d = "BUY" if k.startswith("boom") else "SELL"
+                _BC_BUSY_LAST[k] = now
+                _DSIG[k] = (now, d)
+                _BC_LAST["t"] = now
+                print(f"[BC BUSY] {k} getting busy (x{ratio:.2f} its normal) -> {d} - Aggressive Scalper can take it", flush=True)
+    except Exception as ex:
+        print(f"[BC BUSY] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
 async def run_bc_history_pull(context=None):
     """12 Dec 2026 (Henry): collects the candle history of the Boom and Crash markets (1-hour, 15-minute, 5-minute) into the bc_candles table, once, so a Boom / Crash model can be
     built and tested from it. Read-only on Deriv (candles only). Safe to repeat: rows are keyed by market, timeframe and time."""
@@ -46130,6 +46168,7 @@ def main():
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
+    job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
     job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")

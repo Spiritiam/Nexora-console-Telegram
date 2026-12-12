@@ -18193,6 +18193,15 @@ DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
 
 
+def _bc_side_ok(index_key, direction):
+    """12 Dec (Henry): Boom markets only BUY, Crash markets only SELL (with the spikes, never against them). Other markets: any side."""
+    if index_key.startswith("boom"):
+        return direction == "BUY"
+    if index_key.startswith("crash"):
+        return direction == "SELL"
+    return True
+
+
 def _dsc_cfg_any(index_key):
     """Config of a Volatility index, or of a confirmed Boom/Crash/Jump index (None if neither)."""
     if index_key in SYNTHETIC_CONFIG:
@@ -19941,7 +19950,7 @@ async def run_dsc_bc_fallback(context):
                 rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], secs, 12, int(now))
                 cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []))
                 m = _manip_latest(cs, secs, now, back)
-                if m and _BC_USED.get((k, secs)) != m[1]:
+                if m and _bc_side_ok(k, m[0]) and _BC_USED.get((k, secs)) != m[1]:
                     _BC_USED[(k, secs)] = m[1]
                     _DSIG[k] = (now, m[0])
                     _BC_LAST["t"] = now
@@ -19949,25 +19958,32 @@ async def run_dsc_bc_fallback(context):
                     return
         for k in keys:
             e = await _ema5_deriv(k, DSC_EXTRA_CONFIG[k])
-            if e and e.get("direction") and e.get("bar_t") != _BC_USED.get((k, "ema")):
+            if e and e.get("direction") and _bc_side_ok(k, e["direction"]) and e.get("bar_t") != _BC_USED.get((k, "ema")):
                 _BC_USED[(k, "ema")] = e["bar_t"]
                 _DSIG[k] = (now, e["direction"])
                 _BC_LAST["t"] = now
                 print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {e['direction']} via the 5-minute 25/50/100 EMA bounce - Aggressive Scalper can take it", flush=True)
                 return
-        # last step (Henry, 12 Dec): nothing fresh above -> go with the 1-hour trend (price above its 50 EMA = BUY, below = SELL), so there is always an entry
+        # last step (Henry, 12 Dec): nothing fresh above -> always an entry on its allowed side (Boom = BUY, Crash = SELL); a market whose 1-hour trend
+        # (price against its 50 EMA) agrees with that side goes first, otherwise any market
+        picks = []
         for k in keys:
             rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], 3600, 120, int(now))
             cl = [r["close"] for r in sorted((rows or []), key=lambda r: int(r["time"])) if int(r["time"]) + 3600 <= now + 1]
-            if len(cl) < 60:
-                continue
-            ema = sum(cl[:50]) / 50.0
-            for x in cl[50:]:
-                ema = x * (2 / 51.0) + ema * (1 - 2 / 51.0)
-            d = "BUY" if cl[-1] > ema else "SELL"
+            side = "BUY" if k.startswith("boom") else "SELL"
+            agree = False
+            if len(cl) >= 60:
+                ema = sum(cl[:50]) / 50.0
+                for x in cl[50:]:
+                    ema = x * (2 / 51.0) + ema * (1 - 2 / 51.0)
+                agree = (cl[-1] > ema) == (side == "BUY")
+            picks.append((0 if agree else 1, k, side))
+        if picks:
+            picks.sort(key=lambda x: x[0])
+            _, k, d = picks[0]
             _DSIG[k] = (now, d)
             _BC_LAST["t"] = now
-            print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {d} via the 1-hour trend - Aggressive Scalper can take it", flush=True)
+            print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {d} via the 1-hour trend step - Aggressive Scalper can take it", flush=True)
             return
     except Exception as ex:
         print(f"[BC EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
@@ -22208,6 +22224,8 @@ async def _dsc_tick_one_inner(context, account):
                 return
             direction = _s[1]
             st["dsig_t"] = _s[0]
+            if not _bc_side_ok(index_key, direction):
+                return    # Boom only buys, Crash only sells
         elif mode.get("signal") == "mlsim":
             # Account Flip: hourly ML model + 10,000-path simulation choose the side; stops, trailing and
             # layers are unchanged.
@@ -22355,7 +22373,7 @@ async def _dsc_auto_targets(a):
         for p in _new_pairs:
             _deriv_m_kick(p)
             _s = _DSIG.get(p)
-            if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
+            if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                 return [p]
         return []
     for p in DERIV_AUTOTRADE_PAIRS:

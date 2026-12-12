@@ -19900,6 +19900,65 @@ async def run_deriv_ema_fallback(context):
         print(f"[DERIV EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
+# 12 Dec 2026 (Henry): quiet-time entry for Boom / Crash (Aggressive Scalper trial), same idea as the Volatility chain above: after DERIV_EMA_QUIET_S with no
+# Boom / Crash entry it gives one, in this order: 4-hour manipulation, 1-hour manipulation, 5-minute 25/50/100 EMA bounce. There is no ML model for Boom / Crash,
+# and the mood step needs a Volatility index, so those two steps are not part of this chain.
+DSC_BC_FALLBACK = os.getenv("DSC_BC_FALLBACK", "1") == "1"
+_BC_LAST = {"t": time.time() - DERIV_EMA_QUIET_S + 120}
+_BC_USED = {}
+
+
+def _manip_latest(cs, secs, now, max_back):
+    """Newest manipulation (BUY/SELL) among the last closed candles of cs = [(t, o, h, l, c)] sorted; returns (direction, candle close time) or None."""
+    cs = [c for c in cs if c[0] + secs <= now + 1]
+    for i in range(len(cs) - 1, 0, -1):
+        (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[i - 1], cs[i]
+        if now - (t + secs) > max_back:
+            return None
+        if t - pt > secs + 60:
+            continue
+        d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+        if d:
+            return d, t + secs
+    return None
+
+
+async def run_dsc_bc_fallback(context):
+    try:
+        if not (DSC_EXTRA and DSC_BC_FALLBACK and DERIV_EMA_FALLBACK):
+            return
+        keys = [k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK]
+        if not keys:
+            return
+        now = time.time()
+        last = max([_BC_LAST["t"]] + [_DSIG[k][0] for k in keys if k in _DSIG])
+        if now - last < DERIV_EMA_QUIET_S:
+            return
+        import random
+        random.shuffle(keys)
+        for secs, name, back in ((14400, "4-hour manipulation", 86400), (3600, "1-hour manipulation", 14400)):
+            for k in keys:
+                rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], secs, 12, int(now))
+                cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []))
+                m = _manip_latest(cs, secs, now, back)
+                if m and _BC_USED.get((k, secs)) != m[1]:
+                    _BC_USED[(k, secs)] = m[1]
+                    _DSIG[k] = (now, m[0])
+                    _BC_LAST["t"] = now
+                    print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {m[0]} via {name} - Aggressive Scalper can take it", flush=True)
+                    return
+        for k in keys:
+            e = await _ema5_deriv(k, DSC_EXTRA_CONFIG[k])
+            if e and e.get("direction") and e.get("bar_t") != _BC_USED.get((k, "ema")):
+                _BC_USED[(k, "ema")] = e["bar_t"]
+                _DSIG[k] = (now, e["direction"])
+                _BC_LAST["t"] = now
+                print(f"[BC EMA] no Boom/Crash entry for {int((now - last) // 60)} min: {k} {e['direction']} via the 5-minute 25/50/100 EMA bounce - Aggressive Scalper can take it", flush=True)
+                return
+    except Exception as ex:
+        print(f"[BC EMA] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
 async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
     result = await _build_synthetic_signal_response_core(index_key, min_agree=min_agree, manual=manual)
     try:
@@ -45965,6 +46024,7 @@ def main():
     job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
+    job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")
     job_queue.run_repeating(run_bot_migration, interval=600, first=20, name="bot_lineup_migration")

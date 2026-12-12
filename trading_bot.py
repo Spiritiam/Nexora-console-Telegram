@@ -8260,7 +8260,7 @@ def _sc_account_cooloff_left_sync(user_id, pair_key):
                 continue
             losses += 1
             ts = max(ts, t)
-        _SC_STREAK_CACHE[key] = (now, losses, ts)
+        _SC_STREAK_CACHE[key] = (now - random.uniform(0, 10), losses, ts)   # 12 Dec: each entry expires 10-20s after it was read (never later than before), so ~445 lookups no longer all fall due in the same 3-second round
     if losses < COOLOFF_MIN_LOSSES or not ts:
         return 0
     left = ts + COOLOFF_FIRST_H * 3600 - now

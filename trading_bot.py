@@ -19997,14 +19997,14 @@ async def run_bc_history_pull(context=None):
     """12 Dec 2026 (Henry): collects the candle history of the Boom and Crash markets (1-hour, 15-minute, 5-minute) into the bc_candles table, once, so a Boom / Crash model can be
     built and tested from it. Read-only on Deriv (candles only). Safe to repeat: rows are keyed by market, timeframe and time."""
     try:
-        if await asyncio.to_thread(_napp_state_get, "bc_hist_pull_1"):
+        if await asyncio.to_thread(_napp_state_get, "bc_hist_pull_2"):
             return
-        await asyncio.to_thread(_napp_state_set, "bc_hist_pull_1", "1")
+        await asyncio.to_thread(_napp_state_set, "bc_hist_pull_2", "1")
         total = 0
         for k, cfg in DSC_EXTRA_CONFIG.items():
             if k not in DSC_EXTRA_ACTIVE:
                 continue
-            for tf in (3600, 900, 300):
+            for tf in (60,):     # second pull (12 Dec): 1-minute candles, to look at what happens right before a spike
                 end = int(time.time())
                 for _page in range(3):
                     rows = await deriv_get_historical_candles(cfg["symbol"], tf, 5000, end)

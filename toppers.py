@@ -744,7 +744,7 @@ def mark_posted(day):
 def channel_text(groups):
     """Weekly channel message: the top 3 of Forex and of Deriv over the last 7 days."""
     lines = ["<b>Top performers this week</b>", "Live accounts with the biggest growth over the last 7 days:"]
-    for g, title in (("forex", "Forex"), ("deriv", "Deriv")):
+    for g, title in (("forex", "Forex"),):          # Deriv is left out of the channel post for now (its profits are still too small to show); add ("deriv", "Deriv") back when he says so
         lst = (groups.get(g) or {}).get("7d") or []
         if lst:
             lines += ["", f"<b>{title}</b>"]

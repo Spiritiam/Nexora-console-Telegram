@@ -21909,6 +21909,33 @@ async def _deriv_flip_ml_sim_direction(index_key, config, sl_frac):
         return res
 
 
+DSC_LAYER_ACTIVATE = 0.5    # 12 Dec (Henry): an extra Account Flip trade starts trailing at 50% of the risk in profit
+DSC_LAYER_TRAIL = 0.25      # ...and follows 25% of the risk behind its own highest profit
+
+
+def _dsc_trail_sells(mode, risk, st, cids, pm):
+    """Account Flip: which trades to close now. The first trade trails by the mode's own numbers; every extra trade trails on its own,
+    sooner (50% of risk in profit), none of them has a take-profit. pm = {contract id: (profit, sold)}."""
+    out = []
+    first = cids[0]
+    fp, fsold = pm[first]
+    if not fsold:
+        st["peak"] = max(st.get("peak", 0.0), fp)
+        if st["peak"] >= risk * mode["activate_mult"]:
+            st["trailed"] = True
+        if st.get("trailed") and fp <= max(risk * 0.1, st["peak"] - risk * mode["trail_mult"]):
+            out.append(first)
+    lp = st.setdefault("lpeak", {})
+    for c in cids[1:]:
+        p, sold = pm[c]
+        if sold:
+            continue
+        lp[c] = max(lp.get(c, 0.0), p)
+        if lp[c] >= risk * DSC_LAYER_ACTIVATE and p <= max(risk * 0.1, lp[c] - risk * DSC_LAYER_TRAIL):
+            out.append(c)
+    return out
+
+
 async def _dsc_tick_one_inner(context, account):
     user_id = str(account["user_id"])
     token = account["api_token"]
@@ -21949,6 +21976,7 @@ async def _dsc_tick_one_inner(context, account):
         # ---- running trade(s): break-even then trail by profit pullback ---
         if st["phase"] == "open":
             total, open_n = 0.0, 0
+            _pm = {}
             for cid in st["cids"]:
                 profit, sold = await _dsc_contract_profit(token, user_id, cid)
                 if profit is None:
@@ -21970,6 +21998,7 @@ async def _dsc_tick_one_inner(context, account):
                         return
                 else:
                     st.pop("unread_since", None)
+                _pm[cid] = (profit, sold)
                 total += profit
                 if not sold:
                     open_n += 1
@@ -21985,39 +22014,48 @@ async def _dsc_tick_one_inner(context, account):
                         await asyncio.to_thread(mark_auto_copy_trade_closed, _cid, total / max(1, len(st["cids"])))
                     except Exception:
                         pass
-                st.update({"phase": "arm", "cids": [], "trailed": False, "peak": 0.0, "last_layer_profit": 0.0, "floor_hi": 0.0})
+                st.update({"phase": "arm", "cids": [], "trailed": False, "peak": 0.0, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
                 return
-            st["peak"] = max(st.get("peak", 0.0), total)
-            if st["peak"] >= risk * mode["activate_mult"]:
-                st["trailed"] = True
-                # Show it on Deriv's chart too: pull the red stop-loss line right up next to the entry
-                # (Deriv only allows a stop loss as a loss amount, so the profit trail stays in the bot).
-                if mode is DSC_MODES["aggressive"]:
-                    _moved = st.setdefault("sl_moved", set())
-                    for _cid in st["cids"]:
-                        if _cid in _moved:
-                            continue
-                        _moved.add(_cid)
-                        for _amt in (0.05, 0.1):
-                            _ok, _err = await deriv_set_stop_loss(token, _cid, _amt)
-                            print(f"[DSC] moved stop loss line on {index_key} to ${_amt}: {'ok' if _ok else 'failed - ' + _err}")
-                            if _ok:
-                                break
-            if st.get("trailed"):
-                # stop level = peak - trail, but never below break-even
-                # lock a small profit (10% of risk) so a slow check can't turn a winner into a loss
-                _n = len(st["cids"]) if mode.get("entry") == "sr" else 1
-                floor = max(risk * 0.1 * _n, st["peak"] - risk * mode["trail_mult"] * _n)
-                if mode.get("entry") == "sr":
-                    floor = max(floor, st.get("floor_hi", 0.0))   # never loosens when a layer is added
-                    st["floor_hi"] = floor
-                if total <= floor:
-                    for cid in st["cids"]:
-                        await deriv_sell_contract(token, cid)
-                    print(f"[DSC] trailing close {index_key} user={user_id} profit={total:.2f} peak={st['peak']:.2f}")
+            if mode["max_layers"] > 1:
+                # Account Flip: first trade and every extra trade trail separately
+                _to_sell = _dsc_trail_sells(mode, risk, st, st["cids"], _pm)
+                for _c in _to_sell:
+                    await deriv_sell_contract(token, _c)
+                    print(f"[DSC] trailing close {index_key} user={user_id} trade={_c} profit={_pm[_c][0]:.2f}")
+                if _to_sell:
                     return
+            else:
+                st["peak"] = max(st.get("peak", 0.0), total)
+                if st["peak"] >= risk * mode["activate_mult"]:
+                    st["trailed"] = True
+                    # Show it on Deriv's chart too: pull the red stop-loss line right up next to the entry
+                    # (Deriv only allows a stop loss as a loss amount, so the profit trail stays in the bot).
+                    if mode is DSC_MODES["aggressive"]:
+                        _moved = st.setdefault("sl_moved", set())
+                        for _cid in st["cids"]:
+                            if _cid in _moved:
+                                continue
+                            _moved.add(_cid)
+                            for _amt in (0.05, 0.1):
+                                _ok, _err = await deriv_set_stop_loss(token, _cid, _amt)
+                                print(f"[DSC] moved stop loss line on {index_key} to ${_amt}: {'ok' if _ok else 'failed - ' + _err}")
+                                if _ok:
+                                    break
+                if st.get("trailed"):
+                    # stop level = peak - trail, but never below break-even
+                    # lock a small profit (10% of risk) so a slow check can't turn a winner into a loss
+                    _n = len(st["cids"]) if mode.get("entry") == "sr" else 1
+                    floor = max(risk * 0.1 * _n, st["peak"] - risk * mode["trail_mult"] * _n)
+                    if mode.get("entry") == "sr":
+                        floor = max(floor, st.get("floor_hi", 0.0))   # never loosens when a layer is added
+                        st["floor_hi"] = floor
+                    if total <= floor:
+                        for cid in st["cids"]:
+                            await deriv_sell_contract(token, cid)
+                        print(f"[DSC] trailing close {index_key} user={user_id} profit={total:.2f} peak={st['peak']:.2f}")
+                        return
             # add another trade while the move runs (Account Flip Fast)
-            if (mode["max_layers"] > 1 and len(st["cids"]) < mode["max_layers"] and st.get("trailed")
+            if (mode["max_layers"] > 1 and len(st["cids"]) < mode["max_layers"] and st.get("trailed") and not _pm[st["cids"][0]][1]
                     and total - st.get("last_layer_profit", 0.0) >= risk * mode["add_mult"] * (len(st["cids"]) if mode.get("entry") == "sr" else 1)
                     and not account.get("trading_paused") and now - st.get("last_add", 0) > 15):
                 st["last_add"] = now
@@ -22153,7 +22191,7 @@ async def _dsc_tick_one_inner(context, account):
             return
         cid = buy_data.get("contract_id")
         log_auto_copy_trade(user_id, symbol, cid, direction, stake, risk, None)
-        st.update({"phase": "open", "cids": [cid], "dir": direction, "peak": 0.0, "trailed": False, "last_layer_profit": 0.0, "floor_hi": 0.0})
+        st.update({"phase": "open", "cids": [cid], "dir": direction, "peak": 0.0, "trailed": False, "last_layer_profit": 0.0, "floor_hi": 0.0, "lpeak": {}})
         if sig:
             st.update({"sr_bar": sig["bar_t"], "sr_level": sig["level"], "sr_level_at": now})
         print(f"[DSC] ✅ {account['deriv_bot_choice']} {direction} {index_key} user={user_id} stake={stake} risk={risk}")

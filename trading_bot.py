@@ -19718,7 +19718,8 @@ DERIV_FROM_SIGNALS = os.getenv("DERIV_FROM_SIGNALS", "1") == "1"
 # DERIV_M_ENTRY=0 goes back to the posted Deriv signals.
 DERIV_M_ENTRY = os.getenv("DERIV_M_ENTRY", "1") == "1"
 DERIV_M_CFG = {"r10": (1800, "session"), "r25": (1800, "session"), "r50": (14400, "bot4h"), "r75": (1800, "session"), "r100": (1800, "session")}
-if DSC_EXTRA:      # Boom / Crash / Jump (Aggressive Scalper only): the 30-minute manipulation entry, same hours as most Volatility indices; not yet tested on them
+DSC_BC_ONLY_BUSY = os.getenv("DSC_BC_ONLY_BUSY", "1") == "1"   # 12 Dec (Henry): Boom / Crash enter ONLY on "market getting busy"; manipulation and the quiet-time chain are paused (0 = turn them back on)
+if DSC_EXTRA and not DSC_BC_ONLY_BUSY:      # Boom / Crash / Jump (Aggressive Scalper only): the 30-minute manipulation entry, same hours as most Volatility indices; not yet tested on them
     for _k in DSC_EXTRA_CONFIG:
         DERIV_M_CFG[_k] = (1800, "session")
 _DERIV_M_CACHE = {}
@@ -19916,7 +19917,7 @@ async def run_deriv_ema_fallback(context):
 # 12 Dec 2026 (Henry): quiet-time entry for Boom / Crash (Aggressive Scalper trial), same idea as the Volatility chain above: after DERIV_EMA_QUIET_S with no
 # Boom / Crash entry it gives one, in this order: 4-hour manipulation, 1-hour manipulation, 5-minute 25/50/100 EMA bounce. There is no ML model for Boom / Crash,
 # and the mood step needs a Volatility index, so those two steps are not part of this chain.
-DSC_BC_FALLBACK = os.getenv("DSC_BC_FALLBACK", "1") == "1"
+DSC_BC_FALLBACK = os.getenv("DSC_BC_FALLBACK", "0" if os.getenv("DSC_BC_ONLY_BUSY", "1") == "1" else "1") == "1"
 _BC_LAST = {"t": time.time() - DERIV_EMA_QUIET_S + 120}
 _BC_USED = {}
 
@@ -20009,10 +20010,8 @@ async def run_dsc_bc_busy(context):
         if not keys:
             return
         now = time.time()
-        for _ in range(2):    # two markets per minute, every market is looked at about every 3 minutes
-            k = keys[_BC_BUSY_I["i"] % len(keys)]
-            _BC_BUSY_I["i"] += 1
-            if now - _BC_BUSY_LAST.get(k, 0) < 900:     # one entry per market per 15 minutes (the study looked 15 minutes ahead)
+        for k in keys:    # every market is looked at every minute
+            if now - _BC_BUSY_LAST.get(k, 0) < 300:     # one entry per market per 5 minutes
                 continue
             rows = await deriv_get_historical_candles(DSC_EXTRA_CONFIG[k]["symbol"], 60, 70, int(now))
             cs = sorted(((int(r["time"]), float(r["high"]) - float(r["low"])) for r in (rows or []) if int(r["time"]) + 60 <= now + 1))

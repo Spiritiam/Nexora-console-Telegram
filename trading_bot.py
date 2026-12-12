@@ -22089,6 +22089,10 @@ DSC_LAYER_ACTIVATE = 0.5    # 12 Dec (Henry): an extra Account Flip trade starts
 DSC_LAYER_TRAIL = 0.25      # ...and follows 25% of the risk behind its own highest profit
 
 
+# 12 Dec 2026 (Henry): the moment a trade is 100% of its stop loss in profit the trail locks 90% of the stop loss, then follows the peak (Aggressive Scalper and Account Flip)
+DSC_TRAIL_LOCK = float(os.getenv("DSC_TRAIL_LOCK", "0.9"))
+
+
 def _dsc_trail_sells(mode, risk, st, cids, pm):
     """Account Flip: which trades to close now. The first trade trails by the mode's own numbers; every extra trade trails on its own,
     sooner (50% of risk in profit), none of them has a take-profit. pm = {contract id: (profit, sold)}."""
@@ -22099,7 +22103,7 @@ def _dsc_trail_sells(mode, risk, st, cids, pm):
         st["peak"] = max(st.get("peak", 0.0), fp)
         if st["peak"] >= risk * mode["activate_mult"]:
             st["trailed"] = True
-        if st.get("trailed") and fp <= max(risk * 0.1, st["peak"] - risk * mode["trail_mult"]):
+        if st.get("trailed") and fp <= max(risk * DSC_TRAIL_LOCK, st["peak"] - risk * mode["trail_mult"]):
             out.append(first)
     lp = st.setdefault("lpeak", {})
     for c in cids[1:]:
@@ -22222,7 +22226,7 @@ async def _dsc_tick_one_inner(context, account):
                     # stop level = peak - trail, but never below break-even
                     # lock a small profit (10% of risk) so a slow check can't turn a winner into a loss
                     _n = len(st["cids"]) if mode.get("entry") == "sr" else 1
-                    floor = max(risk * 0.1 * _n, st["peak"] - risk * _trl * _n)
+                    floor = max(risk * DSC_TRAIL_LOCK, st["peak"] - risk * _trl * _n)
                     if mode.get("entry") == "sr":
                         floor = max(floor, st.get("floor_hi", 0.0))   # never loosens when a layer is added
                         st["floor_hi"] = floor

@@ -20294,9 +20294,7 @@ async def send_connect_instructions(bot, user_id):
             "Sign up here first</a>, then come back to this step.\n\n"
             + (
                 "👇 Tap the button below to log in with Deriv. That's it "
-                "- one tap and you're connected.\n\n"
-                "Prefer to connect a different way? Scroll down for "
-                "another option."
+                "- one tap and you're connected."
                 if login_markup else
                 "<b>How to connect:</b>\n"
                 "1️⃣ Go to <b>developers.deriv.com</b> and log in\n"
@@ -20314,23 +20312,7 @@ async def send_connect_instructions(bot, user_id):
     )
     if login_markup and oauth_state:
         update_deriv_oauth_state_message_id(oauth_state, sent.chat_id, sent.message_id)
-    if login_markup:
-        await bot.send_message(
-            chat_id=int(user_id),
-            text=(
-                "<b>Or connect with an API token instead:</b>\n"
-                "1️⃣ Go to <b>developers.deriv.com</b> and log in\n"
-                "2️⃣ Tap the menu (☰) in the top right, then tap "
-                "<b>API tokens</b>\n"
-                "3️⃣ Tap <b>Create new token</b>, and check <b>Trade</b> "
-                "and <b>Account management</b>\n"
-                "4️⃣ Copy the token and paste it here\n\n"
-                "⚠️ <b>Real accounts only</b> — demo/virtual tokens "
-                "will be rejected."
-            ),
-            parse_mode=ParseMode.HTML,
-            reply_markup=main_keyboard
-        )
+    # 12 Dec 2026 (Henry): the API-token option is gone for new connections; login with Deriv is the only way offered (the token steps above show only if the login button cannot be made).
 
 async def send_tier_selection(bot, user_id, trade_context):
     """
@@ -22199,6 +22181,50 @@ async def run_deriv_dead_token_seed(context):
             print(f"[DERIV] {n} expired Deriv link(s) skipped without a new lookup", flush=True)
     except Exception as e:
         print(f"[DERIV] dead-token seed failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+
+
+async def run_deriv_dead_link_notify(context):
+    """12 Dec 2026 (Henry): someone with auto trading ON whose Deriv link has expired is told once, in plain words, with a one-tap login button
+    (Telegram) or a phone push (app). One notice per link: a new link re-arms it."""
+    try:
+        import hashlib
+        accts = await asyncio.to_thread(get_all_deriv_accounts_with_token)
+        sent = 0
+        for a in accts:
+            if sent >= 10:
+                break
+            tk, uid = a.get("api_token"), a.get("user_id")
+            if not tk or not uid or tk == DERIV_SERVICE_TOKEN or not a.get("deriv_autotrade_enabled"):
+                continue
+            key = f"dlink:{uid}:{hashlib.sha1(tk.encode()).hexdigest()[:10]}"
+            if await asyncio.to_thread(_napp_state_get, key):
+                continue
+            if _DERIV_DEAD_TOKENS.get(tk, 0) <= time.time():
+                await deriv_get_options_accounts(tk)          # live check (good answers are cached, so this is cheap)
+            if _DERIV_DEAD_TOKENS.get(tk, 0) <= time.time():
+                continue                                      # alive (or Deriv only busy): nothing to say
+            await asyncio.to_thread(_napp_state_set, key, "1")
+            sent += 1
+            try:
+                await asyncio.to_thread(_napp_push_send_sync, str(uid), "Deriv link expired",
+                                        "The bot can't trade for you right now. Open Deriv in the app and tap Connect with Deriv to turn it back on.")
+            except Exception:
+                pass
+            try:
+                markup, st = await build_deriv_login_button(str(uid))
+                m = await context.bot.send_message(
+                    chat_id=int(uid),
+                    text="⚠️ <b>Your Deriv link has expired.</b>\n\nThe bot can't trade for you right now. Tap the button below and log in with Deriv. One tap and it's back on.",
+                    parse_mode=ParseMode.HTML, reply_markup=markup)
+                if markup and st:
+                    update_deriv_oauth_state_message_id(st, m.chat_id, m.message_id)
+            except Exception as e:
+                if not _user_unreachable(e) and "chat not found" not in str(e).lower():
+                    print(f"[DERIV] expired-link notice could not be sent: {type(e).__name__}", flush=True)
+            print(f"[DERIV] expired-link notice sent to {uid}", flush=True)
+            await asyncio.sleep(1)
+    except Exception as e:
+        print(f"[DERIV] expired-link notice failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
 
 
 async def run_dsc_tick(context: ContextTypes.DEFAULT_TYPE):
@@ -45765,6 +45791,7 @@ def main():
     job_queue.run_repeating(manage_aggressive_positions, interval=5, first=55, name="aggressive_manager")
     job_queue.run_repeating(run_sc_tick, interval=5, first=58, name="aggressive_scalper_straddle")
     job_queue.run_repeating(run_bad_key_notify, interval=60, first=75, name="exness_bad_key_notify")
+    job_queue.run_repeating(run_deriv_dead_link_notify, interval=600, first=200, name="deriv_dead_link_notify")
     job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")

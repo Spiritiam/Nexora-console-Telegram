@@ -18191,7 +18191,7 @@ DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom300,boom500,boom1000,crash300,
 DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
 # Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
 # Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
-BC_TRAIL_START = float(os.getenv("BC_TRAIL_START", "2.5"))
+BC_TRAIL_START = float(os.getenv("BC_TRAIL_START", "1.0"))
 BC_TRAIL_GAP = float(os.getenv("BC_TRAIL_GAP", "0.5"))
 DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
@@ -21792,14 +21792,14 @@ DSC_CFG = {
 # Scalper 15/20/10/10 pips -> 0.75 / 0.5 (break-even) / trail 1.0 behind peak.
 # Flip Fast 25/15/15/8 pips -> 1.67 / 1.0 / trail 0.53 behind peak, +1.0 per added trade.
 DSC_MODES = {
-    "aggressive": {"pending_mult": 0.75, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 125% of risk in profit, locks 100% of risk, then follows 25% of risk behind the peak
+    "aggressive": {"pending_mult": 0.75, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 100% of risk in profit (15 Dec change from 125%) and follows 25% of risk behind the peak
                    
                    "max_layers": 1, "add_mult": 1.0, "label": "🐆 Aggressive Scalper"},
-    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper, as a share of the risk
+    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper, as a share of the risk
                   "max_layers": 5, "add_mult": 1.0, "label": "⚡ Account Flip (Fast)"},
     # Account Flip: support/resistance entry (1-hour levels, 30-minute candle). Stop = your risk;
     # at 125% of risk in profit -> locks 100% of risk, then trails 25% of risk behind; adds a trade every further 40%.
-    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 1.25, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper
+    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper
                 "max_layers": 5, "add_mult": 0.4, "label": "🚀 Account Flip"},
 }
 _DSC = {"subs": [], "subs_at": 0.0, "st": {}, "px": {}, "locks": {}}

@@ -19767,6 +19767,27 @@ async def _deriv_m_refresh(index_key):
         print(f"[DERIV M] {index_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
 
 
+_DERIV_M_PENDING = set()
+_DERIV_M_TASKS = set()
+
+
+def _deriv_m_kick(index_key):
+    """Starts _deriv_m_refresh for this index in the background (at most one at a time, and only when its 20-second gate is open)."""
+    if index_key in _DERIV_M_PENDING or time.time() - _DERIV_M_CACHE.get(index_key, 0) < 20:
+        return
+
+    async def _go():
+        try:
+            await _deriv_m_refresh(index_key)
+        finally:
+            _DERIV_M_PENDING.discard(index_key)
+
+    _DERIV_M_PENDING.add(index_key)
+    t = asyncio.ensure_future(_go())
+    _DERIV_M_TASKS.add(t)
+    t.add_done_callback(_DERIV_M_TASKS.discard)
+
+
 # 11 Dec 2026 (Henry): quiet-time fallback for the Deriv Aggressive Scalper and Account Flip. When no Deriv signal has reached the bots for
 # DERIV_EMA_QUIET_MIN minutes (default 30), every Deriv index is scanned on the 5-minute 25/50/100 EMA bounce and one signal is given to the bots;
 # then it waits another quiet period. Their stops, break-even, trailing and layers are untouched. DERIV_EMA_FALLBACK=0 switches it off.
@@ -21997,7 +22018,7 @@ async def _dsc_tick_one_inner(context, account):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
             # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
             st["phase"] = "armed"
-            await _deriv_m_refresh(index_key)
+            _deriv_m_kick(index_key)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv
             _s = _DSIG.get(index_key)
             if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
                 return
@@ -22144,7 +22165,7 @@ async def _dsc_auto_targets(a):
         return list(DERIV_AUTOTRADE_PAIRS)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
         for p in DERIV_AUTOTRADE_PAIRS:
-            await _deriv_m_refresh(p)
+            _deriv_m_kick(p)
             _s = _DSIG.get(p)
             if _s and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                 return [p]

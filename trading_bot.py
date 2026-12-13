@@ -19816,6 +19816,41 @@ async def _deriv_mood_entry(index_key, d):
 
 
 _AG_PAT_DONE = {}      # market -> time of the last 30-minute candle already checked for a buy pattern
+_AG_PAT_NAME = {}      # market -> name of the last buy pattern found
+_AG_SIG_USED = {}      # market -> entry time already used by a scheduled signal (each entry is posted once)
+AG_SIGNAL_PATTERNS = os.getenv("AG_SIGNAL_PATTERNS", "1") == "1"       # 13 Dec (Henry): scheduled + manual Deriv signals look at the pattern / manipulation-sell entries first
+AG_SIGNAL_MAX_AGE_S = int(os.getenv("AG_SIGNAL_MAX_AGE_MIN", "30")) * 60
+
+
+async def _ag_signal_pick(index_key, manual):
+    """13 Dec 2026 (Henry, option 2): before the usual strategies, a scheduled or manual Deriv signal first looks for a fresh entry of the new set - a buy pattern
+    (Bullish Engulfing / Falling Wedge / Bullish Flag, 30-minute) or a manipulation sell. Manual: only the market that was asked for. Scheduled: the market in turn first,
+    then the other Volatility markets that trade this way. Nothing fresh -> None, and the usual strategies run exactly as before. Returns (market, direction, label)."""
+    if not (AG_SIGNAL_PATTERNS and DSC_AG_VOL and AG_PATTERN_BUYS and DERIV_M_ENTRY):
+        return None
+    pool = [k for k in DSC_AG_CFG if k in SYNTHETIC_CONFIG]
+    if manual:
+        keys = [index_key] if index_key in pool else []
+    else:
+        keys = ([index_key] if index_key in pool else []) + [k for k in pool if k != index_key]
+    now = time.time()
+    for k in keys:
+        try:
+            await _deriv_m_refresh(k, True)
+        except Exception:
+            continue
+        sg = _DSIG_AG.get(k)
+        if not sg or now - sg[0] > AG_SIGNAL_MAX_AGE_S or sg[0] > now + 5:
+            continue
+        if not manual and _AG_SIG_USED.get(k) == sg[0]:
+            continue
+        if sg[1] == "BUY":
+            label = _AG_PAT_NAME.get(k) or "Bullish pattern"
+        else:
+            _s = DSC_AG_CFG[k][0]
+            label = "4-hour manipulation" if _s >= 14400 else ("1-hour manipulation" if _s >= 3600 else "30-minute manipulation")
+        return k, sg[1], label, sg[0]
+    return None
 
 
 async def _ag_pattern_refresh(index_key):
@@ -19837,6 +19872,7 @@ async def _ag_pattern_refresh(index_key):
     name = ag_patterns.pattern_buy([x[1] for x in cs], [x[2] for x in cs], [x[3] for x in cs], [x[4] for x in cs])
     if name and (_DSIG_AG.get(index_key) or (0, None))[0] != last_t + secs:
         _DSIG_AG[index_key] = (last_t + secs, "BUY")
+        _AG_PAT_NAME[index_key] = name
         print(f"[DERIV M] {index_key} BUY on a {name} on the closed 30-minute candle - Aggressive Scalper / Account Flip can take it", flush=True)
 
 
@@ -20275,6 +20311,19 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
 async def _build_synthetic_signal_response_core(index_key, min_agree=2, manual=False):
     _tok = _DERIV_PRIORITY_CTX.set(True)
     try:
+        try:
+            _ap = await _ag_signal_pick(index_key, manual)
+        except Exception as _e:
+            print(f"[SIGNAL] pattern look-up skipped: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
+            _ap = None
+        if _ap:
+            _k, _d, _lab, _t = _ap
+            print(f"[SIGNAL] {index_key}: new entry first - {_k} {_d} ({_lab})", flush=True)
+            _res = await _build_synthetic_signal_response_inner(_k, min_agree, manual, _swapped_from=(index_key if _k != index_key else None), _zg={"side": _d, "ag_label": _lab})
+            if _res:
+                if not manual:
+                    _AG_SIG_USED[_k] = _t
+                return _res
         _from = None
         _t3 = False
         _gd_saved = None
@@ -20453,7 +20502,8 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
             agreeing_strategies = []
             winning_votes = []
         direction = _zg["side"]
-        reason = (f"Backed by: 4-hour manipulation \u2192 {direction}." if _zg.get("m4only") else
+        reason = (f"Backed by: {_zg['ag_label']} \u2192 {direction}." if _zg.get("ag_label") else
+                  f"Backed by: 4-hour manipulation \u2192 {direction}." if _zg.get("m4only") else
                   f"Backed by: ML model at a 5-minute {_zg['where']} with {_zg['tf']} manipulation \u2192 {direction}." if _zg.get("tf") else
                   f"Backed by: ML model at a 5-minute {_zg['where']} with 4-hour manipulation \u2192 {direction}." if _zg.get("ok") else
                   f"Backed by: ML model at a 5-minute {_zg['where']} \u2192 {direction}." if _zg.get("ok2")
@@ -41388,6 +41438,7 @@ async def _post_synthetic_signal_for_index(bot, index_key):
     # Store's docstring above for the full explanation.
     signal_key = f"{index_key}_{int(time.time())}"
     ic_rationale = trade_context.pop("_rationale", None)
+    index_key = trade_context.get("index_key") or index_key     # 13 Dec: a signal that moved to another market keeps that market's name
     trade_context["index_key"] = index_key
     channel_signal_context[signal_key] = trade_context
 

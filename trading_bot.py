@@ -20072,10 +20072,23 @@ async def run_bc_tick_save(context=None):
                 for i in range(m):
                     e = int(ts[i])
                     groups.setdefault(e - e % 3600, []).append((e, float(ps[i])))
-                first_hour = min(groups)
-                if m >= 5000 and min(e for e, _ in groups[first_hour]) > first_hour + 15:
-                    del groups[first_hour]     # the oldest hour is cut short by the 5000 limit; its full copy was saved earlier
-                body = [{"symbol": cfg["symbol"], "hour": hr, "n": len(v), "t": [e - hr for e, _ in v], "p": [q for _, q in v]} for hr, v in groups.items()]
+                # Deriv hands back at most ~2000 ticks a request (about 33 minutes), so each hour is MERGED with what is already saved
+                body = []
+                for hr, v in groups.items():
+                    have = {}
+                    try:
+                        old = await asyncio.to_thread(lambda hr=hr: requests.get(
+                            f"{SUPABASE_URL}/rest/v1/bc_ticks?symbol=eq.{cfg['symbol']}&hour=eq.{hr}&select=t,p", timeout=20, headers=sb_headers()).json())
+                        if not isinstance(old, list):
+                            continue     # could not read what is saved: skip this hour rather than overwrite it
+                        if old:
+                            have = {int(a_): float(b_) for a_, b_ in zip(old[0].get("t") or [], old[0].get("p") or [])}
+                    except Exception:
+                        continue
+                    for e, q in v:
+                        have[e - hr] = q
+                    offs = sorted(have)
+                    body.append({"symbol": cfg["symbol"], "hour": hr, "n": len(offs), "t": offs, "p": [have[o] for o in offs]})
                 if body:
                     await asyncio.to_thread(lambda b=body: requests.post(
                         f"{SUPABASE_URL}/rest/v1/bc_ticks", json=b, timeout=30,
@@ -46251,7 +46264,7 @@ def main():
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
     job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
-    job_queue.run_repeating(run_bc_tick_save, interval=900, first=330, name="bc_tick_save")   # 13 Dec: saves every Boom / Crash tick (all six markets) for a later model
+    job_queue.run_repeating(run_bc_tick_save, interval=600, first=330, name="bc_tick_save")   # 13 Dec: saves every Boom / Crash tick (all six markets) for a later model
     job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")

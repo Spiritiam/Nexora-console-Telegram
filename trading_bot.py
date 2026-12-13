@@ -18179,6 +18179,10 @@ DSC_EXTRA_CONFIG = {
     "crash300": {"symbol": "CRASH300N", "display": "Crash 300 Index", "default_multiplier": 100},
     "crash500": {"symbol": "CRASH500", "display": "Crash 500 Index", "default_multiplier": 100},
     "crash1000": {"symbol": "CRASH1000", "display": "Crash 1000 Index", "default_multiplier": 100},
+    "hz10": {"symbol": "1HZ10V", "display": "Volatility 10 (1s) Index", "default_multiplier": 400},
+    "hz50": {"symbol": "1HZ50V", "display": "Volatility 50 (1s) Index", "default_multiplier": 80},
+    "hz75": {"symbol": "1HZ75V", "display": "Volatility 75 (1s) Index", "default_multiplier": 50},
+    "hz100": {"symbol": "1HZ100V", "display": "Volatility 100 (1s) Index", "default_multiplier": 40},
     "jump10": {"symbol": "JD10", "display": "Jump 10 Index", "default_multiplier": 100},
     "jump25": {"symbol": "JD25", "display": "Jump 25 Index", "default_multiplier": 100},
     "jump50": {"symbol": "JD50", "display": "Jump 50 Index", "default_multiplier": 100},
@@ -18189,13 +18193,36 @@ DSC_EXTRA_CONFIG = {
 # and the Aggressive Scalper takes NEW entries only on them (DSC_AGGR_EXTRA_ONLY=0 puts it back on the Volatility indices as well).
 # 13 Dec (Henry): after 44 real trades only Boom 500 and Crash 300 were in profit, so only those two trade for now.
 # DSC_EXTRA_KEYS=boom300,boom500,boom1000,crash300,crash500,crash1000 brings the other four back.
-DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom500,crash300")
+# 13 Dec (Henry): Aggressive Scalper moves from Boom / Crash to the Volatility markets that tested best (DSC_AG_VOL below). Boom 500 / Crash 300 stay "active" only so a trade
+# already open on them is still looked after; they take no new entries while DSC_AG_VOL=1.
+DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "hz10,hz50,hz75,hz100,boom500,crash300")
 DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
 # Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
 # Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
 BC_TRAIL_START = float(os.getenv("BC_TRAIL_START", "1.0"))
 BC_TRAIL_GAP = float(os.getenv("BC_TRAIL_GAP", "0.25"))
 DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
+# 13 Dec 2026 (Henry): Aggressive Scalper trades the Volatility markets with the manipulation candle size that tested best for each (trailing exit, no take profit):
+# Vol 10 4-hour, Vol 50 4-hour, Vol 75 4-hour, Vol 100 1-hour, Vol 10 (1s) 30-minute, Vol 50 (1s) 4-hour, Vol 75 (1s) 1-hour, Vol 100 (1s) 30-minute.
+# Vol 25 and Vol 25 (1s) are left out (no profit in the test). Account Flip keeps its own table (DERIV_M_CFG) and is not affected. DSC_AG_VOL=0 goes back to Boom / Crash.
+DSC_AG_VOL = os.getenv("DSC_AG_VOL", "1") == "1"
+DSC_AG_CFG = {"r10": (14400, "bot4h"), "r50": (14400, "bot4h"), "r75": (14400, "bot4h"), "r100": (3600, "session"),
+              "hz10": (1800, "session"), "hz50": (14400, "bot4h"), "hz75": (3600, "session"), "hz100": (1800, "session")}
+_DSIG_AG = {}      # Aggressive Scalper's own entries: market -> (time, direction)
+
+
+def _ag_new_ok(index_key):
+    """Whether the Aggressive Scalper may open a NEW trade on this market (trades already open are always looked after)."""
+    if not DSC_EXTRA:
+        return True
+    if DSC_AG_VOL:
+        return index_key in DSC_AG_CFG
+    if DSC_AGGR_EXTRA_ONLY:
+        return index_key in DSC_EXTRA_CONFIG
+    return True
+
+
+_AG_MULTI = DSC_EXTRA and (DSC_AGGR_EXTRA_ONLY or DSC_AG_VOL)
 _DSC_EXTRA_OK = set()      # extra indices Deriv has confirmed for multiplier trades (filled by run_dsc_extra_probe)
 
 
@@ -19785,17 +19812,18 @@ async def _deriv_mood_entry(index_key, d):
     return d, mood
 
 
-async def _deriv_m_refresh(index_key):
+async def _deriv_m_refresh(index_key, ag=False):
     """Looks at the last two closed candles of this index's chosen timeframe; a fresh manipulation becomes _DSIG[index] = (candle close time, direction)."""
-    if not DERIV_M_ENTRY or index_key not in DERIV_M_CFG:
+    _cfgt, _sigd, _ck = (DSC_AG_CFG, _DSIG_AG, "ag:" + index_key) if ag else (DERIV_M_CFG, _DSIG, index_key)
+    if not DERIV_M_ENTRY or index_key not in _cfgt:
         return
     if index_key in DSC_EXTRA_CONFIG and index_key not in _DSC_EXTRA_OK:
         return
-    last = _DERIV_M_CACHE.get(index_key, 0)
+    last = _DERIV_M_CACHE.get(_ck, 0)
     if time.time() - last < (20 if index_key in SYNTHETIC_CONFIG else 90):
         return
-    _DERIV_M_CACHE[index_key] = time.time()
-    secs, kind = DERIV_M_CFG[index_key]
+    _DERIV_M_CACHE[_ck] = time.time()
+    secs, kind = _cfgt[index_key]
     try:
         now = time.time()
         rows = await deriv_get_historical_candles(_dsc_cfg_any(index_key)["symbol"], secs, 8, int(now))
@@ -19809,14 +19837,14 @@ async def _deriv_m_refresh(index_key):
         if (kind == "bot4h" and hr not in (8, 12, 16)) or (kind == "session" and not (8 <= hr < 20)):
             return
         d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
-        if d and DERIV_BOT_MOOD:
+        if d and DERIV_BOT_MOOD and not ag:
             _d2, _why = await _deriv_mood_entry(index_key, d)
             if _d2 != d:
                 print(f"[DERIV MOOD] {index_key}: manipulation {d} -> {_d2 or 'blocked'} ({_why})", flush=True)
             d = _d2
-        if d and (_DSIG.get(index_key) or (0, None))[0] != t + secs:
-            _DSIG[index_key] = (t + secs, d)
-            print(f"[DERIV M] {index_key} {d} on the closed {secs // 60}-minute candle - Aggressive Scalper / Account Flip can take it", flush=True)
+        if d and (_sigd.get(index_key) or (0, None))[0] != t + secs:
+            _sigd[index_key] = (t + secs, d)
+            print(f"[DERIV M] {index_key} {d} on the closed {secs // 60}-minute candle - {'Aggressive Scalper' if ag else 'Aggressive Scalper / Account Flip'} can take it", flush=True)
     except Exception as e:
         print(f"[DERIV M] {index_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
 
@@ -19825,20 +19853,21 @@ _DERIV_M_PENDING = set()
 _DERIV_M_TASKS = set()
 
 
-def _deriv_m_kick(index_key):
+def _deriv_m_kick(index_key, ag=False):
     """Starts _deriv_m_refresh for this index in the background (at most one at a time, and only when its 20-second gate is open)."""
-    if index_key in _DERIV_M_PENDING or time.time() - _DERIV_M_CACHE.get(index_key, 0) < (20 if index_key in SYNTHETIC_CONFIG else 90):
+    _ck = ("ag:" + index_key) if ag else index_key
+    if _ck in _DERIV_M_PENDING or time.time() - _DERIV_M_CACHE.get(_ck, 0) < (20 if index_key in SYNTHETIC_CONFIG else 90):
         return
     if index_key in DSC_EXTRA_CONFIG and index_key not in _DSC_EXTRA_OK:
         return
 
     async def _go():
         try:
-            await _deriv_m_refresh(index_key)
+            await _deriv_m_refresh(index_key, ag)
         finally:
-            _DERIV_M_PENDING.discard(index_key)
+            _DERIV_M_PENDING.discard(_ck)
 
-    _DERIV_M_PENDING.add(index_key)
+    _DERIV_M_PENDING.add(_ck)
     t = asyncio.ensure_future(_go())
     _DERIV_M_TASKS.add(t)
     t.add_done_callback(_DERIV_M_TASKS.discard)
@@ -20006,7 +20035,7 @@ _BC_BUSY_I = {"i": 0}
 
 async def run_dsc_bc_busy(context):
     try:
-        if not (DSC_EXTRA and DSC_BC_BUSY):
+        if not (DSC_EXTRA and DSC_BC_BUSY) or DSC_AG_VOL:
             return
         keys = [k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK and k in _BC_BUSY_THR]
         if not keys:
@@ -22388,7 +22417,7 @@ async def _dsc_tick_one_inner(context, account):
             return
 
         # Trial (Henry, 12 Dec): the Aggressive Scalper opens NEW trades only on Boom / Crash. Trades already open on any index were looked after above.
-        if mode is DSC_MODES["aggressive"] and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY and index_key not in DSC_EXTRA_CONFIG:
+        if mode is DSC_MODES["aggressive"] and DSC_EXTRA and not _ag_new_ok(index_key):
             return
         # ---- stop conditions -------------------------------------------
         if account.get("trading_paused"):
@@ -22415,8 +22444,9 @@ async def _dsc_tick_one_inner(context, account):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
             # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
             st["phase"] = "armed"
-            _deriv_m_kick(index_key)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv
-            _s = _DSIG.get(index_key)
+            _ag = DSC_AG_VOL and account["deriv_bot_choice"] == "aggressive"     # 13 Dec: the scalper has its own entry table, Account Flip keeps the shared one
+            _deriv_m_kick(index_key, _ag)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv
+            _s = (_DSIG_AG if _ag else _DSIG).get(index_key)
             if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
                 return
             direction = _s[1]
@@ -22560,7 +22590,7 @@ async def _dsc_auto_targets(a):
     uid, mode = str(a["user_id"]), a["deriv_bot_choice"]
     # Boom / Crash / Jump (confirmed ones only) are for the Aggressive Scalper alone; Account Flip keeps the Volatility indices
     pairs = list(DERIV_AUTOTRADE_PAIRS) + ([k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK] if (DSC_EXTRA and mode == "aggressive") else [])
-    if mode == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY:
+    if mode == "aggressive" and _AG_MULTI:
         # Boom / Crash trial (Henry, 12 Dec): one trade per market, but several markets at the same time, as long as the account has the money.
         # Every live trade is looked after; every market with a fresh entry for its side gets a new trade.
         if uid not in _DSC_AUTO_ADOPTED:
@@ -22570,10 +22600,10 @@ async def _dsc_auto_targets(a):
         _new = []
         if DERIV_FROM_SIGNALS:
             for p in pairs:
-                if p in _open or p not in DSC_EXTRA_CONFIG:
+                if p in _open or not _ag_new_ok(p):
                     continue
-                _deriv_m_kick(p)
-                _s = _DSIG.get(p)
+                _deriv_m_kick(p, DSC_AG_VOL)
+                _s = (_DSIG_AG if DSC_AG_VOL else _DSIG).get(p)
                 if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                     _new.append(p)
         return _open + _new
@@ -22589,7 +22619,7 @@ async def _dsc_auto_targets(a):
         return sorted(pairs, key=lambda k: 0 if _sym_of.get(k) in _open_syms else 1)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
         # trial: the Aggressive Scalper takes new entries only on Boom / Crash (trades already open on any index are still looked after above)
-        _new_pairs = [k for k in pairs if k in DSC_EXTRA_CONFIG] if (mode == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY) else pairs
+        _new_pairs = [k for k in pairs if _ag_new_ok(k)] if (mode == "aggressive" and DSC_EXTRA) else pairs
         for p in _new_pairs:
             _deriv_m_kick(p)
             _s = _DSIG.get(p)
@@ -22607,7 +22637,7 @@ async def _dsc_auto_targets(a):
 
 async def _dsc_tick_auto(context, a):
     uid = str(a["user_id"])
-    _multi = a["deriv_bot_choice"] == "aggressive" and DSC_EXTRA and DSC_AGGR_EXTRA_ONLY
+    _multi = a["deriv_bot_choice"] == "aggressive" and _AG_MULTI
     for p in await _dsc_auto_targets(a):
         await _dsc_tick_one(context, dict(a, deriv_pair_choice=p))
         if not _multi and (_DSC["st"].get((uid, p)) or {}).get("phase") == "open":

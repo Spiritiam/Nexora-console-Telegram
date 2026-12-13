@@ -20103,12 +20103,12 @@ async def run_bc_tick_save(context=None):
 
 # 13 Dec 2026 (Henry): one-off, read-only collection of 90 days of 1-minute candles for Volatility 75, Volatility 100 and Volatility 75 (1s) into bc_candles (tf=60),
 # so entries (30-minute manipulation, 4-hour manipulation, ...) can be tested on real data before the Aggressive Scalper goes back to them. No trading is touched.
-VOL_HIST_SYMBOLS = os.getenv("VOL_HIST_SYMBOLS", "R_75,R_100,1HZ75V")
+VOL_HIST_SYMBOLS = os.getenv("VOL_HIST_SYMBOLS", "R_10,R_25,R_50,1HZ10V,1HZ25V,1HZ50V,1HZ100V")   # second round (13 Dec); R_75, R_100 and 1HZ75V were pulled in the first
 
 
 async def run_vol_history_pull(context=None):
     try:
-        if not DERIV_SERVICE_TOKEN or await asyncio.to_thread(_napp_state_get, "vol_hist_pull_1"):
+        if not DERIV_SERVICE_TOKEN or await asyncio.to_thread(_napp_state_get, "vol_hist_pull_2"):
             return
         data = await deriv_get_options_accounts(DERIV_SERVICE_TOKEN)
         lst = (data or {}).get("data")
@@ -20119,9 +20119,20 @@ async def run_vol_history_pull(context=None):
         if not ws_url:
             print("[VOL HIST] skipped: no connection", flush=True)
             return
-        await asyncio.to_thread(_napp_state_set, "vol_hist_pull_1", "1")
+        await asyncio.to_thread(_napp_state_set, "vol_hist_pull_2", "1")
+        cur = (lst[0].get("currency") or "USD") if lst else "USD"
         total = 0
         async with websockets.connect(ws_url, open_timeout=15, close_timeout=5) as ws:
+            # which multipliers does Deriv accept on each of these markets? (a quote only, no trade)
+            for sym in ["1HZ10V", "1HZ25V", "1HZ50V", "1HZ75V", "1HZ100V", "R_10", "R_25", "R_50", "R_75", "R_100"]:
+                try:
+                    await ws.send(json.dumps({"proposal": 1, "amount": 5, "basis": "stake", "contract_type": "MULTUP", "currency": cur, "multiplier": 7, "underlying_symbol": sym}))
+                    pr = json.loads(await asyncio.wait_for(ws.recv(), 15))
+                    err = (pr.get("error") or {}).get("message", "")
+                    print(f"[VOL MULT] {sym}: {err[:140] if err else 'x7 accepted'}", flush=True)
+                except Exception as ex2:
+                    print(f"[VOL MULT] {sym}: {type(ex2).__name__}", flush=True)
+                await asyncio.sleep(0.5)
             for sym in [x.strip() for x in VOL_HIST_SYMBOLS.split(",") if x.strip()]:
                 end, got = int(time.time()), 0
                 for _page in range(27):      # 27 x 5000 one-minute candles = 93 days
@@ -46312,7 +46323,7 @@ def main():
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
     job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
-    job_queue.run_once(run_vol_history_pull, when=420, name="vol_hist_pull")   # 13 Dec: one-off Volatility 75 / 100 / 75 (1s) candle history for the scalper test
+    job_queue.run_once(run_vol_history_pull, when=300, name="vol_hist_pull")   # 13 Dec: one-off Volatility 75 / 100 / 75 (1s) candle history for the scalper test
     job_queue.run_repeating(run_bc_tick_save, interval=600, first=330, name="bc_tick_save")   # 13 Dec: saves every Boom / Crash tick (all six markets) for a later model
     job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")

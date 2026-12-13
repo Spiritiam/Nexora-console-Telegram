@@ -18209,6 +18209,9 @@ DSC_AG_VOL = os.getenv("DSC_AG_VOL", "1") == "1"
 DSC_AG_CFG = {"r10": (14400, "bot4h"), "r50": (14400, "bot4h"), "r75": (14400, "bot4h"), "r100": (3600, "session"),
               "hz10": (1800, "session"), "hz50": (14400, "bot4h"), "hz75": (3600, "session"), "hz100": (1800, "session")}
 _DSIG_AG = {}      # Aggressive Scalper's own entries: market -> (time, direction)
+# 13 Dec (Henry): "mix B" of the pattern test - buys from Bullish Engulfing / Falling Wedge / Bullish Flag on 30-minute candles, sells from the manipulation entry above.
+# AG_PATTERN_BUYS=0 goes back to the manipulation entry for both sides.
+AG_PATTERN_BUYS = os.getenv("AG_PATTERN_BUYS", "1") == "1"
 
 
 def _ag_new_ok(index_key):
@@ -19812,6 +19815,31 @@ async def _deriv_mood_entry(index_key, d):
     return d, mood
 
 
+_AG_PAT_DONE = {}      # market -> time of the last 30-minute candle already checked for a buy pattern
+
+
+async def _ag_pattern_refresh(index_key):
+    """13 Dec 2026 (Henry, mix "B"): the Aggressive Scalper and Account Flip BUY on a Bullish Engulfing, Falling Wedge or Bullish Flag that has just completed on the 30-minute
+    candle (all day, any hour); SELLS stay on the manipulation entry. Checked once per closed 30-minute candle per market."""
+    import ag_patterns
+    secs = 1800
+    now = time.time()
+    last_t = (int(now) // secs) * secs - secs          # opening time of the latest closed 30-minute candle
+    if _AG_PAT_DONE.get(index_key) == last_t or now - (last_t + secs) < 3:
+        return
+    rows = await deriv_get_historical_candles(_dsc_cfg_any(index_key)["symbol"], secs, 120, int(now))
+    cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []) if int(r["time"]) + secs <= now + 1)
+    if len(cs) < 32 or cs[-1][0] != last_t:
+        return                                          # not there yet: tried again on the next round
+    _AG_PAT_DONE[index_key] = last_t
+    if any(cs[k + 1][0] - cs[k][0] != secs for k in range(len(cs) - 31, len(cs) - 1)):
+        return                                          # a gap in the recent candles: skip this one
+    name = ag_patterns.pattern_buy([x[1] for x in cs], [x[2] for x in cs], [x[3] for x in cs], [x[4] for x in cs])
+    if name and (_DSIG_AG.get(index_key) or (0, None))[0] != last_t + secs:
+        _DSIG_AG[index_key] = (last_t + secs, "BUY")
+        print(f"[DERIV M] {index_key} BUY on a {name} on the closed 30-minute candle - Aggressive Scalper / Account Flip can take it", flush=True)
+
+
 async def _deriv_m_refresh(index_key, ag=False):
     """Looks at the last two closed candles of this index's chosen timeframe; a fresh manipulation becomes _DSIG[index] = (candle close time, direction)."""
     _cfgt, _sigd, _ck = (DSC_AG_CFG, _DSIG_AG, "ag:" + index_key) if ag else (DERIV_M_CFG, _DSIG, index_key)
@@ -19823,6 +19851,11 @@ async def _deriv_m_refresh(index_key, ag=False):
     if time.time() - last < (20 if index_key in SYNTHETIC_CONFIG else 90):
         return
     _DERIV_M_CACHE[_ck] = time.time()
+    if ag and AG_PATTERN_BUYS:
+        try:
+            await _ag_pattern_refresh(index_key)
+        except Exception as e:
+            print(f"[DERIV M] {index_key} pattern look-up failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
     secs, kind = _cfgt[index_key]
     try:
         now = time.time()
@@ -19837,6 +19870,8 @@ async def _deriv_m_refresh(index_key, ag=False):
         if (kind == "bot4h" and hr not in (8, 12, 16)) or (kind == "session" and not (8 <= hr < 20)):
             return
         d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+        if ag and AG_PATTERN_BUYS and d == "BUY":
+            d = None          # mix B: buys come from the patterns, the manipulation entry only sells
         if d and DERIV_BOT_MOOD and not ag:
             _d2, _why = await _deriv_mood_entry(index_key, d)
             if _d2 != d:

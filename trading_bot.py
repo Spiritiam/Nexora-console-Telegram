@@ -22444,7 +22444,7 @@ async def _dsc_tick_one_inner(context, account):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
             # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
             st["phase"] = "armed"
-            _ag = DSC_AG_VOL and account["deriv_bot_choice"] == "aggressive"     # 13 Dec: the scalper has its own entry table, Account Flip keeps the shared one
+            _ag = DSC_AG_VOL and account["deriv_bot_choice"] in ("aggressive", "flip_sr")     # 13 Dec: Aggressive Scalper and Account Flip both use the tested entry table (their own exits are unchanged)
             _deriv_m_kick(index_key, _ag)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv
             _s = (_DSIG_AG if _ag else _DSIG).get(index_key)
             if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
@@ -22590,6 +22590,8 @@ async def _dsc_auto_targets(a):
     uid, mode = str(a["user_id"]), a["deriv_bot_choice"]
     # Boom / Crash / Jump (confirmed ones only) are for the Aggressive Scalper alone; Account Flip keeps the Volatility indices
     pairs = list(DERIV_AUTOTRADE_PAIRS) + ([k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK] if (DSC_EXTRA and mode == "aggressive") else [])
+    if DSC_EXTRA and DSC_AG_VOL and mode == "flip_sr":     # 13 Dec (Henry): Account Flip trades the same markets as the scalper, incl. the 1s ones (never Boom / Crash)
+        pairs += [k for k in DSC_AG_CFG if k in DSC_EXTRA_CONFIG and k in _DSC_EXTRA_OK]
     if mode == "aggressive" and _AG_MULTI:
         # Boom / Crash trial (Henry, 12 Dec): one trade per market, but several markets at the same time, as long as the account has the money.
         # Every live trade is looked after; every market with a fresh entry for its side gets a new trade.
@@ -22619,10 +22621,11 @@ async def _dsc_auto_targets(a):
         return sorted(pairs, key=lambda k: 0 if _sym_of.get(k) in _open_syms else 1)
     if DERIV_FROM_SIGNALS and mode in ("aggressive", "flip_sr"):
         # trial: the Aggressive Scalper takes new entries only on Boom / Crash (trades already open on any index are still looked after above)
-        _new_pairs = [k for k in pairs if _ag_new_ok(k)] if (mode == "aggressive" and DSC_EXTRA) else pairs
+        _new_pairs = [k for k in pairs if _ag_new_ok(k)] if (mode == "aggressive" and DSC_EXTRA) else ([k for k in pairs if k in DSC_AG_CFG] if (mode == "flip_sr" and DSC_AG_VOL) else pairs)
         for p in _new_pairs:
-            _deriv_m_kick(p)
-            _s = _DSIG.get(p)
+            _agf = DSC_AG_VOL and mode in ("aggressive", "flip_sr")
+            _deriv_m_kick(p, _agf)
+            _s = (_DSIG_AG if _agf else _DSIG).get(p)
             if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                 return [p]
         return []

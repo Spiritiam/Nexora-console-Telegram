@@ -18187,7 +18187,9 @@ DSC_EXTRA_CONFIG = {
 }
 # 12 Dec (Henry): trial. Only Boom and Crash are switched on for now (Jump stays off, ready to switch on later with DSC_EXTRA_KEYS=all),
 # and the Aggressive Scalper takes NEW entries only on them (DSC_AGGR_EXTRA_ONLY=0 puts it back on the Volatility indices as well).
-DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom300,boom500,boom1000,crash300,crash500,crash1000")
+# 13 Dec (Henry): after 44 real trades only Boom 500 and Crash 300 were in profit, so only those two trade for now.
+# DSC_EXTRA_KEYS=boom300,boom500,boom1000,crash300,crash500,crash1000 brings the other four back.
+DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "boom500,crash300")
 DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
 # Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
 # Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
@@ -20028,6 +20030,62 @@ async def run_dsc_bc_busy(context):
                 print(f"[BC BUSY] {k} getting busy (x{ratio:.2f} its normal) -> {d} - Aggressive Scalper can take it", flush=True)
     except Exception as ex:
         print(f"[BC BUSY] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
+# 13 Dec 2026 (Henry): saves every tick of the six Boom / Crash markets (all six, even the ones not trading) so a proper model can be trained later.
+# Read-only on Deriv. One row per market per hour (the ticks as two lists), so a day is only ~144 rows. Safe to repeat: rows are keyed by market and hour.
+BC_TICK_SAVE = os.getenv("BC_TICK_SAVE", "1") == "1"
+
+
+async def run_bc_tick_save(context=None):
+    try:
+        if not (DSC_EXTRA and BC_TICK_SAVE and DERIV_SERVICE_TOKEN):
+            return
+        data = await deriv_get_options_accounts(DERIV_SERVICE_TOKEN)
+        lst = (data or {}).get("data")
+        if not isinstance(lst, list):
+            lst = (data or {}).get("accounts")
+        if not lst:
+            print("[BC TICKS] skipped: Deriv account list not available", flush=True)
+            return
+        acct = lst[0].get("account_id") or lst[0].get("loginid") or lst[0].get("id")
+        ws_url = await deriv_get_otp_url(DERIV_SERVICE_TOKEN, acct) if acct else None
+        if not ws_url:
+            print("[BC TICKS] skipped: no connection", flush=True)
+            return
+        saved, rows_n = 0, 0
+        async with websockets.connect(ws_url, open_timeout=15, close_timeout=5) as ws:
+            for k, cfg in DSC_EXTRA_CONFIG.items():
+                if not k.startswith(("boom", "crash")):
+                    continue
+                await ws.send(json.dumps({"ticks_history": cfg["symbol"], "style": "ticks", "count": 5000, "end": "latest"}))
+                r = json.loads(await asyncio.wait_for(ws.recv(), 20))
+                if "error" in r:
+                    print(f"[BC TICKS] {k}: {str(r['error'].get('message'))[:80]}", flush=True)
+                    continue
+                h = r.get("history") or {}
+                ts, ps = h.get("times") or [], h.get("prices") or []
+                m = min(len(ts), len(ps))
+                if m == 0:
+                    continue
+                groups = {}
+                for i in range(m):
+                    e = int(ts[i])
+                    groups.setdefault(e - e % 3600, []).append((e, float(ps[i])))
+                first_hour = min(groups)
+                if m >= 5000 and min(e for e, _ in groups[first_hour]) > first_hour + 15:
+                    del groups[first_hour]     # the oldest hour is cut short by the 5000 limit; its full copy was saved earlier
+                body = [{"symbol": cfg["symbol"], "hour": hr, "n": len(v), "t": [e - hr for e, _ in v], "p": [q for _, q in v]} for hr, v in groups.items()]
+                if body:
+                    await asyncio.to_thread(lambda b=body: requests.post(
+                        f"{SUPABASE_URL}/rest/v1/bc_ticks", json=b, timeout=30,
+                        headers=dict(sb_headers(), Prefer="resolution=merge-duplicates,return=minimal")))
+                    saved += sum(x["n"] for x in body)
+                    rows_n += len(body)
+                await asyncio.sleep(0.5)
+        print(f"[BC TICKS] saved {saved} ticks in {rows_n} hourly rows", flush=True)
+    except Exception as ex:
+        print(f"[BC TICKS] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
 async def run_bc_history_pull(context=None):
@@ -46193,6 +46251,7 @@ def main():
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
     job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
+    job_queue.run_repeating(run_bc_tick_save, interval=900, first=330, name="bc_tick_save")   # 13 Dec: saves every Boom / Crash tick (all six markets) for a later model
     job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")
     job_queue.run_repeating(run_news_alert_job, interval=300, first=120, name="news_alert_push")

@@ -20101,6 +20101,54 @@ async def run_bc_tick_save(context=None):
         print(f"[BC TICKS] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
+# 13 Dec 2026 (Henry): one-off, read-only collection of 90 days of 1-minute candles for Volatility 75, Volatility 100 and Volatility 75 (1s) into bc_candles (tf=60),
+# so entries (30-minute manipulation, 4-hour manipulation, ...) can be tested on real data before the Aggressive Scalper goes back to them. No trading is touched.
+VOL_HIST_SYMBOLS = os.getenv("VOL_HIST_SYMBOLS", "R_75,R_100,1HZ75V")
+
+
+async def run_vol_history_pull(context=None):
+    try:
+        if not DERIV_SERVICE_TOKEN or await asyncio.to_thread(_napp_state_get, "vol_hist_pull_1"):
+            return
+        data = await deriv_get_options_accounts(DERIV_SERVICE_TOKEN)
+        lst = (data or {}).get("data")
+        if not isinstance(lst, list):
+            lst = (data or {}).get("accounts")
+        acct = (lst[0].get("account_id") or lst[0].get("loginid") or lst[0].get("id")) if lst else None
+        ws_url = await deriv_get_otp_url(DERIV_SERVICE_TOKEN, acct) if acct else None
+        if not ws_url:
+            print("[VOL HIST] skipped: no connection", flush=True)
+            return
+        await asyncio.to_thread(_napp_state_set, "vol_hist_pull_1", "1")
+        total = 0
+        async with websockets.connect(ws_url, open_timeout=15, close_timeout=5) as ws:
+            for sym in [x.strip() for x in VOL_HIST_SYMBOLS.split(",") if x.strip()]:
+                end, got = int(time.time()), 0
+                for _page in range(27):      # 27 x 5000 one-minute candles = 93 days
+                    await ws.send(json.dumps({"ticks_history": sym, "style": "candles", "granularity": 60, "count": 5000, "end": end}))
+                    r = json.loads(await asyncio.wait_for(ws.recv(), 30))
+                    if "error" in r:
+                        print(f"[VOL HIST] {sym}: {str(r['error'].get('message'))[:80]}", flush=True)
+                        break
+                    rows = r.get("candles") or []
+                    if not rows:
+                        break
+                    body = [{"symbol": sym, "tf": 60, "t": int(c["epoch"]), "o": float(c["open"]), "h": float(c["high"]),
+                             "l": float(c["low"]), "c": float(c["close"])} for c in rows]
+                    for i in range(0, len(body), 1000):
+                        await asyncio.to_thread(lambda b=body[i:i + 1000]: requests.post(
+                            f"{SUPABASE_URL}/rest/v1/bc_candles", json=b, timeout=30,
+                            headers=dict(sb_headers(), Prefer="resolution=merge-duplicates,return=minimal")))
+                    got += len(body)
+                    end = min(int(c["epoch"]) for c in rows) - 1
+                    await asyncio.sleep(1.2)
+                total += got
+                print(f"[VOL HIST] {sym} saved ({got} candles)", flush=True)
+        print(f"[VOL HIST] done: {total} candles saved", flush=True)
+    except Exception as ex:
+        print(f"[VOL HIST] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+
+
 async def run_bc_history_pull(context=None):
     """12 Dec 2026 (Henry): collects the candle history of the Boom and Crash markets (1-hour, 15-minute, 5-minute) into the bc_candles table, once, so a Boom / Crash model can be
     built and tested from it. Read-only on Deriv (candles only). Safe to repeat: rows are keyed by market, timeframe and time."""
@@ -46264,6 +46312,7 @@ def main():
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
     job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
+    job_queue.run_once(run_vol_history_pull, when=420, name="vol_hist_pull")   # 13 Dec: one-off Volatility 75 / 100 / 75 (1s) candle history for the scalper test
     job_queue.run_repeating(run_bc_tick_save, interval=600, first=330, name="bc_tick_save")   # 13 Dec: saves every Boom / Crash tick (all six markets) for a later model
     job_queue.run_once(run_bc_history_pull, when=240, name="bc_hist_pull")   # one-off: Boom / Crash candle history for the model   # Boom / Crash quiet-time entry
     job_queue.run_daily(run_learning_tip_job, time=datetime.strptime("09:00", "%H:%M").time().replace(tzinfo=timezone.utc), name="learning_tip_push")

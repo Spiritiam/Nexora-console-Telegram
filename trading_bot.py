@@ -22592,7 +22592,7 @@ async def _dsc_auto_targets(a):
     pairs = list(DERIV_AUTOTRADE_PAIRS) + ([k for k in DSC_EXTRA_CONFIG if k in _DSC_EXTRA_OK] if (DSC_EXTRA and mode == "aggressive") else [])
     if DSC_EXTRA and DSC_AG_VOL and mode == "flip_sr":     # 13 Dec (Henry): Account Flip trades the same markets as the scalper, incl. the 1s ones (never Boom / Crash)
         pairs += [k for k in DSC_AG_CFG if k in DSC_EXTRA_CONFIG and k in _DSC_EXTRA_OK]
-    if mode == "aggressive" and _AG_MULTI:
+    if (mode == "aggressive" and _AG_MULTI) or (mode == "flip_sr" and DSC_EXTRA and DSC_AG_VOL):   # 13 Dec (Henry): Account Flip also holds one trade per market, like the scalper
         # Boom / Crash trial (Henry, 12 Dec): one trade per market, but several markets at the same time, as long as the account has the money.
         # Every live trade is looked after; every market with a fresh entry for its side gets a new trade.
         if uid not in _DSC_AUTO_ADOPTED:
@@ -22640,7 +22640,7 @@ async def _dsc_auto_targets(a):
 
 async def _dsc_tick_auto(context, a):
     uid = str(a["user_id"])
-    _multi = a["deriv_bot_choice"] == "aggressive" and _AG_MULTI
+    _multi = (a["deriv_bot_choice"] == "aggressive" and _AG_MULTI) or (a["deriv_bot_choice"] == "flip_sr" and DSC_EXTRA and DSC_AG_VOL)
     for p in await _dsc_auto_targets(a):
         await _dsc_tick_one(context, dict(a, deriv_pair_choice=p))
         if not _multi and (_DSC["st"].get((uid, p)) or {}).get("phase") == "open":

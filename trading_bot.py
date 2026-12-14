@@ -2952,16 +2952,28 @@ async def run_bad_key_notify(context: ContextTypes.DEFAULT_TYPE):
         print(f"[XC] bad-key notifier error: {type(e).__name__}: {e}")
 
 
-async def _xc_get_positions(metaapi_account_id, mt5_symbol):
+_XC_POS_SHARED = {}
+
+
+async def _xc_get_positions(metaapi_account_id, mt5_symbol, shared_ttl=0):
     """Open positions on this symbol, or None when the lookup FAILED (so callers
-    can refuse to trade when unsure - never assume 'no position')."""
+    can refuse to trade when unsure - never assume 'no position').
+    shared_ttl > 0 (seconds): reuse the account's position list another market just fetched, so one account holding several markets costs one broker call per tick."""
     try:
         connection = await get_client_mt5_connection(metaapi_account_id)
         if connection is None:
             return None
-        positions = await asyncio.wait_for(connection.get_positions(), timeout=15)
-        if isinstance(positions, dict):
-            positions = positions.get("positions", [])
+        positions = None
+        if shared_ttl:
+            _h = _XC_POS_SHARED.get(metaapi_account_id)
+            if _h and time.time() - _h[0] < shared_ttl:
+                positions = _h[1]
+        if positions is None:
+            positions = await asyncio.wait_for(connection.get_positions(), timeout=15)
+            if isinstance(positions, dict):
+                positions = positions.get("positions", [])
+            if shared_ttl:
+                _XC_POS_SHARED[metaapi_account_id] = (time.time(), positions)
         target = mt5_symbol.upper()
         return [
             p for p in positions
@@ -7722,6 +7734,11 @@ SC_MODES = {
 # Account Flip's extra layers: start at +20 pips, stop 10 pips behind (+$2 -> stop at +$1). Other markets keep their usual trailing.
 SC_GOLD_LAYER_SL_PIPS = 30  # Account Flip: stop for each extra gold entry
 SC_GOLD_TRAIL = {"xauusd": {"first": (40, 10), "layer": (20, 10)}}
+# 15 Dec 2026 (Henry): US30 and US Tech (Aggressive Scalper only) start trailing at +100 points (2 x the 50 point stop; $5 on 0.05 lot), and the moment
+# it starts the stop locks +96 points ($4.80 on 0.05 lot); after that it trails behind price as before. In points so every lot size gets the same rule.
+# Env SC_INDEX_TRAIL=0 switches it off (back to starting at +50).
+SC_INDEX_TRAIL = os.getenv("SC_INDEX_TRAIL", "1") == "1"
+SC_INDEX_TRAIL_PAIRS = {"us30": (100, 96), "nas100": (100, 96)}   # (start at +points, lock +points)
 SC_PAIR_CFG = {
     "xauusd": {"pip": 0.1,   "max_spread_pips": 4},
     "xauusd247": {"pip": 0.1, "max_spread_pips": 4},
@@ -7946,16 +7963,17 @@ def sc_trail_target(direction, entry, cur, cur_sl, pip, cfg=None):
     act = cfg["trail_activate_pips"] * pip
     trail = cfg["trail_pips"] * pip
     step = cfg["trail_min_step_pips"] * pip
+    lock = (cfg.get("trail_lock_pips") or 0) * pip   # 15 Dec 2026: US30 / US Tech - the moment the trail starts the stop jumps to this much profit
     if direction == "BUY":
         if cur - entry < act:
             return None
-        tgt = max(cur - trail, entry)   # never below break-even once triggered
+        tgt = max(cur - trail, entry, entry + lock)   # never below break-even once triggered
         if cur_sl is not None and tgt <= cur_sl + step:
             return None
         return tgt
     if entry - cur < act:
         return None
-    tgt = min(cur + trail, entry)
+    tgt = min(cur + trail, entry, entry - lock) if lock else min(cur + trail, entry)
     if cur_sl is not None and tgt >= cur_sl - step:
         return None
     return tgt
@@ -8533,7 +8551,7 @@ async def _sc_tick_one(context, account):
 
         # ---- manage running trades -------------------------------------
         if st["phase"] in (None, "open"):
-            positions = await _xc_get_positions(acct_id, resolved)
+            positions = await _xc_get_positions(acct_id, resolved, shared_ttl=2.5)
             if positions is None:
                 return
             mine = [p for p in positions if str(p.get("id")) in st["pids"]
@@ -8569,6 +8587,9 @@ async def _sc_tick_one(context, account):
                         _is_layer = abs(entry - _fe) > 2 * pip
                         _act, _beh = SC_GOLD_TRAIL[pair_key]["layer" if _is_layer else "first"]
                         _tcfg = dict(cfg, trail_activate_pips=_act, trail_pips=_beh)
+                    if SC_INDEX_TRAIL and pair_key in SC_INDEX_TRAIL_PAIRS and account.get("bot_choice") == "aggressive_scalper" and not account.get("sl_override_pips"):
+                        _ia, _il = SC_INDEX_TRAIL_PAIRS[pair_key]
+                        _tcfg = dict(_tcfg, trail_activate_pips=_ia, trail_lock_pips=_il)
                     new_sl = sc_trail_target(direction, entry, cur, sl, pip, _tcfg)
                     if new_sl is not None:
                         new_sl = round(new_sl, decimals)
@@ -8936,10 +8957,9 @@ async def _sc_tick_auto(context, a):
                 _pos = None
             if not _pos:
                 continue
-        _ex = _SC_M4X_EXTRA.get(uid) or set()
         await _sc_tick_one(context, dict(a, pair_choice=p))
-        if (_SC["st"].get((uid, p)) or {}).get("phase") == "open" and not _ex:
-            break
+        # 15 Dec 2026 (Henry): no break after the first open market. It was left over from "one trade at a time"; since one trade per market (11 Dec) it meant that
+        # while Bitcoin or Oil was open, the other open markets (US30, US Tech, GBPJPY) were never looked at: no trailing, and their closes were noticed late.
 
 
 async def run_sc_tick(context: ContextTypes.DEFAULT_TYPE):

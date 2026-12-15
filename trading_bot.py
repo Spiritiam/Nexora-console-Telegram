@@ -4125,6 +4125,19 @@ async def run_redopic(context):
             return
         _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "btcusd")
         candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
+        if "tp1preview" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # Admin only, nothing goes to the channels or the app: the TP1 picture drawn up to the moment the trade showed TP1 (REDOPIC_AT, UTC),
+            # plus how high / low the candle feed actually went since the signal.
+            _posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+            _upto = datetime.fromisoformat(os.environ.get("REDOPIC_AT", "").strip()) if os.environ.get("REDOPIC_AT", "").strip() else datetime.utcnow()
+            _after = [c for c in (candles or []) if _candle_dt(c) is not None and _candle_dt(c) >= _posted - timedelta(minutes=5)]
+            _hi = max((float(c["high"]) for c in _after), default=None)
+            _lo = min((float(c["low"]) for c in _after), default=None)
+            _note = (f"Preview for you only (not posted). Candle feed since the signal: highest {_hi}, lowest {_lo}. "
+                     f"Entry {sig.get('entry_price')}, TP1 {sig.get('tp1')}. Picture drawn up to {_upto.strftime('%H:%M')} UTC.")
+            ok = await _send_signal_result_picture(sig, candles, _upto + timedelta(minutes=5), "TP1", admin_only=True, force=True, note=_note)
+            print(f"[REDOPIC] signal {sig.get('id')} TP1 preview sent to admin only: {ok} (feed high={_hi} low={_lo})", flush=True)
+            return
         if "slpic" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only: the SL picture for a signal whose picture was held, with what the candle feed shows. Nothing goes to the channels or the app.
             _posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)

@@ -4125,6 +4125,13 @@ async def run_redopic(context):
             return
         _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), "btcusd")
         candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
+        _use_mt = "mtcandles" in os.environ.get("REDOPIC_MODE", "").split(",")
+        if _use_mt:
+            _mts = PAIR_CONFIG[_pk].get("mt5_symbol")
+            _mc = await asyncio.to_thread(lambda: get_candles_metaapi(_mts, "5min", 1500) or get_candles_metaapi_backup(_mts, "5min", 1500))
+            print(f"[REDOPIC] MetaAPI candles for {_mts}: {len(_mc or [])}", flush=True)
+            if _mc:
+                candles = _mc
         if "tp1preview" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, nothing goes to the channels or the app: the TP1 picture drawn up to the moment the trade showed TP1 (REDOPIC_AT, UTC),
             # plus how high / low the candle feed actually went since the signal.
@@ -4135,7 +4142,7 @@ async def run_redopic(context):
             _lo = min((float(c["low"]) for c in _after), default=None)
             _note = (f"Preview for you only (not posted). Candle feed since the signal: highest {_hi}, lowest {_lo}. "
                      f"Entry {sig.get('entry_price')}, TP1 {sig.get('tp1')}. Picture drawn up to {_upto.strftime('%H:%M')} UTC.")
-            ok = await _send_signal_result_picture(sig, candles, _upto + timedelta(minutes=5), "TP1", admin_only=True, force=True, note=_note)
+            ok = await _send_signal_result_picture(sig, candles, _upto + timedelta(minutes=5), "TP1", admin_only=True, force=True, note=_note, use_given=_use_mt)
             print(f"[REDOPIC] signal {sig.get('id')} TP1 preview sent to admin only: {ok} (feed high={_hi} low={_lo})", flush=True)
             return
         if "slpic" in os.environ.get("REDOPIC_MODE", "").split(","):
@@ -44868,7 +44875,7 @@ async def _post_sl_to_channels(sig, photo):
     return _n
 
 
-async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False, force_channels=False, force=False):
+async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None, admin_only=False, skip_admin=False, note="", edit_existing=False, force_channels=False, force=False, use_given=False):
     """Sends the admin a chart of the signal up to the moment TP1 / TP2 was reached."""
     if not (ADMIN_USER_ID and _app_instance):
         return False
@@ -44896,7 +44903,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
         _tries = 0
         while True:
             try:
-                _big = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500, force_fresh=True)
+                _big = None if use_given else await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "5min", outputsize=1500, force_fresh=True)
                 if _big and len(_big) >= len(candles) - 5:
                     candles = _big
             except Exception:

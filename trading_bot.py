@@ -32621,7 +32621,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             print(f"[INNER CIRCLE] fundamental skipped: {e}")
             ic_fundamental = None
 
-    strength = "STRONG"
+    strength = "STRONG" if os.getenv("SIGNAL_STRONG_WORD", "0") == "1" else ""   # 15 Dec 2026 (Henry): titles read "BUY Gold" / "SELL Gold", no STRONG
 
     # SL/TP pip distances, per explicit instruction with EVERY value
     # below independently verified by calculation against each pair's
@@ -32886,7 +32886,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
 
     _mood_tag = await _signal_mood_tag("fx", matched_key, config) if matched_key in FX_SCAN_KEYS else ""
     response = (
-        f"{signal_emoji} <b>{strength} {direction} {display}</b>{_mood_tag}\n"
+        f"{signal_emoji} <b>{(strength + ' ') if strength else ''}{direction} {display}</b>{_mood_tag}\n"
         f"{_short_backed_line(narrative)}\n\n"
         f"🔹 <b>Entry Price:</b> {entry_price}\n"
         f"🔻 <b>SL:</b> {stop_loss}{sl_pips_txt}\n"

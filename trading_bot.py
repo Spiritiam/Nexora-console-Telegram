@@ -6611,6 +6611,75 @@ async def run_oil_trend_test(context):
         await _say(f"US Oil test failed: {type(e).__name__}: {str(e)[:200]}. Nothing changed.")
 
 
+async def run_oil_stop_test(context):
+    """One-off TEST (15 Dec 2026, no live change): is US Oil's stop too tight? The same US Oil signals (8-14 Dec, Exness 1-minute prices) replayed with wider stops,
+    once with the same targets and once with the targets widened by the same amount. 0.01 lot ($10 per $1.00 of price). Sent to the admin; runs once."""
+    if await asyncio.to_thread(_napp_state_get, "oilstop_done_1"):
+        return
+    async def _say(txt):
+        try:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt[:4000])
+        except Exception as _e:
+            print(f"[OIL STOP TEST] could not send: {_e}", flush=True)
+    try:
+        import mood_router
+        h1 = await asyncio.to_thread(_mt_hist_sync, "usoil", "H1", 45)
+        m1 = await asyncio.to_thread(_mt_hist_sync, "usoil", "M1", 9)
+        if len(h1) < 200 or len(m1) < 3000:
+            await _say(f"US Oil stop test: not enough Exness data ({len(h1)} one-hour, {len(m1)} one-minute candles). Nothing changed.")
+            return
+        H = [{"t": t, "ct": t + 3600, "o": o, "h": h, "l": l, "c": c} for (t, o, h, l, c) in h1[:-1]]
+        url = (f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.USOIL&status=in.(TP_HIT,SL_HIT)&posted_at=gte.2026-12-08T00:00:00"
+               f"&select=id,direction,posted_at,entry_price,stop_loss,take_profit,tp1,status,tp_detail&order=id&limit=1000")
+        resp = await asyncio.to_thread(lambda: requests.get(url, headers=sb_headers(), timeout=25))
+        sigs = resp.json()
+        base = []
+        for sg in sigs:
+            try:
+                T = datetime.fromisoformat(str(sg["posted_at"])).replace(tzinfo=timezone.utc).timestamp()
+                Hs = [x for x in H if x["ct"] <= T]
+                if len(Hs) < 30:
+                    continue
+                e = float(sg["entry_price"])
+                sld = abs(e - float(sg["stop_loss"]))
+                tp2d = abs(float(sg["take_profit"]) - e)
+                tp1d = abs(float(sg["tp1"]) - e) if sg.get("tp1") else tp2d
+                base.append({"mood": mood_router.mood(Hs)[0], "dir": sg["direction"], "e": e, "sld": sld, "tp1": tp1d, "tp2": tp2d, "t0": (T // 60 + 1) * 60})
+            except Exception:
+                continue
+        def run(sl_new, scale):
+            res = []
+            for b in base:
+                k = (sl_new / b["sld"]) if scale else 1.0
+                r = _otr_sim(m1, b["t0"], b["dir"], b["e"], sl_new, b["tp1"] * k, b["tp2"] * k)
+                if r is not None:
+                    res.append((b["mood"], r * 10.0))
+            return res
+        def fmt(res):
+            n = len(res)
+            w = sum(1 for _m, v in res if v > 0)
+            m = round(sum(v for _m, v in res))
+            return f"{n} signals, {w} won, {n - w} lost, {'+' if m >= 0 else '-'}${abs(m)}"
+        out = [f"US Oil stop test, 8-14 Dec, 0.01 lot, Exness prices. Now the stop is $0.50 of price (= $5 loss), TP1 $0.75, TP2 $1.50.", ""]
+        out.append("A) Wider stop, same targets:")
+        for sl in (0.5, 0.75, 1.0, 1.5, 3.0):
+            r = run(sl, False)
+            tr = [x for x in r if x[0] == "trending"]
+            out.append(f"  stop ${sl:.2f}: all {fmt(r)}")
+            out.append(f"      trending only: {fmt(tr)}")
+        out += ["", "B) Wider stop AND wider targets (same shape):"]
+        for sl in (0.75, 1.0, 1.5):
+            r = run(sl, True)
+            tr = [x for x in r if x[0] == "trending"]
+            out.append(f"  stop ${sl:.2f}: all {fmt(r)}")
+            out.append(f"      trending only: {fmt(tr)}")
+        await _say("\n".join(out))
+        await asyncio.to_thread(_napp_state_set, "oilstop_done_1", "1")
+    except Exception as e:
+        print(f"[OIL STOP TEST] failed: {type(e).__name__}: {e}", flush=True)
+        await _say(f"US Oil stop test failed: {type(e).__name__}: {str(e)[:200]}. Nothing changed.")
+
+
 async def run_m4_replay(context):
     """One-off TEST (M4_REPLAY=1): the 4-hour manipulation on its own. Saves to mlema_replay. Does not touch live trading."""
     print("[M4 REPLAY] starting", flush=True)
@@ -46795,7 +46864,8 @@ def main():
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
-    job_queue.run_once(run_oil_trend_test, when=200, name="oil_trend_test")  # one-off US Oil trend-rule test for the admin (runs once ever)
+    job_queue.run_once(run_oil_trend_test, when=200, name="oil_trend_test")
+    job_queue.run_once(run_oil_stop_test, when=260, name="oil_stop_test")  # one-off US Oil stop-width test for the admin (runs once ever)  # one-off US Oil trend-rule test for the admin (runs once ever)
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

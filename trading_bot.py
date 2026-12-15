@@ -4221,6 +4221,64 @@ async def run_redopic(context):
         print(f"[REDOPIC] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
 
 
+_TP1WATCH_RUNS = [0]
+
+
+async def run_tp1watch(context):
+    """Watcher (env TP1WATCH="<signal id>"): checks every minute whether the candles have touched TP1 of that signal. The moment they do, the TP1 picture is
+    posted once as a reply under the signal in the 3 channels (and saved for the app). If the stop loss is touched first, or 48 hours pass, the admin is told and
+    the watcher stops. Reads only; it never changes the signal or any trade."""
+    try:
+        sid = os.environ.get("TP1WATCH", "").strip()
+        if not sid:
+            context.job.schedule_removal()
+            return
+        if await asyncio.to_thread(_napp_state_get, f"tp1chan_{sid}"):
+            context.job.schedule_removal()
+            return
+        rows = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/signal_log?id=eq.{sid}&limit=1&select=*", headers=sb_headers(), timeout=15).json())
+        if not rows:
+            return
+        sig = rows[0]
+        posted = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        if datetime.utcnow() > posted + timedelta(hours=48):
+            await asyncio.to_thread(_napp_state_set, f"tp1chan_{sid}", "expired")
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"\u26a0\ufe0f {_ui_pair(sig.get('pair_name'))} TP1 watch stopped after 48 hours, TP1 was not touched.")
+            context.job.schedule_removal()
+            return
+        _pk = next((k for k, c in PAIR_CONFIG.items() if c["pair_name"] == sig.get("pair_name")), None)
+        if not _pk:
+            return
+        _TP1WATCH_RUNS[0] += 1
+        candles = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "5min", outputsize=1500, force_fresh=True)
+        res = _walk_signal_candles(sig, candles) if candles else None
+        use_given = False
+        if (not res or (res.get("tp1_t") is None and res.get("final") is None)) and _TP1WATCH_RUNS[0] % 3 == 0:
+            # Exness data first; every third minute also look at the paid MT5 candles in case Exness is behind.
+            _mts = PAIR_CONFIG[_pk].get("mt5_symbol")
+            _mc = await asyncio.to_thread(lambda: get_candles_metaapi(_mts, "5min", 1500) or get_candles_metaapi_backup(_mts, "5min", 1500))
+            _r2 = _walk_signal_candles(sig, _mc) if _mc else None
+            if _r2 and (_r2.get("tp1_t") is not None or _r2.get("final") is not None):
+                candles, res, use_given = _mc, _r2, True
+        if not res:
+            return
+        if res.get("tp1_t") is None:
+            if res.get("final") == "SL":
+                await asyncio.to_thread(_napp_state_set, f"tp1chan_{sid}", "sl_first")
+                await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"\u26a0\ufe0f {_ui_pair(sig.get('pair_name'))}: the candles touched the stop loss before TP1. TP1 watch stopped, nothing posted.")
+                context.job.schedule_removal()
+            return
+        await asyncio.to_thread(_napp_state_set, f"tp1chan_{sid}", "1")
+        ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", skip_admin=True, force_channels=True, use_given=use_given)
+        print(f"[TP1WATCH] signal {sid} TP1 picture posted to the channels: {ok}", flush=True)
+        await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"\u2705 {_ui_pair(sig.get('pair_name'))} hit TP1. The TP1 picture is posted to the 3 channels." if ok else f"\u26a0\ufe0f {_ui_pair(sig.get('pair_name'))} touched TP1 but the picture could not be posted, check the logs."))
+        context.job.schedule_removal()
+    except Exception as e:
+        print(f"[TP1WATCH] failed: {type(e).__name__}: {str(e)[:150]}", flush=True)
+
+
+
 def _short_backed_line(text):
     """'Backed by: ML model at a 5-minute support with 4-hour manipulation -> BUY.' becomes
     'ML + 5-minute support + 4-hour manipulation' (no 'Backed by', no arrow and side)."""
@@ -46894,6 +46952,8 @@ def main():
         job_queue.run_once(run_editcaps, when=90, name="editcaps")
     if os.environ.get("REDOPIC"):
         job_queue.run_once(run_redopic, when=90, name="redopic")
+    if os.environ.get("TP1WATCH"):
+        job_queue.run_repeating(run_tp1watch, interval=60, first=120, name="tp1watch")
     job_queue.run_repeating(run_pxt_off_sweep, interval=60, first=90, name="pxt_off_sweep")
     if os.getenv("EMAZONE_REPLAY", "0") == "1":
         job_queue.run_once(run_emazone_replay, when=150, name="emazone_replay")

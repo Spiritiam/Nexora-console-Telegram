@@ -6680,6 +6680,25 @@ async def run_oil_stop_test(context):
         await _say(f"US Oil stop test failed: {type(e).__name__}: {str(e)[:200]}. Nothing changed.")
 
 
+async def run_mood_style_sample(context):
+    """One-off (15 Dec 2026): sends the admin three sample signal titles with the market-mood word in different Telegram styles. No live change; runs once."""
+    if await asyncio.to_thread(_napp_state_get, "moodstyle_done_1"):
+        return
+    try:
+        body = "\n\U0001F539 <b>Entry Price:</b> 3704.81\n\U0001F53B <b>SL:</b> 3714.81 (100 pips)\n\U0001F538 <b>TP1:</b> 3689.81 (150 pips)\n\U0001F536 <b>TP2:</b> 3674.81 (300 pips)"
+        samples = [
+            ("Style 1, boxed word:", "\U0001F534 <b>SELL Gold</b> <code>Trending</code>" + body),
+            ("Style 2, blue word:", "\U0001F534 <b>SELL Gold</b> <a href=\"https://linktr.ee/SpiritFx\">Trending</a>" + body),
+            ("Style 3, quoted word:", "\U0001F534 <b>SELL Gold</b> \u201cTrending\u201d" + body),
+        ]
+        for label, txt in samples:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"{label}\n\n{txt}", parse_mode="HTML", disable_web_page_preview=True)
+            await asyncio.sleep(1)
+        await asyncio.to_thread(_napp_state_set, "moodstyle_done_1", "1")
+    except Exception as e:
+        print(f"[MOOD STYLE] failed: {type(e).__name__}: {e}", flush=True)
+
+
 async def run_m4_replay(context):
     """One-off TEST (M4_REPLAY=1): the 4-hour manipulation on its own. Saves to mlema_replay. Does not touch live trading."""
     print("[M4 REPLAY] starting", flush=True)
@@ -46865,7 +46884,8 @@ def main():
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
     job_queue.run_once(run_oil_trend_test, when=200, name="oil_trend_test")
-    job_queue.run_once(run_oil_stop_test, when=260, name="oil_stop_test")  # one-off US Oil stop-width test for the admin (runs once ever)  # one-off US Oil trend-rule test for the admin (runs once ever)
+    job_queue.run_once(run_oil_stop_test, when=260, name="oil_stop_test")
+    job_queue.run_once(run_mood_style_sample, when=120, name="mood_style_sample")  # one-off sample titles for the admin (runs once ever)  # one-off US Oil stop-width test for the admin (runs once ever)  # one-off US Oil trend-rule test for the admin (runs once ever)
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

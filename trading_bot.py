@@ -8536,8 +8536,9 @@ def _sc_account_cooloff_left_sync(user_id, pair_key):
 FSC_WAIT_PAIRS = {x.strip().upper() for x in os.getenv("FSC_WAIT_PAIRS", "XAUUSD,BTCUSD").split(",") if x.strip()}
 FSC_WAIT_MIN = float(os.getenv("FSC_WAIT_MIN", "60"))
 # 15 Dec 2026 (Henry): the same wait after every close now also covers Aggressive Scalper and Account Flip (Forex and Deriv, every market they trade).
+# 15 Dec 2026 (Henry): Aggressive Scalper and Account Flip wait 30 minutes (was 60); Full Signal Coverage keeps FSC_WAIT_MIN (60).
 # It replaces their old pauses (2 stop losses in a row, 3 trades the same way); SC_OLD_COOLOFF=1 brings the old pauses back. SC_WAIT_MIN=0 = no wait.
-SC_WAIT_MIN = float(os.getenv("SC_WAIT_MIN", "60"))
+SC_WAIT_MIN = float(os.getenv("SC_WAIT_MIN", "30"))
 SC_OLD_COOLOFF = os.getenv("SC_OLD_COOLOFF", "0") == "1"
 _FSC_WAIT_CACHE = {}
 _FSC_WAIT_LOGGED = {}

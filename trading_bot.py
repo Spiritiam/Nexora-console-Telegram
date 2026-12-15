@@ -9383,9 +9383,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("trading_paused"):
                 continue  # user turned the bot off - stop opening new trades, don't touch anything already open
 
-            if account.get("bot_choice") == "follow_channel" and str(pair_name).upper() in NO_AUTO_TRADE_PAIRS:
+            if account.get("bot_choice") in ("follow_channel", "copy_channel") and str(pair_name).upper() in NO_AUTO_TRADE_PAIRS:
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
-                continue  # Full Signal Coverage never trades this pair (signal still posts / can be requested)
+                continue  # 15 Dec 2026 (Henry): neither Full Signal Coverage nor SpiritFX Signals Only trades this pair (signal still posts / can be requested)
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair

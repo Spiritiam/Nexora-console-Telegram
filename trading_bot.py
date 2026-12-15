@@ -8289,6 +8289,50 @@ def _sc_account_cooloff_left_sync(user_id, pair_key):
     return max(0, int(left))
 
 
+# 15 Dec 2026 (Henry, option B): Full Signal Coverage only. After a Gold or Bitcoin trade closes on an account (win, loss or break-even), that account waits
+# FSC_WAIT_MIN minutes before it takes another signal on the same market. People request Gold / Bitcoin all day, and a request right after a break-even
+# close often lands on a reversal. Other markets, other accounts and the other bots are not affected. FSC_WAIT_MIN=0 switches it off.
+FSC_WAIT_PAIRS = {x.strip().upper() for x in os.getenv("FSC_WAIT_PAIRS", "XAUUSD,BTCUSD").split(",") if x.strip()}
+FSC_WAIT_MIN = float(os.getenv("FSC_WAIT_MIN", "60"))
+_FSC_WAIT_CACHE = {}
+_FSC_WAIT_LOGGED = {}
+
+
+def _fsc_wait_left_sync(user_id, pair):
+    """Seconds this account still has to wait on this market after its last closed Full Signal Coverage trade there. 0 = take the signal."""
+    pair = str(pair or "").upper()
+    if FSC_WAIT_MIN <= 0 or pair not in FSC_WAIT_PAIRS:
+        return 0
+    key = (str(user_id), pair)
+    now = time.time()
+    hit = _FSC_WAIT_CACHE.get(key)
+    if hit and now - hit[0] < 20:
+        ts = hit[1]
+    else:
+        try:
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/acct_trade_results?user_id=eq.{key[0]}&pair=eq.{pair}&status=eq.CLOSED&closed_at=not.is.null"
+                             f"&select=closed_at&order=closed_at.desc&limit=1", headers=sb_headers(), timeout=10)
+            rows = r.json() if r.status_code == 200 else None
+        except Exception:
+            rows = None
+        if not isinstance(rows, list):
+            return 0   # could not read: never block a trade because of a failed look-up
+        ts = 0.0
+        if rows:
+            try:
+                ts = _utc_ts(rows[0]["closed_at"])
+            except Exception:
+                ts = 0.0
+        _FSC_WAIT_CACHE[key] = (now - random.uniform(0, 10), ts)
+    if not ts:
+        return 0
+    left = ts + FSC_WAIT_MIN * 60 - now
+    if left > 0 and _FSC_WAIT_LOGGED.get(key) != ts:
+        _FSC_WAIT_LOGGED[key] = ts
+        print(f"[WAIT] {pair} user={key[0]}: last trade closed - waiting {int(left // 60)} more min before the next one on this market", flush=True)
+    return max(0, int(left))
+
+
 async def check_acct_open_trades(context):
     """Every ~90 s: finds follow-channel trades that have closed and records win/loss for the cool-off."""
     try:
@@ -8331,6 +8375,7 @@ async def check_acct_open_trades(context):
                     await asyncio.to_thread(lambda: requests.patch(
                         f"{SUPABASE_URL}/rest/v1/acct_trade_results?id=eq.{row['id']}", headers=sb_headers(), json=patch, timeout=10))
                     _SC_STREAK_CACHE.pop((str(row["user_id"]), str(row["pair"]).upper()), None)
+                    _FSC_WAIT_CACHE.pop((str(row["user_id"]), str(row["pair"]).upper()), None)
                 except Exception:
                     pass
 
@@ -9057,6 +9102,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair
+            if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_fsc_wait_left_sync, user_id, pair_name):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # Full Signal Coverage: Gold / Bitcoin trade closed less than FSC_WAIT_MIN minutes ago on this account
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_samedir_left_sync, user_id, pair_name, str(signal.get("direction") or "").upper()):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: 3 trades in a row the same direction on this pair, so this direction waits a while

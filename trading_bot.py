@@ -7390,7 +7390,7 @@ def _range_edge_dir(c5):
 
 
 SIGNAL_MOOD_TAG = os.getenv("SIGNAL_MOOD_TAG", "1") == "1"
-MOOD_TAG_LINK = os.getenv("MOOD_TAG_LINK", "https://linktr.ee/SpiritFx")   # where the blue mood word points if tapped
+MOOD_TAG_LINK = os.getenv("MOOD_TAG_LINK", os.getenv("SIGNAL_APP_URL", "https://spiritfxtradingacademy.com/app"))   # where the blue mood word points if tapped
 # 15 Dec 2026 (Henry): in a TRENDING market a Forex signal never goes against the last 24 hours' direction. If the strategy chain answers against it,
 # the signal is flipped to the trend side (same entry, same stop and targets distances). Nothing is skipped. Bitcoin only for now (tested on 13-14 Dec).
 # TREND_FLIP=0 turns it off; TREND_FLIP_PAIRS="btcusd,xauusd" adds markets.

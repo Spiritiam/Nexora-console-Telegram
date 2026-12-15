@@ -6016,7 +6016,7 @@ def _mt_hist_sync(pair_key, tf, days):
     from urllib.parse import urlencode
     broker = _exness_md_broker()
     inst = _exness_md_instrument(broker, PAIR_CONFIG[pair_key]["mt5_symbol"])
-    secs = {"M15": 900, "H1": 3600, "H4": 14400}[tf]
+    secs = {"M1": 60, "M5": 300, "M15": 900, "H1": 3600, "H4": 14400}[tf]
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=days)
     cur_end = now + timedelta(seconds=secs)
@@ -6496,6 +6496,119 @@ async def run_m4age_replay(context):
         print(f"[M4 AGE REPLAY] save failed: {e}", flush=True)
     print("[M4 AGE REPLAY] done " + json.dumps(summ["total"]), flush=True)
 
+
+
+def _otr_sim(M1, t0, direction, e, sld, tp1d, tp2d):
+    """15 Dec TEST helper: walk 1-minute candles [(t,o,h,l,c)] from t0. Returns price result (-sld / tp1d / tp2d) or None while still open.
+    A candle that touches both the stop and a target counts as the stop. After TP1 the stop moves to the entry (a return to it pays TP1)."""
+    cs = [c for c in M1 if c[0] >= t0]
+    if not cs:
+        return None
+    off = e - cs[0][1]
+    d = 1 if direction == "BUY" else -1
+    sl, t1, t2 = e - d * sld, e + d * tp1d, e + d * tp2d
+    hit1 = False
+    for (_t, _o, h, l, _c) in cs:
+        h += off
+        l += off
+        if not hit1:
+            if (d == 1 and l <= sl) or (d == -1 and h >= sl):
+                return -sld
+            if (d == 1 and h >= t2) or (d == -1 and l <= t2):
+                return tp2d
+            if (d == 1 and h >= t1) or (d == -1 and l <= t1):
+                hit1 = True
+        else:
+            if (d == 1 and h >= t2) or (d == -1 and l <= t2):
+                return tp2d
+            if (d == 1 and l <= e) or (d == -1 and h >= e):
+                return tp1d
+    return None
+
+
+def _otr_analyse(sigs, H, M1, mood_fn, mult):
+    """15 Dec TEST: per signal the market mood and the 24-hour trend at its time, the real result, and the result if it had been flipped. Returns rows."""
+    rows = []
+    for s in sigs:
+        try:
+            T = datetime.fromisoformat(str(s["posted_at"])).replace(tzinfo=timezone.utc).timestamp()
+            Hs = [x for x in H if x["ct"] <= T]
+            if len(Hs) < 30:
+                continue
+            md = mood_fn(Hs)[0]
+            net = Hs[-1]["c"] - Hs[-24]["c"]
+            trend = "BUY" if net > 0 else "SELL"
+            e = float(s["entry_price"])
+            sld = abs(e - float(s["stop_loss"]))
+            tp2d = abs(float(s["take_profit"]) - e)
+            tp1d = abs(float(s["tp1"]) - e) if s.get("tp1") else tp2d
+            win = s["status"] == "TP_HIT"
+            real = (tp1d if s.get("tp_detail") == "TP1" else tp2d) if win else -sld
+            t0 = (T // 60 + 1) * 60
+            same = _otr_sim(M1, t0, s["direction"], e, sld, tp1d, tp2d)
+            flip = _otr_sim(M1, t0, "SELL" if s["direction"] == "BUY" else "BUY", e, sld, tp1d, tp2d)
+            if same is None or flip is None:
+                continue
+            rows.append({"day": str(s["posted_at"])[:10], "mood": md, "dir": s["direction"], "against": s["direction"] != trend,
+                         "win": win, "real": real * mult, "same": same * mult, "flip": flip * mult})
+        except Exception:
+            continue
+    return rows
+
+
+async def run_oil_trend_test(context):
+    """One-off TEST (15 Dec 2026, no live change): would the Bitcoin trend rule (trending market + signal against the last 24 hours -> flip to the trend side)
+    have helped US Oil? Exness 1-minute candles for the price path, Exness 1-hour candles for the mood, the real US Oil results from signal_log (8-14 Dec).
+    Sent to the admin; runs once (remembered in app_push_state)."""
+    if await asyncio.to_thread(_napp_state_get, "oiltrend_done_1"):
+        return
+    async def _say(txt):
+        try:
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt[:4000])
+        except Exception as _e:
+            print(f"[OIL TEST] could not send: {_e}", flush=True)
+    try:
+        import mood_router
+        h1 = await asyncio.to_thread(_mt_hist_sync, "usoil", "H1", 45)
+        m1 = await asyncio.to_thread(_mt_hist_sync, "usoil", "M1", 9)
+        if len(h1) < 200 or len(m1) < 3000:
+            await _say(f"US Oil test: not enough Exness data ({len(h1)} one-hour, {len(m1)} one-minute candles). Nothing changed.")
+            return
+        H = [{"t": t, "ct": t + 3600, "o": o, "h": h, "l": l, "c": c} for (t, o, h, l, c) in h1[:-1]]
+        url = (f"{SUPABASE_URL}/rest/v1/signal_log?pair_name=eq.USOIL&status=in.(TP_HIT,SL_HIT)&posted_at=gte.2026-12-08T00:00:00"
+               f"&select=id,direction,posted_at,entry_price,stop_loss,take_profit,tp1,status,tp_detail&order=id&limit=1000")
+        resp = await asyncio.to_thread(lambda: requests.get(url, headers=sb_headers(), timeout=25))
+        sigs = resp.json()
+        rows = _otr_analyse(sigs, H, m1, mood_router.mood, 10.0)   # US Oil 0.01 lot: $10 per $1.00 of price (50 pips = $5)
+        def tot(rs, k):
+            return len(rs), sum(1 for x in rs if x[k] > 0), sum(1 for x in rs if x[k] <= 0), round(sum(x[k] for x in rs))
+        def line(label, rs, k):
+            n, w, l, m = tot(rs, k)
+            return f"{label}: {n} signals, {w} won, {l} lost, {'+' if m >= 0 else '-'}${abs(m)}"
+        ok = sum(1 for x in rows if (x["same"] > 0) == x["win"])
+        out = [f"US Oil test, 8-14 Dec, 0.01 lot, Exness prices. {len(rows)} of {len(sigs)} signals could be checked.",
+               f"Simulator agrees with the real result on {ok} of {len(rows)} (higher is more trustworthy).", "",
+               line("What really happened", rows, "real"), ""]
+        for mname in ("trending", "choppy", "reversing"):
+            rs = [x for x in rows if x["mood"] == mname]
+            if rs:
+                out.append(line(f"  in a {mname} market", rs, "real"))
+        B = [x for x in rows if x["mood"] == "trending" and x["against"]]
+        out += ["", "Bitcoin rule on oil (trending market, signal against the last 24 hours, flipped):",
+                line("  those signals as sent", B, "same"), line("  the same signals flipped", B, "flip")]
+        mixed = [{"v": (x["flip"] if x in B else x["same"])} for x in rows]
+        out += [line("  all oil, no rule", rows, "same"), line("  all oil, with the rule", mixed, "v")]
+        C = [x for x in rows if x["mood"] == "choppy" and x["against"]]
+        out += ["", "Extra: the same flip in choppy markets too:",
+                line("  those signals as sent", C, "same"), line("  the same signals flipped", C, "flip")]
+        for d in sorted({x["day"] for x in rows}):
+            rs = [x for x in rows if x["day"] == d]
+            out.append(line(f"  {d}", rs, "real"))
+        await _say("\n".join(out))
+        await asyncio.to_thread(_napp_state_set, "oiltrend_done_1", "1")
+    except Exception as e:
+        print(f"[OIL TEST] failed: {type(e).__name__}: {e}", flush=True)
+        await _say(f"US Oil test failed: {type(e).__name__}: {str(e)[:200]}. Nothing changed.")
 
 
 async def run_m4_replay(context):
@@ -46682,6 +46795,7 @@ def main():
     job_queue.run_once(run_manip_more_test, when=240, name="manip_more_test")  # one-off more-markets test for the admin
     job_queue.run_once(run_manip6_charts, when=240, name="manip6_charts")  # one-off charts for the admin
     job_queue.run_once(run_manip3_test, when=220, name="manip3_test")  # one-off test for the admin  # runs once ever (remembered in app_push_state); test only
+    job_queue.run_once(run_oil_trend_test, when=200, name="oil_trend_test")  # one-off US Oil trend-rule test for the admin (runs once ever)
     if os.getenv("M4_REPLAY", "0") == "1":
         job_queue.run_once(run_m4_replay, when=150, name="m4_replay")
     if os.getenv("MANIP_REPLAY", "0") == "1":

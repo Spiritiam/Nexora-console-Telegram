@@ -8380,6 +8380,42 @@ async def check_acct_open_trades(context):
                     pass
 
 
+async def _fsc_close_now(user_id, pair, metaapi_account_id):
+    """15 Dec 2026: closes the gap in the Gold / Bitcoin wait. The trade checker only notices a closed trade every ~90 s, so when a signal arrives
+    and this account has no open position on the broker but the database still lists an OPEN trade on this market, that trade has just closed:
+    record the close now (so the wait starts at once) and return True so the signal is skipped. Never blocks on a failed look-up."""
+    pair = str(pair or "").upper()
+    if FSC_WAIT_MIN <= 0 or pair not in FSC_WAIT_PAIRS:
+        return False
+    try:
+        r = await asyncio.to_thread(lambda: requests.get(
+            f"{SUPABASE_URL}/rest/v1/acct_trade_results?user_id=eq.{user_id}&pair=eq.{pair}&status=eq.OPEN&select=id,order_id,acct_ref&order=id.desc&limit=3",
+            headers=sb_headers(), timeout=10))
+        rows = r.json() if r.status_code == 200 else None
+    except Exception:
+        return False
+    if not isinstance(rows, list) or not rows:
+        return False
+    hit = False
+    for row in rows:
+        ref = row.get("acct_ref") or metaapi_account_id
+        profit = await asyncio.to_thread(_cbe_leg_profit_sync, ref, row.get("order_id"))
+        if profit is None:
+            continue   # not confirmed closed yet: the 90-second checker will record it
+        patch = {"status": "CLOSED", "profit": profit, "won": profit > ATR_LOSS_BELOW, "closed_at": datetime.utcnow().isoformat() + "Z"}
+        try:
+            await asyncio.to_thread(lambda: requests.patch(
+                f"{SUPABASE_URL}/rest/v1/acct_trade_results?id=eq.{row['id']}", headers=sb_headers(), json=patch, timeout=10))
+            _SC_STREAK_CACHE.pop((str(user_id), pair), None)
+            _FSC_WAIT_CACHE.pop((str(user_id), pair), None)
+            hit = True
+        except Exception:
+            pass
+    if hit:
+        print(f"[WAIT] {pair} user={user_id}: trade had just closed - waiting {int(FSC_WAIT_MIN)} min before the next one on this market", flush=True)
+    return hit
+
+
 _SC_M4CACHE = {}
 
 
@@ -9119,6 +9155,9 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 print(f"[MT5 AUTOTRADE FOLLOW] Signal {signal_id} ({pair_name}) for user {user_id} - already has an open position on this symbol, skipping to avoid stacking")
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue
+            if account.get("bot_choice") == "follow_channel" and await _fsc_close_now(user_id, pair_name, metaapi_account_id):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # Full Signal Coverage: Gold / Bitcoin trade closed a moment ago (not yet recorded by the checker)
 
             entry_price = signal.get("entry_price")
             stop_loss = signal.get("stop_loss")

@@ -4142,6 +4142,17 @@ async def run_redopic(context):
             print(f"[REDOPIC] TP1 time not found for signal {sig.get('id')}", flush=True)
             return
         modes = os.environ.get("REDOPIC_MODE", "").split(",")
+        if "tp1chan" in modes:
+            # One-off, once per signal: the TP1 picture was held (feed had not caught up) and never posted. Build it at the real TP1 moment, post it as a
+            # reply under the signal in the 3 channels, save it for the app, and tell the admin.
+            if await asyncio.to_thread(_napp_state_get, f"tp1chan_{sig['id']}"):
+                print(f"[REDOPIC] signal {sig.get('id')} TP1 picture already posted by this one-off", flush=True)
+                return
+            await asyncio.to_thread(_napp_state_set, f"tp1chan_{sig['id']}", "1")
+            ok = await _send_signal_result_picture(sig, candles, res["tp1_t"] + timedelta(minutes=5), "TP1", skip_admin=True, force_channels=True)
+            print(f"[REDOPIC] signal {sig.get('id')} TP1 picture posted to the channels: {ok}", flush=True)
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"\u2705 {_ui_pair(sig.get('pair_name'))} TP1 picture posted to the 3 channels." if ok else f"\u26a0\ufe0f {_ui_pair(sig.get('pair_name'))} TP1 picture could not be posted, check the logs."))
+            return
         if "app" in modes:
             # Point the app at the picture that is already posted for this signal's TP1 (read its Telegram file id).
             _fid = None

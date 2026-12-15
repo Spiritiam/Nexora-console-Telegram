@@ -7188,6 +7188,25 @@ def _range_edge_dir(c5):
     return None
 
 
+SIGNAL_MOOD_TAG = os.getenv("SIGNAL_MOOD_TAG", "1") == "1"
+_MOOD_WORD = {"trending": "Trending", "reversing": "Reversing", "choppy": "Choppy"}
+
+
+async def _signal_mood_tag(kind, key, config=None):
+    """15 Dec 2026 (Henry, option A): one word after the market name in the signal title: Trending / Reversing / Choppy. Empty when the mood is unknown."""
+    if not SIGNAL_MOOD_TAG:
+        return ""
+    try:
+        if kind == "deriv":
+            m = (await _deriv_mood(key))[0]
+        else:
+            m = (await _mood_info(key, config))[0]
+        w = _MOOD_WORD.get(m)
+        return f" <i>· {w}</i>" if w else ""
+    except Exception:
+        return ""
+
+
 async def _mood_info(pair_key, pair_config):
     """(mood, idea) for a Forex/crypto market, refreshed every 5 minutes. mood: trending / reversing / choppy / unknown.
     idea: {"direction","label","name"} when a reversing / choppy entry fires on the latest closed candle, else None."""
@@ -8294,14 +8313,20 @@ def _sc_account_cooloff_left_sync(user_id, pair_key):
 # close often lands on a reversal. Other markets, other accounts and the other bots are not affected. FSC_WAIT_MIN=0 switches it off.
 FSC_WAIT_PAIRS = {x.strip().upper() for x in os.getenv("FSC_WAIT_PAIRS", "XAUUSD,BTCUSD").split(",") if x.strip()}
 FSC_WAIT_MIN = float(os.getenv("FSC_WAIT_MIN", "60"))
+# 15 Dec 2026 (Henry): the same wait after every close now also covers Aggressive Scalper and Account Flip (Forex and Deriv, every market they trade).
+# It replaces their old pauses (2 stop losses in a row, 3 trades the same way); SC_OLD_COOLOFF=1 brings the old pauses back. SC_WAIT_MIN=0 = no wait.
+SC_WAIT_MIN = float(os.getenv("SC_WAIT_MIN", "60"))
+SC_OLD_COOLOFF = os.getenv("SC_OLD_COOLOFF", "0") == "1"
 _FSC_WAIT_CACHE = {}
 _FSC_WAIT_LOGGED = {}
 
 
-def _fsc_wait_left_sync(user_id, pair):
-    """Seconds this account still has to wait on this market after its last closed Full Signal Coverage trade there. 0 = take the signal."""
+def _fsc_wait_left_sync(user_id, pair, minutes=None, any_pair=False):
+    """Seconds this account still has to wait on this market after its last closed trade there. 0 = take the signal.
+    Full Signal Coverage: Gold / Bitcoin only. Aggressive Scalper / Account Flip pass any_pair=True and their own minutes."""
     pair = str(pair or "").upper()
-    if FSC_WAIT_MIN <= 0 or pair not in FSC_WAIT_PAIRS:
+    mins = FSC_WAIT_MIN if minutes is None else minutes
+    if mins <= 0 or (not any_pair and pair not in FSC_WAIT_PAIRS):
         return 0
     key = (str(user_id), pair)
     now = time.time()
@@ -8326,7 +8351,7 @@ def _fsc_wait_left_sync(user_id, pair):
         _FSC_WAIT_CACHE[key] = (now - random.uniform(0, 10), ts)
     if not ts:
         return 0
-    left = ts + FSC_WAIT_MIN * 60 - now
+    left = ts + mins * 60 - now
     if left > 0 and _FSC_WAIT_LOGGED.get(key) != ts:
         _FSC_WAIT_LOGGED[key] = ts
         print(f"[WAIT] {pair} user={key[0]}: last trade closed - waiting {int(left // 60)} more min before the next one on this market", flush=True)
@@ -8504,7 +8529,7 @@ async def _sc_m4x_row(account, pair_key):
         return sv[1]
     row = None
     try:
-        if pair_key in SC_PAIR_CFG and not (account.get("bot_choice") == "aggressive_scalper"
+        if pair_key in SC_PAIR_CFG and not (SC_OLD_COOLOFF and account.get("bot_choice") == "aggressive_scalper"
                                             and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key)):
             hit = _SC_M4X_CACHE.get(pair_key)
             if not hit or now - hit[0] > 120:
@@ -8538,11 +8563,14 @@ async def _sc_signal_for(account, pair_key, peek=False):
             return None  # Aggressive Scalper / Account Flip never open trades on this pair
         if not _pxt_pair_ok(account.get("metaapi_account_id"), name):
             return None  # PrimeXBT has no such market
+        if SC_WAIT_MIN > 0 and account.get("bot_choice") in ("aggressive_scalper", "flip_sr") and await asyncio.to_thread(
+                _fsc_wait_left_sync, str(account["user_id"]), pair_key, SC_WAIT_MIN, True):
+            return None  # a trade on this market closed less than SC_WAIT_MIN minutes ago: no new entry yet (win, loss or break-even)
         _m4x_ok = SC_M4X and not SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr")
         if account.get("_m4x_only"):
             # an extra market ticked only for the 4-hour manipulation while another market has a trade: no posted signals here
             _r = await _sc_m4x_row(account, pair_key) if _m4x_ok else None
-            return _r if _r and (str(account["user_id"]), _r["id"]) not in _SC_SIGSEEN and not await asyncio.to_thread(_samedir_left_sync, str(account["user_id"]), name, _r.get("direction")) else None
+            return _r if _r and (str(account["user_id"]), _r["id"]) not in _SC_SIGSEEN and not (SC_OLD_COOLOFF and await asyncio.to_thread(_samedir_left_sync, str(account["user_id"]), name, _r.get("direction"))) else None
         if SC_M4_ENTRY and account.get("bot_choice") in ("aggressive_scalper", "flip_sr"):
             hit = (time.time(), await _sc_m4_rows(pair_key, account.get("bot_choice") == "flip_sr"))
         else:
@@ -8564,14 +8592,14 @@ async def _sc_signal_for(account, pair_key, peek=False):
                 continue
             if row.get("direction") not in ("BUY", "SELL") or not (row.get("entry_price") and row.get("stop_loss") and row.get("take_profit")):
                 continue
-            if account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
+            if SC_OLD_COOLOFF and account.get("bot_choice") == "aggressive_scalper" and await asyncio.to_thread(_sc_account_cooloff_left_sync, uid, pair_key):
                 continue  # this account's own trades hit 2+ stop losses in a row on this pair
-            if await asyncio.to_thread(_samedir_left_sync, uid, name, row.get("direction")):
+            if SC_OLD_COOLOFF and await asyncio.to_thread(_samedir_left_sync, uid, name, row.get("direction")):
                 continue  # 3 trades in a row the same direction on this pair: this direction waits a while
             return row
         if _m4x_ok:
             _r = await _sc_m4x_row(account, pair_key)
-            if _r and (uid, _r["id"]) not in _SC_SIGSEEN and not await asyncio.to_thread(_samedir_left_sync, uid, name, _r.get("direction")):
+            if _r and (uid, _r["id"]) not in _SC_SIGSEEN and not (SC_OLD_COOLOFF and await asyncio.to_thread(_samedir_left_sync, uid, name, _r.get("direction"))):
                 return _r
     except Exception as e:
         print(f"[SC] signal lookup failed {pair_key}: {type(e).__name__}: {str(e)[:80]}", flush=True)
@@ -8714,7 +8742,7 @@ async def _sc_tick_one(context, account):
                 won = bool(st.get("trailed"))
                 st["losses"] = 0 if won else st["losses"] + 1
                 print(f"[SC] closed {pair_key} user={user_id} {'win' if won else 'loss'} consecutive_losses={st['losses']} strategy={st.get('strat')} mins={round((now - (st.get('opened_ts') or now)) / 60, 1)}")
-                if account.get("bot_choice") == "aggressive_scalper":
+                if account.get("bot_choice") in ("aggressive_scalper", "flip_sr"):
                     await asyncio.to_thread(_atr_insert_sync, user_id, pair_key, won)
                 st.update({"phase": "cool", "cool_until": now + cfg["reentry_delay_s"], "pids": [], "trailed": False})
             else:
@@ -20795,8 +20823,9 @@ async def _build_synthetic_signal_response_inner(index_key, min_agree=2, manual=
         )
 
     _reason_line = re.sub(r"\s*\u2192\s*(?:BUY|SELL)\.?\s*$", "", str(_short_ml_reason(narrative)).strip())
+    _mood_tag = await _signal_mood_tag("deriv", index_key)
     message = (
-        f"{emoji} <b>{direction} {config['display']}</b> ⚡\n"
+        f"{emoji} <b>{direction} {config['display']}</b> ⚡{_mood_tag}\n"
         f"{_reason_line}\n\n"
         f"{entry_sl_tp_block}"
         f"<b>Suggested:</b> ${DEFAULT_SYNTHETIC_STAKE} stake "
@@ -22538,7 +22567,7 @@ async def _dsc_tick_one_inner(context, account):
                 st.pop("unread_since", None)
                 st["losses"] = 0 if won else st["losses"] + 1
                 print(f"[DSC] closed {index_key} user={user_id} {'win' if won else 'loss'} profit={total:.2f} consecutive_losses={st['losses']}")
-                if account["deriv_bot_choice"] == "aggressive":
+                if account["deriv_bot_choice"] in ("aggressive", "flip_sr"):
                     await asyncio.to_thread(_atr_insert_sync, user_id, index_key, won, total)
                 for _cid in st["cids"]:
                     try:
@@ -22628,9 +22657,13 @@ async def _dsc_tick_one_inner(context, account):
         if now < st.get("backoff_until", 0):
             return
 
-        if account["deriv_bot_choice"] == "aggressive" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, index_key):
+        if SC_OLD_COOLOFF and account["deriv_bot_choice"] == "aggressive" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, index_key):
             st["phase"] = "armed"
             return  # this account had 2+ losses in a row on this index: paused for the hour
+        if SC_WAIT_MIN > 0 and account["deriv_bot_choice"] in ("aggressive", "flip_sr") and await asyncio.to_thread(
+                _fsc_wait_left_sync, str(user_id), index_key, SC_WAIT_MIN, True):
+            st["phase"] = "armed"
+            return  # a trade on this index closed less than SC_WAIT_MIN minutes ago: no new entry yet
         sig = None
         if DERIV_FROM_SIGNALS and account["deriv_bot_choice"] in ("aggressive", "flip_sr"):
             # Dec 4: Aggressive Scalper and Account Flip trade the Deriv signals the bot generates (requests and scheduled posts)
@@ -32851,8 +32884,9 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         tp1_pips_txt = f" ({int(round(pip_size * tp1_multiplier / _pip_unit))} pips)"
         tp2_pips_txt = f" ({int(round(pip_size * tp_multiplier / _pip_unit))} pips)"
 
+    _mood_tag = await _signal_mood_tag("fx", matched_key, config) if matched_key in FX_SCAN_KEYS else ""
     response = (
-        f"{signal_emoji} <b>{strength} {direction} {display}</b>\n"
+        f"{signal_emoji} <b>{strength} {direction} {display}</b>{_mood_tag}\n"
         f"{_short_backed_line(narrative)}\n\n"
         f"🔹 <b>Entry Price:</b> {entry_price}\n"
         f"🔻 <b>SL:</b> {stop_loss}{sl_pips_txt}\n"

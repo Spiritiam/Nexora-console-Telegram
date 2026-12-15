@@ -7189,6 +7189,26 @@ def _range_edge_dir(c5):
 
 
 SIGNAL_MOOD_TAG = os.getenv("SIGNAL_MOOD_TAG", "1") == "1"
+# 15 Dec 2026 (Henry): in a TRENDING market a Forex signal never goes against the last 24 hours' direction. If the strategy chain answers against it,
+# the signal is flipped to the trend side (same entry, same stop and targets distances). Nothing is skipped. Bitcoin only for now (tested on 13-14 Dec).
+# TREND_FLIP=0 turns it off; TREND_FLIP_PAIRS="btcusd,xauusd" adds markets.
+TREND_FLIP = os.getenv("TREND_FLIP", "1") == "1"
+TREND_FLIP_PAIRS = [x.strip().lower() for x in os.getenv("TREND_FLIP_PAIRS", "btcusd").split(",") if x.strip()]
+
+
+async def _trend_dir_24h(pair_key, pair_config):
+    """'BUY' when the last closed 1-hour candle closed above the close 23 hours earlier, 'SELL' when below, else None (same measure as the mood check)."""
+    try:
+        import mood_router
+        _now = time.time()
+        c1h = await asyncio.to_thread(get_cached_candles, pair_key, pair_config, "1h", outputsize=400, max_age=(_now % 3600) + 3)
+        H = mood_router._clean(c1h, 3600) if c1h else []
+        if len(H) < 30:
+            return None
+        net = H[-1]["c"] - H[-24]["c"]
+        return "BUY" if net > 0 else ("SELL" if net < 0 else None)
+    except Exception:
+        return None
 _MOOD_WORD = {"trending": "Trending", "reversing": "Reversing", "choppy": "Choppy"}
 
 
@@ -16177,6 +16197,8 @@ def log_signal(signal_data, source="scheduled", posted_at=None):
             # array; reconstructing it back into named columns at
             # training time is a simple zip() against that same list.
             "ml_features": signal_data.get("ml_features"),
+            "route": signal_data.get("route"),
+            "ml_side": signal_data.get("ml_side"),
         }
         headers = sb_headers()
         headers["Prefer"] = "return=representation"
@@ -32683,6 +32705,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
 
     # DIRECTION: the EMA trend wins (also over an earlier signal on this pair). With no trend the
     # ML model's direction stands. No simulation.
+    _ml_side0 = direction   # the ML model's own side, saved with the signal (15 Dec)
     _tdir = _ema_trend_dir(_ema) if EMA5_LIVE else None
     _bank_use = _bank_best
     if _zg is not None:
@@ -32735,6 +32758,21 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         if user_id is not None and _origin_key:
             await asyncio.to_thread(_trend_alert_register, user_id, _origin_key)
             reason += f" I'll alert you when {_swapped_from} comes to a good position to {_asked or 'trade'}."
+
+    _route_txt = re.sub(r"<[^>]+>", "", str(reason))[:160]
+    if TREND_FLIP and matched_key in TREND_FLIP_PAIRS and matched_key in FX_SCAN_KEYS and not _swapped_from:
+        try:
+            if (await _mood_info(matched_key, config))[0] == "trending":
+                _td = await _trend_dir_24h(matched_key, config)
+                if _td and _td != direction:
+                    print(f"[TREND] {pair_name}: trending market, the chain said {direction} against the {_td} trend -> signal flipped to {_td}", flush=True)
+                    _route_txt = f"FLIPPED from {direction} (" + _route_txt + ")"
+                    direction = _td
+                    agreeing_strategies = []
+                    _bank_use = None
+                    reason = f"Backed by: market trend \u2192 {direction}."
+        except Exception as _fe:
+            print(f"[TREND] {pair_name}: flip check skipped: {type(_fe).__name__}", flush=True)
 
     if direction == "BUY":
         entry_price = round(live_price, decimals)
@@ -32907,6 +32945,8 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         "take_profit": take_profit,
         "tp1": take_profit_1,
         "config": config,
+        "route": _route_txt,
+        "ml_side": _ml_side0,
         # Added for per-strategy performance tracking - joined against
         # this signal's eventual TP_HIT/SL_HIT status (already tracked
         # separately), this is what makes "which strategies are

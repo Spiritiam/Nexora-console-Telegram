@@ -16457,6 +16457,66 @@ def notify_spiritfx(event, signal):
     threading.Thread(target=_send, daemon=True).start()
 
 
+def _signal_saved_followups(signal_id, payload, source):
+    """What happens right after a signal row is saved: the app push and the SpiritFX webhook."""
+    if signal_id and source in ("scheduled", "test"):
+        try:
+            _napp_push_new_signal(signal_id, payload["pair_name"])
+        except Exception as _pe:
+            print(f"[PUSH] signal push failed: {type(_pe).__name__}")
+    if signal_id:
+        notify_spiritfx("signal.created", {
+            "id": signal_id,
+            "pair_name": payload["pair_name"],
+            "direction": payload["direction"],
+            "entry_price": payload["entry_price"],
+            "stop_loss": payload["stop_loss"],
+            "take_profit": payload["take_profit"],
+            "posted_at": payload["posted_at"],
+            "source": source,
+        })
+
+
+def _find_logged_signal_sync(signal_data, posted_at):
+    """id of the row already saved with this pair, direction and posted_at (a timed-out save can still land), else None."""
+    try:
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/signal_log", headers=sb_headers(), timeout=10,
+                         params={"pair_name": f"eq.{signal_data['pair_name']}", "direction": f"eq.{signal_data['direction']}",
+                                 "posted_at": f"eq.{posted_at}", "select": "id", "limit": "1"})
+        if r.status_code == 200 and r.json():
+            return r.json()[0]["id"]
+    except Exception:
+        pass
+    return None
+
+
+async def log_signal_with_retry(signal_data, source="scheduled", total_s=60, every_s=5):
+    """Saves a signal; if the database does not answer, keeps trying for up to about a minute (16 Dec 2026, Henry), so a database
+    hiccup cannot leave a posted signal without an id (no TP1 / TP2 trade split, no tracking, no pictures). The same posted_at is used for every
+    try, and a row that landed although the answer timed out is found again instead of saved twice."""
+    posted_at = datetime.utcnow().isoformat()
+    deadline = time.time() + total_s
+    sid = await asyncio.to_thread(log_signal, signal_data, source, posted_at)
+    tries = 1
+    while not sid and time.time() < deadline:
+        await asyncio.sleep(every_s)
+        found = await asyncio.to_thread(_find_logged_signal_sync, signal_data, posted_at)
+        if found:
+            await asyncio.to_thread(_signal_saved_followups, found, {
+                "pair_name": signal_data["pair_name"], "direction": signal_data["direction"], "entry_price": signal_data["entry_price"],
+                "stop_loss": signal_data["stop_loss"], "take_profit": signal_data["take_profit"], "posted_at": posted_at}, source)
+            sid = found
+            print(f"[SIGNAL LOG] \u2705 {signal_data['pair_name']} was already saved (id={sid}) after {tries} tr{'y' if tries == 1 else 'ies'}", flush=True)
+            break
+        tries += 1
+        sid = await asyncio.to_thread(log_signal, signal_data, source, posted_at)
+    if sid and tries > 1:
+        print(f"[SIGNAL LOG] \u2705 {signal_data['pair_name']} saved on try {tries} (id={sid})", flush=True)
+    elif not sid:
+        print(f"[SIGNAL LOG] \u274c {signal_data['pair_name']} could not be saved after {tries} tries over {total_s}s", flush=True)
+    return sid
+
+
 def log_signal(signal_data, source="scheduled", posted_at=None):
     try:
         url = f"{SUPABASE_URL}/rest/v1/signal_log"
@@ -16502,22 +16562,7 @@ def log_signal(signal_data, source="scheduled", posted_at=None):
                 f"[SIGNAL LOG] ✅ Logged {signal_data['pair_name']} "
                 f"{signal_data['direction']} (id={signal_id})"
             )
-            if signal_id and source in ("scheduled", "test"):
-                try:
-                    _napp_push_new_signal(signal_id, payload["pair_name"])
-                except Exception as _pe:
-                    print(f"[PUSH] signal push failed: {type(_pe).__name__}")
-            if signal_id:
-                notify_spiritfx("signal.created", {
-                    "id": signal_id,
-                    "pair_name": payload["pair_name"],
-                    "direction": payload["direction"],
-                    "entry_price": payload["entry_price"],
-                    "stop_loss": payload["stop_loss"],
-                    "take_profit": payload["take_profit"],
-                    "posted_at": payload["posted_at"],
-                    "source": source,
-                })
+            _signal_saved_followups(signal_id, payload, source)
             return signal_id
         else:
             print(
@@ -41772,7 +41817,7 @@ async def _post_signal_for_pair(bot, pair_keyword):
                 await notify_admin_of_scheduled_signal_failure(pair_keyword, "Could not get a live price from any available source.")
             return {"posted": None, "reason": signal}
 
-        signal_id = log_signal(signal_data)
+        signal_id = await log_signal_with_retry(signal_data)
         _tg_fid_saved = False
         _posted_pair = signal_data.get("pair_name") or pair_name
 

@@ -10,6 +10,8 @@ import os
 import re
 import json
 import asyncio
+import threading
+import time
 import traceback
 from datetime import datetime, timezone, timedelta
 
@@ -129,11 +131,34 @@ SIGNAL_WINDOW_DAYS = 30
 _SIG_STAT = {"OPEN": "ACTIVE", "TP_HIT": "TP HIT", "SL_HIT": "SL HIT"}
 
 
+_SIG_CACHE = {"t": 0.0, "rows": None}
+_SIG_CACHE_LOCK = threading.Lock()
+SIG_CACHE_S = 5
+
+
 def _signal_rows():
-    since = (datetime.utcnow() - timedelta(days=SIGNAL_WINDOW_DAYS)).isoformat()
-    st, rows = _sb("signal_log?source=eq.scheduled&posted_at=gte." + since +
-                   "&select=id,pair_name,direction,entry_price,stop_loss,take_profit,tp1,posted_at,status&order=id.desc&limit=200")
-    return rows if st == 200 and isinstance(rows, list) else []
+    """The app's signal list. Kept for 5 seconds (16 Dec 2026, Henry) so many phones asking at once make one database request, not hundreds.
+    While one request is refreshing, the others get the last good list; if the database fails, the last good list is kept too."""
+    now = time.time()
+    c = _SIG_CACHE
+    if c["rows"] is not None and now - c["t"] < SIG_CACHE_S:
+        return c["rows"]
+    if not _SIG_CACHE_LOCK.acquire(blocking=c["rows"] is None):
+        return c["rows"] if c["rows"] is not None else []
+    try:
+        if c["rows"] is not None and time.time() - c["t"] < SIG_CACHE_S:
+            return c["rows"]
+        since = (datetime.utcnow() - timedelta(days=SIGNAL_WINDOW_DAYS)).isoformat()
+        st, rows = _sb("signal_log?source=eq.scheduled&posted_at=gte." + since +
+                       "&select=id,pair_name,direction,entry_price,stop_loss,take_profit,tp1,posted_at,status&order=id.desc&limit=200")
+        if st == 200 and isinstance(rows, list):
+            c["t"], c["rows"] = time.time(), rows
+            return rows
+        return c["rows"] if c["rows"] is not None else []
+    except Exception:
+        return c["rows"] if c["rows"] is not None else []
+    finally:
+        _SIG_CACHE_LOCK.release()
 
 
 def _fmt_price(v):

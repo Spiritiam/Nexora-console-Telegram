@@ -11094,14 +11094,26 @@ def _autotrade_label(user_id):
     return "Prop Firm Auto-Trade" if _is_prop_id(user_id) else "Exness Auto-Trade"
 
 
+_SYNTH_ID_CACHE = {}
+
+
 def _napp_synth_id_sync(user_key):
+    # 16 Dec 2026 (Henry): a user's synthetic id never changes once it exists, so a good answer is kept in memory and the database is asked only the
+    # first time (the database was overloaded by the same lookup repeated thousands of times). Failures are never kept.
+    _ck = str(user_key)
+    _hit = _SYNTH_ID_CACHE.get(_ck)
+    if _hit:
+        return _hit
     try:
         r = requests.post(
             f"{SUPABASE_URL}/rest/v1/rpc/app_synthetic_id",
             headers=sb_headers(), json={"p_key": user_key}, timeout=10,
         )
         if r.status_code == 200:
-            return str(int(r.json()))
+            _val = str(int(r.json()))
+            if len(_SYNTH_ID_CACHE) < 50000:
+                _SYNTH_ID_CACHE[_ck] = _val
+            return _val
         print(f"[NEXORA APP] synthetic id failed: {r.status_code} {r.text[:200]}")
     except Exception as e:
         print(f"[NEXORA APP] synthetic id error: {type(e).__name__}")

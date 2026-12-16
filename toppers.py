@@ -518,6 +518,31 @@ def _fill_exness_watched(best, now, store):
             _stat(("forex", key), e["uid"], len(win), sum(1 for x in win if x[1] > 0))
 
 
+def _switched_on():
+    """How many accounts have each bot switched on right now. Forex = active Exness + PrimeXBT auto-trade accounts; Deriv = accounts with auto trading on
+    (Full Signal Coverage uses its own auto-copy switch). Returns None if it cannot be read, so the board falls back to the period counts."""
+    try:
+        out = {"forex": {}, "deriv": {}}
+        seen = set()
+        for r in _get("mt5_auto_trade_accounts?is_active=eq.true&select=metaapi_account_id,bot_choice&limit=5000"):
+            ref = str(r.get("metaapi_account_id") or "")
+            b = BOT_LABELS.get(r.get("bot_choice"))
+            if b and (ref.startswith("exness:") or ref.startswith("pxt:")) and ref not in seen:
+                seen.add(ref)
+                out["forex"][b] = out["forex"].get(b, 0) + 1
+        for r in _get("deriv_accounts?select=deriv_bot_choice,auto_copy_enabled,deriv_autotrade_enabled&limit=5000"):
+            c = r.get("deriv_bot_choice")
+            b = BOT_LABELS.get(c)
+            if not b:
+                continue
+            if (r.get("auto_copy_enabled") if c == "follow_channel" else r.get("deriv_autotrade_enabled")):
+                out["deriv"][b] = out["deriv"].get(b, 0) + 1
+        return out
+    except Exception as e:
+        print(f"[TOP] switched-on count failed: {e}")
+        return None
+
+
 def _forex_sync(best, now, save_cb=None):
     """Exness live accounts (PrimeXBT joins once its own history has built up). Gentle on purpose: one account at a time, spaced out.
     Each account keeps its own stored history (up to 90 days). A round only reads what is new, plus one older slice of at most 4 weeks
@@ -686,6 +711,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                 stats[g][key] = {"accounts": len(d["accounts"]), "trades": d["trades"],
                                  "win_pct": round(d["wins"] / d["trades"] * 100) if d["trades"] else None}
     bots = dict(_prev_bots)
+    on = _switched_on()                                               # people who have each bot switched on right now (same number on every period tab)
     for g in best:
         if g in counts:
             bots[g] = {}
@@ -696,12 +722,14 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
                 for pct, pnl, n, w, b in (_allacc.get((g, key)) or {}).values():
                     if b not in agg:
                         continue
-                    users[b] = users.get(b, 0) + 1                    # every account that traded with this bot in the period, in profit or not
+                    users[b] = users.get(b, 0) + 1                    # fallback only: accounts that traded with this bot in the period
                     if pnl > 0:                                       # the ranking itself still looks at the accounts in profit
                         a = agg[b]
                         a[0] += 1; a[2] += n; a[3] += w; a[5] += pnl
                         if pct is not None:
                             a[1] += pct; a[4] += 1
+                if on is not None:
+                    users = (on.get(g) or {})
                 rows = [{"bot": b, "accounts": a[0], "users": users.get(b, 0), "avg_pct": round(a[1] / a[4], 1) if a[4] else 0.0,
                          "win_pct": round(a[3] / a[2] * 100) if a[2] else None, "pnl": round(a[5], 2)}
                         for b, a in agg.items()]

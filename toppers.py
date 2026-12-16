@@ -531,11 +531,8 @@ def _switched_on():
                 seen.add(ref)
                 out["forex"][b] = out["forex"].get(b, 0) + 1
         for r in _get("deriv_accounts?select=deriv_bot_choice,auto_copy_enabled,deriv_autotrade_enabled&limit=5000"):
-            c = r.get("deriv_bot_choice")
-            b = BOT_LABELS.get(c)
-            if not b:
-                continue
-            if (r.get("auto_copy_enabled") if c == "follow_channel" else r.get("deriv_autotrade_enabled")):
+            b = BOT_LABELS.get(r.get("deriv_bot_choice"))
+            if b in ("Account Flip", "Aggressive Scalper") and r.get("deriv_autotrade_enabled"):   # Deriv only has these two bots
                 out["deriv"][b] = out["deriv"].get(b, 0) + 1
         return out
     except Exception as e:
@@ -716,7 +713,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
         if g in counts:
             bots[g] = {}
             for key, _ in PERIODS:
-                names = BOT_PUBLIC if g == "forex" else tuple(x for x in BOT_PUBLIC if x != "SpiritFX Signals Only")   # Deriv has no "SpiritFX Signals Only" bot
+                names = BOT_PUBLIC if g == "forex" else ("Account Flip", "Aggressive Scalper")   # Deriv only has these two bots
                 agg = {b: [0, 0.0, 0, 0, 0, 0.0] for b in names}      # every bot is always listed
                 users = {}
                 for pct, pnl, n, w, b in (_allacc.get((g, key)) or {}).values():

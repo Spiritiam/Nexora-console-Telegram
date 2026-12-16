@@ -45059,7 +45059,7 @@ async def _send_signal_result_picture(sig, candles, upto_t, label, box_from=None
             return False
         _lvl_txt = sig['tp1'] if label == 'TP1' else (sig['stop_loss'] if label == 'SL' else sig['take_profit'])
         _mark = "\u274c" if label == "SL" else "\u2705"
-        caption = (f"{_mark} {label} hit \u2014 {sig.get('pair_name')} {sig.get('direction')}\n"
+        caption = (f"{_mark} {label} hit \u2014 {_ui_pair(sig.get('pair_name'))} {sig.get('direction')}\n"
                    f"Entry {sig['entry_price']}  \u2022  {label} {_lvl_txt}")
         if note:
             caption += f"\n{note}"

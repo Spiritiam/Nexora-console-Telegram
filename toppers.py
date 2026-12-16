@@ -690,17 +690,22 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
         if g in counts:
             bots[g] = {}
             for key, _ in PERIODS:
-                agg = {}
+                names = BOT_PUBLIC if g == "forex" else tuple(x for x in BOT_PUBLIC if x != "SpiritFX Signals Only")   # Deriv has no "SpiritFX Signals Only" bot
+                agg = {b: [0, 0.0, 0, 0, 0, 0.0] for b in names}      # every bot is always listed
+                users = {}
                 for pct, pnl, n, w, b in (_allacc.get((g, key)) or {}).values():
-                    if b in BOT_PUBLIC and pnl > 0:           # same rule as the accounts list: accounts in profit, every one of them counted
-                        a = agg.setdefault(b, [0, 0.0, 0, 0, 0, 0.0])
+                    if b not in agg:
+                        continue
+                    users[b] = users.get(b, 0) + 1                    # every account that traded with this bot in the period, in profit or not
+                    if pnl > 0:                                       # the ranking itself still looks at the accounts in profit
+                        a = agg[b]
                         a[0] += 1; a[2] += n; a[3] += w; a[5] += pnl
                         if pct is not None:
                             a[1] += pct; a[4] += 1
-                rows = [{"bot": b, "accounts": a[0], "avg_pct": round(a[1] / a[4], 1) if a[4] else 0.0,
+                rows = [{"bot": b, "accounts": a[0], "users": users.get(b, 0), "avg_pct": round(a[1] / a[4], 1) if a[4] else 0.0,
                          "win_pct": round(a[3] / a[2] * 100) if a[2] else None, "pnl": round(a[5], 2)}
-                        for b, a in agg.items() if a[0] >= BOT_MIN_ACCOUNTS]
-                rows.sort(key=lambda r: (r["avg_pct"], r["pnl"]), reverse=True)
+                        for b, a in agg.items()]
+                rows.sort(key=lambda r: (r["accounts"] > 0, r["avg_pct"], r["pnl"], r["users"]), reverse=True)
                 bots[g][key] = rows
     value = {"updated": now.isoformat(), "groups": groups, "stats": stats, "bots": bots}
     _rest("POST", "top_board?on_conflict=key", json={"key": "board", "value": value, "updated_at": now.isoformat()},

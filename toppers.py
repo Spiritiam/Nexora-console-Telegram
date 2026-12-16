@@ -16,6 +16,7 @@ BOT_LABELS = {"follow_channel": "Full Signal Coverage", "copy_channel": "SpiritF
               "aggressive_scalper": "Aggressive Scalper", "aggressive": "Aggressive Scalper",
               "flip_sr": "Account Flip", "account_flip": "Account Flip"}
 PERIODS = (("1d", 1), ("7d", 7), ("30d", 30), ("90d", 90))
+OWN_DAYS = 7          # Today and 7 days come only from our own trade records (trade_ledger), never from the broker's history; 1 month and 3 months keep the broker history as well until our own records are long enough
 MIN_START_BALANCE = 10.0
 MIN_TRADES = 1
 OWNER_PXT_DEMO = {"9000000000025"}   # the owner's own PrimeXBT account D1426267, kept on the board at his request (other demo accounts stay off)
@@ -327,6 +328,8 @@ def _fill_forex(best, now, store):
         if (now - at) > timedelta(hours=60) or st.get("bal") is None:
             continue
         for key, days in PERIODS:
+            if days <= OWN_DAYS:
+                continue                               # Today and 7 days: our own records only (see _fill_exness_watched)
             since = _ep(_since(now, days))
             if not st.get("ex") and (st.get("from") or 0) > since + 86400:
                 # this stretch is not read in full yet: never show a partial figure on the account list, but the account still
@@ -474,7 +477,7 @@ def _fill_exness_watched(best, now, store):
                 shown = st.get("bal") is not None and (now - datetime.fromisoformat(st["at"])) <= timedelta(hours=60)
             except Exception:
                 shown = False
-            if watch_start is not None and since >= watch_start - 3600:
+            if days <= OWN_DAYS or (watch_start is not None and since >= watch_start - 3600):
                 # our own full record (trade_ledger) covers this whole period: it comes first, the broker's history is not needed
                 win = [x for x in e["tr"] if x[0] >= since]
                 if win:
@@ -659,6 +662,8 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             board = []
             for e in lst:
                 nm = _name_for(e["uid"], e.get("plat", ""))
+                if not nm and key == "7d":
+                    print(f"[TOP] {g} 7d: {e.get('plat', '')} account of user {e['uid']} is in profit but has no name on file, so it is not listed")
                 if not nm:
                     continue                    # no real username or first name on file: never listed under an invented name
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"], 2),

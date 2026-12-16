@@ -55,13 +55,15 @@ def _masked_email(user_key):
     return local[:keep] + "***"
 
 
-def _name_for(uid):
-    """App users: their app username. Telegram users: first name only (never a full name)."""
+def _name_for(uid, plat=""):
+    """App users: their app username. Telegram users: first name only (never a full name).
+    A name the owner set for one platform of a user ("uid|PrimeXBT") wins over a name set for the user ("uid")."""
     uid = str(uid)
     try:
         ov = (_get("top_board?key=eq.name_override&select=value&limit=1") or [{}])[0].get("value") or {}
-        if str(ov.get(uid) or "").strip():
-            return str(ov[uid]).strip()[:20]                    # a name the owner confirmed for this user
+        for k in ((f"{uid}|{plat}",) if plat else ()) + (uid,):
+            if str(ov.get(k) or "").strip():
+                return str(ov[k]).strip()[:20]                  # a name the owner confirmed for this account
     except Exception:
         pass
     try:
@@ -181,20 +183,27 @@ BOT_MIN_START = 10.0
 BOT_MAX_PCT = 1000.0
 
 
+def _ek(uid, plat=""):
+    """Board key of one account. A user can have an Exness and a PrimeXBT account under the same id: PrimeXBT gets its own key so the
+    two never replace each other (Exness and Deriv keep the plain id, other code looks them up that way)."""
+    return f"{uid}|{plat}" if plat == "PrimeXBT" else str(uid)
+
+
 def _add(best, group, key, uid, pnl, trades, wins, start, bot, plat=""):
+    ek = _ek(uid, plat)
     if trades >= MIN_TRADES:
         b = str(bot).replace("Channel Signals Only", "SpiritFX Signals Only")
         d = _allacc.setdefault((group, key), {})
-        old = d.get(str(uid))
+        old = d.get(ek)
         pc = (pnl / start * 100.0) if (start >= BOT_MIN_START and abs(pnl / start * 100.0) <= BOT_MAX_PCT) else None   # None = starting balance unknown: still counted, just not used to order the bots
         if not old or trades > old[2]:
-            d[str(uid)] = (pc, pnl, trades, wins, b)
+            d[ek] = (pc, pnl, trades, wins, b)
     if trades < MIN_TRADES or pnl <= 0:   # only accounts that are up are ever listed
         return
     e = {"uid": str(uid), "pct": (pnl / start * 100.0) if start > 0 else 0.0, "pnl": pnl, "trades": trades, "wins": wins, "bot": bot, "plat": plat}
-    cur = best[group][key].get(e["uid"])
+    cur = best[group][key].get(ek)
     if not cur or e["pnl"] > cur["pnl"]:
-        best[group][key][e["uid"]] = e
+        best[group][key][ek] = e
 
 
 def _store_get():
@@ -360,7 +369,7 @@ def _fill_forex(best, now, store):
                     pnl, n, w = float(o), max(n, 1), max(w, 1)
                 sb = _anchored_start("pxt", uid, e["bal"], since, trs, [], e["bal"] - pnl)
                 _add(best, "forex", key, uid, pnl, n, w, sb, e["bot"], "PrimeXBT")
-                _stat(("forex", key), uid, n, w)
+                _stat(("forex", key), "pxt:" + str(uid), n, w)      # counted as its own account, even when the same user also has an Exness one
     except Exception as ex:
         print(f"[TOP] PrimeXBT part skipped: {type(ex).__name__}: {str(ex)[:100]}")
 
@@ -649,7 +658,7 @@ def _build_and_save(best, now, counts, prev, prev_stats=None):
             lst = sorted(best[g][key].values(), key=lambda e: e["pnl"], reverse=True)
             board = []
             for e in lst:
-                nm = _name_for(e["uid"])
+                nm = _name_for(e["uid"], e.get("plat", ""))
                 if not nm:
                     continue                    # no real username or first name on file: never listed under an invented name
                 board.append({"rank": len(board) + 1, "name": nm, "pct": round(e["pct"], 1), "pnl": round(e["pnl"], 2),

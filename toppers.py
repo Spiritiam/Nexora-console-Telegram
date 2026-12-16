@@ -397,7 +397,7 @@ def _fill_exness_watched(best, now, store):
     for x in rows:
         try:
             t = datetime.fromisoformat(str(x["closed_at"]).replace("Z", "+00:00"))
-            per.setdefault(str(x["account_id"]), {"uid": str(x["user_id"]), "tr": []})["tr"].append((_ep(t), _num(x["pnl"])))
+            per.setdefault((str(x["account_id"]), str(x["user_id"])), {"uid": str(x["user_id"]), "tr": []})["tr"].append((_ep(t), _num(x["pnl"])))   # one entry per user on an account: an account handed to another user never mixes their results
             watch_start = _ep(t) if watch_start is None else min(watch_start, _ep(t))
         except Exception:
             continue
@@ -457,8 +457,14 @@ def _fill_exness_watched(best, now, store):
                 _add(best, "forex", key, str(row[0]["user_id"]), pnl, 1, 1 if pnl > 0 else 0, float(cfg["start"]), bot, "Exness")
         except Exception as ex:
             print(f"[TOP] start-balance entry {ref} skipped: {type(ex).__name__}: {str(ex)[:80]}")
-    for acct, e in per.items():
+    try:                                           # only users who still have the account switched on are listed (a user who disconnected is no longer a live account)
+        live_now = {(str(r["user_id"]), str(r.get("metaapi_account_id") or "")) for r in _get("mt5_auto_trade_accounts?is_active=eq.true&select=user_id,metaapi_account_id&limit=2000")}
+    except Exception:
+        live_now = None
+    for (acct, _u), e in per.items():
         ref = "exness:" + acct
+        if live_now is not None and (e["uid"], ref) not in live_now:
+            continue
         if _demo_seen.get(ref) is None:
             _demo_seen[ref] = _d["demo"](ref)
         if _demo_seen.get(ref) is not False:

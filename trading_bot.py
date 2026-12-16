@@ -4115,6 +4115,30 @@ async def run_redopic(context):
             print(f"[REDOPIC] no signal found for {ep}", flush=True)
             return
         sig = rows[0]
+        if "tp1plain" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (16 Dec 2026, USTEC 24203): the signal's own channel messages were never saved, so the TP1 picture cannot be a reply under it.
+            # Sends the picture already made for the app (its Telegram file id) as a normal post to the 3 channels, once, and remembers it.
+            if await asyncio.to_thread(_napp_state_get, f"tp1plain_{sig['id']}"):
+                print(f"[REDOPIC] signal {sig.get('id')} plain TP1 picture already posted", flush=True)
+                return
+            _fid = sig.get("chart_file_id")
+            _chats = await asyncio.to_thread(lambda: sorted({int(r["chat_id"]) for r in requests.get(
+                f"{SUPABASE_URL}/rest/v1/channel_messages?signal_id=gt.23000&select=chat_id&limit=1000", headers=sb_headers(), timeout=15).json()}))
+            if not _fid or not _chats:
+                print(f"[REDOPIC] signal {sig.get('id')} plain TP1: no picture or no channels ({bool(_fid)}, {len(_chats)})", flush=True)
+                return
+            await asyncio.to_thread(_napp_state_set, f"tp1plain_{sig['id']}", "1")
+            _n = 0
+            for _cid in _chats:
+                try:
+                    _sent = await _app_instance.bot.send_photo(chat_id=_cid, photo=_fid, caption=f"<b>{_ui_pair(sig.get('pair_name'))} TP1 HIT</b> \u2705", parse_mode=ParseMode.HTML)
+                    await asyncio.to_thread(log_channel_message, -int(sig["id"]), _cid, _sent.message_id)
+                    _n += 1
+                except Exception as _e:
+                    print(f"[REDOPIC] plain TP1 to {_cid} failed: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+            print(f"[REDOPIC] signal {sig.get('id')} plain TP1 picture posted to {_n} channel(s)", flush=True)
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=f"\u2705 USTEC TP1 picture posted to {_n} channel(s).")
+            return
         if "slpost" in os.environ.get("REDOPIC_MODE", "").split(","):
             _f = sig.get("chart_file_id")
             if _f and await asyncio.to_thread(_sl_post_take_sync, sig["id"]):

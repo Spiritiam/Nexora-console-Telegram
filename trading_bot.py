@@ -223,7 +223,7 @@ MT5_AUTOTRADE_BOTS = {
             "strategy_williams_r", "strategy_heikin_ashi_trend",
         ],
         "timeframe": "1min",
-        "description": "Fast, short-term trades on Gold, US Oil and Bitcoin. Protects profit automatically and keeps watching for the next opportunity.",
+        "description": "Fast, short-term trades on GBPJPY, US Oil, USTEC and US30. Protects profit automatically and keeps watching for the next opportunity.",
     },
     "flip_fast": {
         "label": "⚡ Account Flip (Fast)",
@@ -300,7 +300,7 @@ SC_M4_ENTRY = os.getenv("SC_M4_ENTRY", "0") == "1"
 SC_M4X = os.getenv("SC_M4X", "1") == "1"
 SC_M4X_MAX_AGE_S = float(os.getenv("SC_M4X_MAX_AGE_H", "8")) * 3600
 # Aggressive Scalper only: pairs it must not open NEW trades on (Account Flip is unaffected; open trades are still managed). Env SC_SCALPER_SKIP, comma separated, empty = trade all.
-SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247" if not SC_M4_ENTRY else "").split(",") if x.strip()]
+SC_SCALPER_SKIP = [x.strip() for x in os.getenv("SC_SCALPER_SKIP", "xauusd247,btcusd").split(",") if x.strip()]   # 17 Dec 2026 (Henry): Bitcoin removed from the Aggressive Scalper (Account Flip still trades it). Aggressive Scalper now: GBPJPY, US Oil, USTEC, US30
 # Silver is no longer traded by the auto bots; it is only looked at so a position opened earlier is still managed to its close.
 SC_LEGACY_PAIRS = ["xagusd"]
 # Pairs our own auto-trading (Full Signal Coverage and Aggressive Scalper) never opens trades on. Users can still ask for a signal on them by hand. Env NO_AUTO_TRADE_PAIRS, comma separated.

@@ -20333,6 +20333,7 @@ _DERIV_M_CACHE = {}
 # reversing: sell the bounce / buy the dip, then failed breakout, then pivot reversal; choppy: range edge, failed breakout, pivot reversal, first structure break; trending: nothing changes.
 # DERIV_BOT_MOOD=0 switches it off (back to the plain manipulation entry and fallback).
 DERIV_BOT_MOOD = os.getenv("DERIV_BOT_MOOD", "1") == "1"
+DERIV_SIGNAL_MOOD = os.getenv("DERIV_SIGNAL_MOOD", "1") == "1"   # 17 Dec 2026 (Henry): scheduled and manual Deriv signals use the mood like Forex (0 = off)
 _DMOOD_CACHE = {}
 
 
@@ -20941,10 +20942,7 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
             if _ik and _dr in ("BUY", "SELL"):   # 11 Dec 2026 (Henry): manual and scheduled signals feed the bots as well as the manipulation entries
                 _DSIG[_ik] = (time.time(), _dr)
                 if DSC_AG_VOL and _ik in DSC_AG_CFG:
-                    _agd, _agwhy = await _deriv_mood_entry(_ik, _dr)   # 17 Dec 2026 (Henry): same trending / reversing / choppy mood as Forex
-                    if _agd:
-                        _DSIG_AG[_ik] = (time.time(), _agd)   # the bots read this table, so requested and scheduled signals reach them again
-                    print(f"[DERIV MOOD] {_ik}: signal {_dr} -> bots {_agd or 'blocked'} ({_agwhy})", flush=True)
+                    _DSIG_AG[_ik] = (time.time(), _dr)   # 17 Dec 2026: the bots read this table; the signal already carries the mood (below), so they take exactly what was posted
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
     except Exception:
         pass
@@ -20970,7 +20968,30 @@ async def _build_synthetic_signal_response_core(index_key, min_agree=2, manual=F
         _from = None
         _t3 = False
         _gd_saved = None
-        if ZONE_GATE_LIVE and index_key in SYNTHETIC_CONFIG:
+        _mood_mode = None
+        if DERIV_SIGNAL_MOOD and index_key in SYNTHETIC_CONFIG:
+            # 17 Dec 2026 (Henry): Deriv signals use the market mood exactly like Forex. Reversing / choppy: the mood's own entry first; with none, the zone strategies
+            # are skipped and the 3 EMA (then the other trending index, then ML alone) decide. Trending: nothing changes.
+            try:
+                _m, _mi, _imp = await _deriv_mood(index_key)
+                if _m in ("reversing", "choppy"):
+                    _mood_mode = _m
+                    if _mi and _mi.get("direction") in ("BUY", "SELL"):
+                        print(f"[SIGNAL] {index_key}: {_m} market -> own entry {_mi.get('label')} {_mi['direction']}", flush=True)
+                        _res = await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg={"side": _mi["direction"], "ag_label": _mi.get("label") or "Market mood"})
+                        if _res:
+                            return _res
+                    print(f"[SIGNAL] {index_key}: {_m} market, no own entry -> 3 EMA, then ML alone", flush=True)
+                    try:
+                        _gd_saved = await _zone_gate_deriv(index_key)
+                    except Exception:
+                        _gd_saved = None
+                    _t3 = True
+            except Exception as _e:
+                print(f"[SIGNAL] Deriv mood skipped: {type(_e).__name__}: {str(_e)[:100]}", flush=True)
+                _mood_mode = None
+                _t3 = False
+        if ZONE_GATE_LIVE and index_key in SYNTHETIC_CONFIG and not _mood_mode:
             # Same order as forex: 1) ML + 5-minute key level + 50 EMA + 4-hour manipulation, 2) the 3 EMA, 3) ML positive edge alone.
             try:
                 _g = await _zone_gate_deriv(index_key)

@@ -8095,6 +8095,11 @@ SC_GOLD_TRAIL = {"xauusd": {"first": (40, 10), "layer": (20, 10)}}
 # it starts the stop locks +96 points ($4.80 on 0.05 lot); after that it trails behind price as before. In points so every lot size gets the same rule.
 # Env SC_INDEX_TRAIL=0 switches it off (back to starting at +50).
 SC_INDEX_TRAIL = os.getenv("SC_INDEX_TRAIL", "1") == "1"
+# 17 Dec 2026 (Henry): ONE trailing rule for every market, both bots, any custom stop: trailing starts when the trade is 100% of its stop in profit plus SC_TRAIL_MARGIN (10%),
+# the stop jumps to lock SC_TRAIL_LOCK (100%) of the stop, then follows price. The special gold / US30 / US Tech trails above are off (SC_SPECIAL_TRAILS=1 brings them back).
+SC_TRAIL_MARGIN = float(os.getenv("SC_TRAIL_MARGIN", "0.1"))
+SC_TRAIL_LOCK = float(os.getenv("SC_TRAIL_LOCK", "1.0"))
+SC_SPECIAL_TRAILS = os.getenv("SC_SPECIAL_TRAILS", "0") == "1"
 SC_INDEX_TRAIL_PAIRS = {"us30": (60, 54), "nas100": (60, 54)}   # (start at +points, lock +points). 17 Dec 2026 (Henry): was 100 / 96, far too late. Now at +60 points ($3 on 0.05 lot) the stop locks +54 ($2.70), just over 100% of the ~52 point stop, then trails 10 points behind price
 SC_PAIR_CFG = {
     "xauusd": {"pip": 0.1,   "max_spread_pips": 4},
@@ -9056,14 +9061,15 @@ async def _sc_tick_one(context, account):
                         continue
                     _tcfg = cfg
                     if cfg.get("trail_from_stop"):
-                        _tcfg = dict(cfg, trail_activate_pips=sl_pips * cfg["trail_from_stop"],
-                                     trail_pips=sl_pips * cfg.get("trail_behind_stop", 0.5))
-                    if pair_key in SC_GOLD_TRAIL:
+                        # 17 Dec 2026 (Henry), every market and both bots: once the trade is 100% of its stop in profit (plus a small margin) the stop jumps to lock 100% of the stop, then trails
+                        _tcfg = dict(cfg, trail_activate_pips=sl_pips * (cfg["trail_from_stop"] + SC_TRAIL_MARGIN),
+                                     trail_pips=sl_pips * cfg.get("trail_behind_stop", 0.5), trail_lock_pips=sl_pips * SC_TRAIL_LOCK)
+                    if SC_SPECIAL_TRAILS and pair_key in SC_GOLD_TRAIL:
                         _fe = (min if direction == "BUY" else max)(float(q.get("openPrice") or 0) or entry for q in mine)
                         _is_layer = abs(entry - _fe) > 2 * pip
                         _act, _beh = SC_GOLD_TRAIL[pair_key]["layer" if _is_layer else "first"]
                         _tcfg = dict(cfg, trail_activate_pips=_act, trail_pips=_beh)
-                    if SC_INDEX_TRAIL and pair_key in SC_INDEX_TRAIL_PAIRS and account.get("bot_choice") == "aggressive_scalper" and not account.get("sl_override_pips"):
+                    if SC_SPECIAL_TRAILS and SC_INDEX_TRAIL and pair_key in SC_INDEX_TRAIL_PAIRS and account.get("bot_choice") == "aggressive_scalper" and not account.get("sl_override_pips"):
                         _ia, _il = SC_INDEX_TRAIL_PAIRS[pair_key]
                         _tcfg = dict(_tcfg, trail_activate_pips=_ia, trail_lock_pips=_il)
                     new_sl = sc_trail_target(direction, entry, cur, sl, pip, _tcfg)
@@ -22701,14 +22707,14 @@ DSC_CFG = {
 # Scalper 15/20/10/10 pips -> 0.75 / 0.5 (break-even) / trail 1.0 behind peak.
 # Flip Fast 25/15/15/8 pips -> 1.67 / 1.0 / trail 0.53 behind peak, +1.0 per added trade.
 DSC_MODES = {
-    "aggressive": {"pending_mult": 0.75, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 100% of risk in profit (15 Dec change from 125%) and follows 25% of risk behind the peak
+    "aggressive": {"pending_mult": 0.75, "activate_mult": 1.1, "trail_mult": 0.25,   # 12 Dec (Henry): trail starts at 100% of risk in profit (15 Dec change from 125%) and follows 25% of risk behind the peak
                    
                    "max_layers": 1, "add_mult": 1.0, "label": "🐆 Aggressive Scalper"},
-    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper, as a share of the risk
+    "flip_fast": {"pending_mult": 1.67, "activate_mult": 1.1, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper, as a share of the risk
                   "max_layers": 5, "add_mult": 1.0, "label": "⚡ Account Flip (Fast)"},
     # Account Flip: support/resistance entry (1-hour levels, 30-minute candle). Stop = your risk;
     # at 125% of risk in profit -> locks 100% of risk, then trails 25% of risk behind; adds a trade every further 40%.
-    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 1.0, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper
+    "flip_sr": {"entry": "sr", "signal": "mlsim", "pending_mult": 0, "activate_mult": 1.1, "trail_mult": 0.25,   # 12 Dec (Henry): same trailing as the Aggressive Scalper
                 "max_layers": 5, "add_mult": 0.4, "label": "🚀 Account Flip"},
 }
 _DSC = {"subs": [], "subs_at": 0.0, "st": {}, "px": {}, "locks": {}}
@@ -22994,12 +23000,12 @@ async def _deriv_flip_ml_sim_direction(index_key, config, sl_frac):
         return res
 
 
-DSC_LAYER_ACTIVATE = 0.5    # 12 Dec (Henry): an extra Account Flip trade starts trailing at 50% of the risk in profit
+DSC_LAYER_ACTIVATE = 1.1    # 12 Dec (Henry): an extra Account Flip trade starts trailing at 50% of the risk in profit
 DSC_LAYER_TRAIL = 0.25      # ...and follows 25% of the risk behind its own highest profit
 
 
 # 12 Dec 2026 (Henry): the moment a trade is 100% of its stop loss in profit the trail locks 90% of the stop loss, then follows the peak (Aggressive Scalper and Account Flip)
-DSC_TRAIL_LOCK = float(os.getenv("DSC_TRAIL_LOCK", "0.9"))
+DSC_TRAIL_LOCK = float(os.getenv("DSC_TRAIL_LOCK", "1.0"))   # 17 Dec 2026 (Henry): locks 100% of the stop (was 90%) once the trade is 110% of the stop in profit (was 100%)
 
 
 def _dsc_trail_sells(mode, risk, st, cids, pm):
@@ -23020,7 +23026,7 @@ def _dsc_trail_sells(mode, risk, st, cids, pm):
         if sold:
             continue
         lp[c] = max(lp.get(c, 0.0), p)
-        if lp[c] >= risk * DSC_LAYER_ACTIVATE and p <= max(risk * 0.1, lp[c] - risk * DSC_LAYER_TRAIL):
+        if lp[c] >= risk * DSC_LAYER_ACTIVATE and p <= max(risk * DSC_TRAIL_LOCK, lp[c] - risk * DSC_LAYER_TRAIL):
             out.append(c)
     return out
 

@@ -339,6 +339,9 @@ for _bk in SC_SIG_PAIRS:
 SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
+# 17 Dec 2026 (Henry): Account Flip takes at most this many new entries per market (US Oil, Bitcoin, GBPJPY, USTEC, US30) per account per UTC day, on top of the
+# 30-minute wait after a close (SC_WAIT_MIN). Adds to a winning trade are not new entries. 0 = no limit.
+FLIP_MAX_PER_PAIR_DAY = int(os.getenv("FLIP_MAX_PER_PAIR_DAY", "2"))
 # 11 Dec 2026 (Henry): Account Flip's take profit is 3x its stop (1 to 3) instead of the signal's TP2, because break-even, trailing and extra entries already protect the
 # trades. Account Flip only (Aggressive Scalper has no take profit; Full Signal Coverage / SpiritFX Signals Only keep TP1 / TP2). 0 = back to the signal's TP2.
 # A user's own take-profit setting is kept.
@@ -8047,7 +8050,7 @@ async def _ema5_pick_deriv(origin_key):
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
 SC_SIGNAL_SL_PIPS = {"xauusd": 50, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 25, "us30": 50, "nas100": 50}   # us30 / nas100: 50 pips (1 pip = 1 index point), 11 Dec 2026
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
-FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30)
+FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=50, xauusd247=50, btcusd=50, usoil=50, ethusd=50, eurjpy=30, usdjpy=30, gbpjpy=50)   # 17 Dec 2026 (Henry): GBPJPY 50 pips for Account Flip too
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
 SC_MIN_CUSTOM_SL_PIPS = 20
 SC_CFG = {
@@ -8965,6 +8968,34 @@ def _flip_day_inc_sync(uid):
     return n
 
 
+_FLIPPAIRDAY = {}
+
+
+def _flip_pair_day_count_sync(uid, pair):
+    """New Account Flip entries this UTC day for this account on this market."""
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    k = (str(uid), str(pair))
+    c = _FLIPPAIRDAY.get(k)
+    if not c or c[0] != today:
+        n = 0
+        v = _napp_state_get(f"flippd_{uid}_{pair}")
+        try:
+            d, m = str(v).split(":")
+            if d == today:
+                n = int(m)
+        except Exception:
+            pass
+        c = _FLIPPAIRDAY[k] = [today, n]
+    return c[1]
+
+
+def _flip_pair_day_inc_sync(uid, pair):
+    n = _flip_pair_day_count_sync(uid, pair) + 1
+    _FLIPPAIRDAY[(str(uid), str(pair))][1] = n
+    _napp_state_set(f"flippd_{uid}_{pair}", f"{_FLIPPAIRDAY[(str(uid), str(pair))][0]}:{n}")
+    return n
+
+
 async def _sc_tick_one(context, account):
     user_id = str(account["user_id"])
     acct_id = account["metaapi_account_id"]
@@ -9136,6 +9167,9 @@ async def _sc_tick_one(context, account):
             if account["bot_choice"] == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, user_id) >= FLIP_MAX_PER_DAY:
                 st["phase"] = "arm"
                 return
+            if account["bot_choice"] == "flip_sr" and FLIP_MAX_PER_PAIR_DAY > 0 and await asyncio.to_thread(_flip_pair_day_count_sync, user_id, pair_key) >= FLIP_MAX_PER_PAIR_DAY:
+                st["phase"] = "arm"
+                return   # Account Flip: already took its entries on this market today
             _srow = await _sc_signal_for(account, pair_key)
             if not _srow:
                 st["phase"] = "armed"
@@ -9301,7 +9335,8 @@ async def _sc_tick_one(context, account):
             print(f"[SC] 4-hour manipulation entry {pair_key} {direction} for {user_id} ({account['bot_choice']}) on the 4-hour candle opened {datetime.utcfromtimestamp(_srow['_t']).strftime('%d %b %H:%M')} UTC", flush=True)
         if _srow and account["bot_choice"] == "flip_sr":
             _n = await asyncio.to_thread(_flip_day_inc_sync, user_id)
-            print(f"[SC] Account Flip signal {_srow['id']} {pair_key} {direction} user={user_id}: signal {_n}/{FLIP_MAX_PER_DAY} today", flush=True)
+            _np = await asyncio.to_thread(_flip_pair_day_inc_sync, user_id, pair_key)
+            print(f"[SC] Account Flip signal {_srow['id']} {pair_key} {direction} user={user_id}: signal {_n} today, {_np}/{FLIP_MAX_PER_PAIR_DAY} on this market", flush=True)
         if sig:
             st.update({"sr_bar": sig["bar_t"], "sr_level": sig["level"], "sr_level_at": now})
         st["trades"] += 1
@@ -9350,6 +9385,8 @@ async def _sc_auto_targets(a):
             for p in SC_SIG_PAIRS[mode]:
                 if p in _held or (_closed and p not in WEEKEND_PAIRS):
                     continue
+                if mode == "flip_sr" and FLIP_MAX_PER_PAIR_DAY > 0 and await asyncio.to_thread(_flip_pair_day_count_sync, uid, p) >= FLIP_MAX_PER_PAIR_DAY:
+                    continue
                 if await _sc_signal_for(dict(a, pair_choice=p), p, peek=True):
                     _held.append(p)
                     _SC_M4X_EXTRA.setdefault(uid, set()).add(p)
@@ -9364,6 +9401,8 @@ async def _sc_auto_targets(a):
             return []
         for p in SC_SIG_PAIRS[mode]:
             if closed and p not in WEEKEND_PAIRS:
+                continue
+            if mode == "flip_sr" and FLIP_MAX_PER_PAIR_DAY > 0 and await asyncio.to_thread(_flip_pair_day_count_sync, uid, p) >= FLIP_MAX_PER_PAIR_DAY:
                 continue
             if await _sc_signal_for(a, p, peek=True):
                 return [p]

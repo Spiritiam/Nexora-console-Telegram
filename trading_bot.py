@@ -20338,7 +20338,7 @@ _DMOOD_CACHE = {}
 
 async def _deriv_mood(index_key):
     """(mood, idea, impulse) for a Deriv index. idea is {"name","label","direction"} or None. Cached for 15 minutes."""
-    if not DERIV_BOT_MOOD or index_key not in SYNTHETIC_CONFIG:
+    if not DERIV_BOT_MOOD or (index_key not in SYNTHETIC_CONFIG and index_key not in DSC_AG_CFG):
         return "unknown", None, 0
     slot = int(time.time() // 900)
     hit = _DMOOD_CACHE.get(index_key)
@@ -20347,7 +20347,7 @@ async def _deriv_mood(index_key):
     mood, idea, imp = "unknown", None, 0
     try:
         import mood_router
-        sym = SYNTHETIC_CONFIG[index_key]["symbol"]
+        sym = _dsc_cfg_any(index_key)["symbol"]
         c1h, c15 = await asyncio.gather(
             get_cached_synthetic_candles(index_key, sym, "1h", 3600, 400),
             get_cached_synthetic_candles(index_key, sym, "15m", 900, 300), return_exceptions=True)
@@ -20654,11 +20654,21 @@ async def run_deriv_4h_fallback(context):
             except Exception:
                 continue
             cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []))
+            m, idea, _imp = await _deriv_mood(k)
+            if m in ("reversing", "choppy") and idea and idea.get("direction") in ("BUY", "SELL"):
+                mk = (idea.get("name"), int(now // 900))          # the mood's own idea, once per 15 minutes per market
+                if _D4H_USED.get(("mood", k)) != mk:
+                    _D4H_USED[("mood", k)] = mk
+                    _DSIG_AG[k] = (now, idea["direction"])
+                    given.append(f"{k} {idea['direction']} ({m}: {idea.get('label')})")
+                    continue
             f = _d4h_scan(cs, now)
             if f and _D4H_USED.get(k) != f[1]:
                 _D4H_USED[k] = f[1]
-                _DSIG_AG[k] = (now, f[0])
-                given.append(f"{k} {f[0]}")
+                _d, _why = await _deriv_mood_entry(k, f[0])
+                if _d:
+                    _DSIG_AG[k] = (now, _d)
+                    given.append(f"{k} {_d} (4-hour manipulation, {_why})")
             await asyncio.sleep(0.3)
         if given:
             _DSIG_LAST["t"] = now
@@ -20931,7 +20941,10 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
             if _ik and _dr in ("BUY", "SELL"):   # 11 Dec 2026 (Henry): manual and scheduled signals feed the bots as well as the manipulation entries
                 _DSIG[_ik] = (time.time(), _dr)
                 if DSC_AG_VOL and _ik in DSC_AG_CFG:
-                    _DSIG_AG[_ik] = (time.time(), _dr)   # 17 Dec 2026 (Henry): the bots read this table, so requested and scheduled signals reach them again
+                    _agd, _agwhy = await _deriv_mood_entry(_ik, _dr)   # 17 Dec 2026 (Henry): same trending / reversing / choppy mood as Forex
+                    if _agd:
+                        _DSIG_AG[_ik] = (time.time(), _agd)   # the bots read this table, so requested and scheduled signals reach them again
+                    print(f"[DERIV MOOD] {_ik}: signal {_dr} -> bots {_agd or 'blocked'} ({_agwhy})", flush=True)
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
     except Exception:
         pass

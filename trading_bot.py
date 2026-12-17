@@ -8095,7 +8095,7 @@ SC_GOLD_TRAIL = {"xauusd": {"first": (40, 10), "layer": (20, 10)}}
 # it starts the stop locks +96 points ($4.80 on 0.05 lot); after that it trails behind price as before. In points so every lot size gets the same rule.
 # Env SC_INDEX_TRAIL=0 switches it off (back to starting at +50).
 SC_INDEX_TRAIL = os.getenv("SC_INDEX_TRAIL", "1") == "1"
-SC_INDEX_TRAIL_PAIRS = {"us30": (100, 96), "nas100": (100, 96)}   # (start at +points, lock +points)
+SC_INDEX_TRAIL_PAIRS = {"us30": (60, 54), "nas100": (60, 54)}   # (start at +points, lock +points). 17 Dec 2026 (Henry): was 100 / 96, far too late. Now at +60 points ($3 on 0.05 lot) the stop locks +54 ($2.70), just over 100% of the ~52 point stop, then trails 10 points behind price
 SC_PAIR_CFG = {
     "xauusd": {"pip": 0.1,   "max_spread_pips": 4},
     "xauusd247": {"pip": 0.1, "max_spread_pips": 4},

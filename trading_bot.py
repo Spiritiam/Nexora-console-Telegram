@@ -18749,6 +18749,7 @@ DSC_EXTRA_CONFIG = {
     "crash500": {"symbol": "CRASH500", "display": "Crash 500 Index", "default_multiplier": 100},
     "crash1000": {"symbol": "CRASH1000", "display": "Crash 1000 Index", "default_multiplier": 100},
     "hz10": {"symbol": "1HZ10V", "display": "Volatility 10 (1s) Index", "default_multiplier": 400},
+    "hz25": {"symbol": "1HZ25V", "display": "Volatility 25 (1s) Index", "default_multiplier": 160},   # 17 Dec 2026: added; Deriv's own answer to the 6-hourly check below sets the real lowest multiplier
     "hz50": {"symbol": "1HZ50V", "display": "Volatility 50 (1s) Index", "default_multiplier": 80},
     "hz75": {"symbol": "1HZ75V", "display": "Volatility 75 (1s) Index", "default_multiplier": 50},
     "hz100": {"symbol": "1HZ100V", "display": "Volatility 100 (1s) Index", "default_multiplier": 40},
@@ -18764,7 +18765,7 @@ DSC_EXTRA_CONFIG = {
 # DSC_EXTRA_KEYS=boom300,boom500,boom1000,crash300,crash500,crash1000 brings the other four back.
 # 13 Dec (Henry): Aggressive Scalper moves from Boom / Crash to the Volatility markets that tested best (DSC_AG_VOL below). Boom 500 / Crash 300 stay "active" only so a trade
 # already open on them is still looked after; they take no new entries while DSC_AG_VOL=1.
-DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "hz10,hz50,hz75,hz100,boom500,crash300")
+DSC_EXTRA_KEYS = os.getenv("DSC_EXTRA_KEYS", "hz10,hz25,hz50,hz75,hz100")   # 17 Dec 2026 (Henry): Boom / Crash off, every Volatility (1s) market on
 DSC_EXTRA_ACTIVE = set(DSC_EXTRA_CONFIG) if DSC_EXTRA_KEYS.strip().lower() == "all" else {k.strip() for k in DSC_EXTRA_KEYS.split(",") if k.strip()}
 # Boom / Crash exit (Henry, 12 Dec): the trail starts later than on Volatility, because spikes pay most when the trade is left to run (21-day test).
 # Starts at 250% of the risk in profit (risk $2 -> $5), then follows 50% of the risk behind the highest profit.
@@ -18775,12 +18776,14 @@ DSC_AGGR_EXTRA_ONLY = os.getenv("DSC_AGGR_EXTRA_ONLY", "1") == "1"
 # Vol 10 4-hour, Vol 50 4-hour, Vol 75 4-hour, Vol 100 1-hour, Vol 10 (1s) 30-minute, Vol 50 (1s) 4-hour, Vol 75 (1s) 1-hour, Vol 100 (1s) 30-minute.
 # Vol 25 and Vol 25 (1s) are left out (no profit in the test). Account Flip keeps its own table (DERIV_M_CFG) and is not affected. DSC_AG_VOL=0 goes back to Boom / Crash.
 DSC_AG_VOL = os.getenv("DSC_AG_VOL", "1") == "1"
-DSC_AG_CFG = {"r10": (14400, "bot4h"), "r50": (14400, "bot4h"), "r75": (14400, "bot4h"), "r100": (3600, "session"),
-              "hz10": (1800, "session"), "hz50": (14400, "bot4h"), "hz75": (3600, "session"), "hz100": (1800, "session")}
+# 17 Dec 2026 (Henry): Aggressive Scalper and Account Flip on Deriv go back to the Deriv signals people request / the scheduled ones, with the 4-hour manipulation
+# as the backup (run_deriv_4h_fallback). Their own candle-size / pattern entries are off (DSC_AG_OWN=1 brings them back). Markets = every Volatility index and its (1s) twin.
+DSC_AG_CFG = {k: (14400, "bot4h") for k in ("r10", "r25", "r50", "r75", "r100", "hz10", "hz25", "hz50", "hz75", "hz100")}
+DSC_AG_OWN = os.getenv("DSC_AG_OWN", "0") == "1"
 _DSIG_AG = {}      # Aggressive Scalper's own entries: market -> (time, direction)
 # 13 Dec (Henry): "mix B" of the pattern test - buys from Bullish Engulfing / Falling Wedge / Bullish Flag on 30-minute candles, sells from the manipulation entry above.
 # AG_PATTERN_BUYS=0 goes back to the manipulation entry for both sides.
-AG_PATTERN_BUYS = os.getenv("AG_PATTERN_BUYS", "1") == "1"
+AG_PATTERN_BUYS = os.getenv("AG_PATTERN_BUYS", "0") == "1"
 
 
 def _ag_new_ok(index_key):
@@ -20387,7 +20390,7 @@ async def _deriv_mood_entry(index_key, d):
 _AG_PAT_DONE = {}      # market -> time of the last 30-minute candle already checked for a buy pattern
 _AG_PAT_NAME = {}      # market -> name of the last buy pattern found
 _AG_SIG_USED = {}      # market -> entry time already used by a scheduled signal (each entry is posted once)
-AG_SIGNAL_PATTERNS = os.getenv("AG_SIGNAL_PATTERNS", "1") == "1"       # 13 Dec (Henry): scheduled + manual Deriv signals look at the pattern / manipulation-sell entries first
+AG_SIGNAL_PATTERNS = os.getenv("AG_SIGNAL_PATTERNS", "0") == "1"       # 13 Dec (Henry): scheduled + manual Deriv signals look at the pattern / manipulation-sell entries first
 AG_SIGNAL_MAX_AGE_S = int(os.getenv("AG_SIGNAL_MAX_AGE_MIN", "30")) * 60
 
 
@@ -20450,6 +20453,8 @@ async def _deriv_m_refresh(index_key, ag=False):
     _cfgt, _sigd, _ck = (DSC_AG_CFG, _DSIG_AG, "ag:" + index_key) if ag else (DERIV_M_CFG, _DSIG, index_key)
     if not DERIV_M_ENTRY or index_key not in _cfgt:
         return
+    if ag and not DSC_AG_OWN:
+        return          # 17 Dec 2026: the bots take Deriv signals + the 4-hour backup, not their own candle entries
     if index_key in DSC_EXTRA_CONFIG and index_key not in _DSC_EXTRA_OK:
         return
     last = _DERIV_M_CACHE.get(_ck, 0)
@@ -20516,7 +20521,7 @@ def _deriv_m_kick(index_key, ag=False):
 # 11 Dec 2026 (Henry): quiet-time fallback for the Deriv Aggressive Scalper and Account Flip. When no Deriv signal has reached the bots for
 # DERIV_EMA_QUIET_MIN minutes (default 10, Henry 12 Dec), every Deriv index is scanned on the 5-minute 25/50/100 EMA bounce and one signal is given to the bots;
 # then it waits another quiet period. Their stops, break-even, trailing and layers are untouched. DERIV_EMA_FALLBACK=0 switches it off.
-DERIV_EMA_FALLBACK = os.getenv("DERIV_EMA_FALLBACK", "1") == "1"
+DERIV_EMA_FALLBACK = os.getenv("DERIV_EMA_FALLBACK", "0") == "1"   # 17 Dec 2026 (Henry): off; the 4-hour manipulation backup below replaces it
 DERIV_EMA_QUIET_S = int(os.getenv("DERIV_EMA_QUIET_MIN", "10")) * 60
 _DSIG_LAST = {"t": time.time() - DERIV_EMA_QUIET_S + 120}   # last time any Deriv signal was generated; after a restart the quiet-time backup starts looking within about 2 minutes instead of waiting the full 30
 _DEMA_USED = {}
@@ -20606,6 +20611,60 @@ def _manip_latest(cs, secs, now, max_back):
         if d:
             return d, t + secs
     return None
+
+
+# 17 Dec 2026 (Henry): backup for the Deriv Aggressive Scalper and Account Flip. When no Deriv signal (requested or scheduled) has come in for DERIV_4H_QUIET_MIN minutes (30),
+# every market in DSC_AG_CFG is checked for its latest 4-hour manipulation (08/12/16 UTC candles, closed within DERIV_4H_MAX_AGE_H hours, each one handed out once) and
+# given to the bots. Their stakes, risk, win, stops, trailing and the 30-minute wait per market are unchanged. DERIV_4H_FALLBACK=0 switches it off.
+DERIV_4H_FALLBACK = os.getenv("DERIV_4H_FALLBACK", "1") == "1"
+DERIV_4H_QUIET_S = int(float(os.getenv("DERIV_4H_QUIET_MIN", "30")) * 60)
+DERIV_4H_MAX_AGE_S = float(os.getenv("DERIV_4H_MAX_AGE_H", "8")) * 3600
+_D4H_USED = {}
+
+
+def _d4h_scan(cs, now, max_age=None):
+    """cs = [(open time, o, h, l, c)] sorted, 4-hour candles. Newest manipulation on an 08/12/16 UTC candle that closed within max_age: (direction, candle close time) or None."""
+    max_age = DERIV_4H_MAX_AGE_S if max_age is None else max_age
+    cs = [c for c in cs if c[0] + 14400 <= now + 1]
+    for i in range(len(cs) - 1, 0, -1):
+        (pt, po, ph, pl, pc_), (t, o, h, l, c) = cs[i - 1], cs[i]
+        if now - (t + 14400) > max_age:
+            return None
+        if t - pt > 14400 + 60 or datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+            continue
+        d = "SELL" if (h > ph and c < ph and c < o) else ("BUY" if (l < pl and c > pl and c > o) else None)
+        if d:
+            return d, t + 14400
+    return None
+
+
+async def run_deriv_4h_fallback(context):
+    try:
+        if not (DERIV_4H_FALLBACK and DSC_AG_VOL):
+            return
+        now = time.time()
+        if now - _DSIG_LAST["t"] < DERIV_4H_QUIET_S:
+            return                      # a Deriv signal came in recently: nothing to back up
+        given = []
+        for k in list(DSC_AG_CFG):
+            if k in DSC_EXTRA_CONFIG and k not in _DSC_EXTRA_OK:
+                continue
+            try:
+                rows = await deriv_get_historical_candles(_dsc_cfg_any(k)["symbol"], 14400, 10, int(now))
+            except Exception:
+                continue
+            cs = sorted((int(r["time"]), r["open"], r["high"], r["low"], r["close"]) for r in (rows or []))
+            f = _d4h_scan(cs, now)
+            if f and _D4H_USED.get(k) != f[1]:
+                _D4H_USED[k] = f[1]
+                _DSIG_AG[k] = (now, f[0])
+                given.append(f"{k} {f[0]}")
+            await asyncio.sleep(0.3)
+        if given:
+            _DSIG_LAST["t"] = now
+            print(f"[DERIV 4H] no Deriv signal for {int(DERIV_4H_QUIET_S // 60)}+ min: 4-hour manipulation given to Aggressive Scalper / Account Flip: {', '.join(given)}", flush=True)
+    except Exception as ex:
+        print(f"[DERIV 4H] failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
 
 
 async def run_dsc_bc_fallback(context):
@@ -20871,6 +20930,8 @@ async def build_synthetic_signal_response(index_key, min_agree=2, manual=False):
                 _DSIG_LAST["t"] = time.time()   # any generated Deriv signal (manual or scheduled) restarts the quiet timer
             if _ik and _dr in ("BUY", "SELL"):   # 11 Dec 2026 (Henry): manual and scheduled signals feed the bots as well as the manipulation entries
                 _DSIG[_ik] = (time.time(), _dr)
+                if DSC_AG_VOL and _ik in DSC_AG_CFG:
+                    _DSIG_AG[_ik] = (time.time(), _dr)   # 17 Dec 2026 (Henry): the bots read this table, so requested and scheduled signals reach them again
                 print(f"[DERIV SIGNAL] {_ik} {_dr} ({'requested' if manual else 'scheduled'}) - Aggressive Scalper / Account Flip can take it", flush=True)
     except Exception:
         pass
@@ -47033,6 +47094,7 @@ def main():
     job_queue.run_once(run_deriv_dead_token_seed, when=1, name="deriv_dead_token_seed")   # once per start only, so a flag that went stale can still clear itself later
     job_queue.run_repeating(run_dsc_tick, interval=3, first=62, name="deriv_scalper_straddle")
     job_queue.run_repeating(run_deriv_ema_fallback, interval=60, first=150, name="deriv_ema_fallback")
+    job_queue.run_repeating(run_deriv_4h_fallback, interval=1800, first=240, name="deriv_4h_fallback")   # 17 Dec 2026: 4-hour manipulation backup for the Deriv bots
     job_queue.run_repeating(run_dsc_bc_fallback, interval=60, first=200, name="dsc_bc_fallback")
     job_queue.run_repeating(run_dsc_bc_busy, interval=60, first=230, name="dsc_bc_busy")
     job_queue.run_once(run_vol_history_pull, when=300, name="vol_hist_pull")   # 13 Dec: one-off Volatility 75 / 100 / 75 (1s) candle history for the scalper test

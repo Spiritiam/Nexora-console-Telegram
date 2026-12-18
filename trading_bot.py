@@ -7464,7 +7464,7 @@ _MOOD_IMP = {}   # last big move per market: +1 rise, -1 fall, 0 none (used by t
 MOOD_HIER = os.getenv("MOOD_HIER", "1") == "1"
 
 
-def _mood_hier_pick(g, mode, imp):
+def _mood_hier_pick(g, mode, imp, with15=True):
     """Gate dict (same shape the normal steps use) for the first hierarchy step that fits a choppy / reversing market, or (None, '').
     1-4: ML edge positive + 5-minute zone + a 4-hour / 1-hour / 30-minute / 15-minute manipulation on the ML side (no 50 EMA rule).
     5: the 4-hour manipulation alone.  6: ML edge positive + 5-minute zone."""
@@ -7477,6 +7477,8 @@ def _mood_hier_pick(g, mode, imp):
     base = bool(g.get("pos") and g.get("at") and not _with_move(side))
     if base:
         for key, tf, n in (("m4", "4-hour", 1), ("m1h", "1-hour", 2), ("m30", "30-minute", 3), ("m15", "15-minute", 4)):
+            if key == "m15" and not with15:
+                continue   # Deriv's normal hierarchy has no 15-minute step
             if g.get(key) == side:
                 return dict(g, ok=False, ok2=False, tf=tf), f"step {n} (ML + zone + {tf} manipulation)"
     d = g.get("m4_alone")
@@ -20393,7 +20395,7 @@ async def _deriv_mood(index_key):
         c1h = None if isinstance(c1h, Exception) else c1h
         c15 = None if isinstance(c15, Exception) else c15
         if c1h and c15:
-            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
+            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15, True)
             try:
                 imp = mood_router.mood(mood_router._clean(c1h, 3600))[1]
             except Exception:
@@ -21014,12 +21016,26 @@ async def _build_synthetic_signal_response_core(index_key, min_agree=2, manual=F
                 _m, _mi, _imp = await _deriv_mood(index_key)
                 if _m in ("reversing", "choppy"):
                     _mood_mode = _m
+                    if MOOD_HIER and ZONE_GATE_LIVE:
+                        # 18 Dec 2026 (Henry): same as Forex - the normal hierarchy steps first, without the 50 EMA rule (reversing never goes with the big move)
+                        try:
+                            _dg = await _zone_gate_deriv(index_key)
+                            _dz, _dwhy = _mood_hier_pick(_dg, _m, _imp, False) if _dg else (None, "")
+                            if _dz:
+                                print(f"[SIGNAL] {index_key}: {_m} market -> {_dwhy} {_dz['side']}", flush=True)
+                                _res = await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=_dz)
+                                if _res:
+                                    return _res
+                            else:
+                                print(f"[SIGNAL] {index_key}: {_m} market -> no hierarchy step fits, trying own entries", flush=True)
+                        except Exception as _de:
+                            print(f"[SIGNAL] {index_key}: mood hierarchy skipped: {type(_de).__name__}: {str(_de)[:80]}", flush=True)
                     if _mi and _mi.get("direction") in ("BUY", "SELL"):
                         print(f"[SIGNAL] {index_key}: {_m} market -> own entry {_mi.get('label')} {_mi['direction']}", flush=True)
                         _res = await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg={"side": _mi["direction"], "ag_label": _mi.get("label") or "Market mood"})
                         if _res:
                             return _res
-                    print(f"[SIGNAL] {index_key}: {_m} market, no own entry -> 3 EMA, then ML alone", flush=True)
+                    print(f"[SIGNAL] {index_key}: {_m} market, nothing fits -> 3 EMA, then ML alone", flush=True)
                     try:
                         _gd_saved = await _zone_gate_deriv(index_key)
                     except Exception:

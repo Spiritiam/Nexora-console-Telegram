@@ -32530,54 +32530,6 @@ def _asked_side(question, ema):
     return {"up": "buy", "down": "sell"}.get(st, "")
 
 
-_MOOD_SHADOW_SEEN = {}
-
-
-async def _mood_shadow_log(key, cfg, mood, idea, scheduled):
-    """TEST ONLY (Dec 18): on a choppy / reversing market, write down which step of the normal 8-step hierarchy would have
-    fired on this pair, next to the mode's own idea. Changes nothing in the live signal. Compared later with what really fired."""
-    try:
-        if os.getenv("MOOD_SHADOW", "1") != "1":
-            return
-        slot = int(time.time() // 300)
-        if _MOOD_SHADOW_SEEN.get(key) == slot:
-            return
-        _MOOD_SHADOW_SEEN[key] = slot
-        g = await _zone_gate(key, cfg)
-        tier, name, side = 0, "none (fallbacks only)", None
-        if g:
-            if g.get("ok"):
-                tier, name, side = 1, "ML + zone + 50 EMA + 4-hour manipulation", g.get("side")
-            elif g.get("ok_h1"):
-                tier, name, side = 2, "ML + zone + 50 EMA + 1-hour manipulation", g.get("side")
-            elif g.get("ok_m30"):
-                tier, name, side = 3, "ML + zone + 50 EMA + 30-minute manipulation", g.get("side")
-            elif g.get("ok_m15"):
-                tier, name, side = 4, "ML + zone + 50 EMA + 15-minute manipulation", g.get("side")
-            elif g.get("m4_alone") in ("BUY", "SELL"):
-                tier, name, side = 5, "4-hour manipulation alone", g.get("m4_alone")
-            elif g.get("ok2"):
-                tier, name, side = 6, "ML + zone + 50 EMA", g.get("side")
-        _ema = None
-        try:
-            _ema = _ema_trend_dir(await _ema5_exness(key, cfg))
-        except Exception:
-            pass
-        _d = (idea or {}).get("direction") if isinstance(idea, dict) else getattr(idea, "direction", None)
-        _l = (idea or {}).get("label") if isinstance(idea, dict) else getattr(idea, "label", None)
-        row = {"pair_key": key, "mood": mood, "scheduled": bool(scheduled), "own_idea_side": _d, "own_idea_label": _l,
-               "hier_tier": tier, "hier_name": name, "hier_side": side,
-               "ml_side": (g or {}).get("side"), "ml_pos": bool((g or {}).get("pos")), "ema_dir": _ema,
-               "detail": {"at": (g or {}).get("at"), "ema_ok": (g or {}).get("ema_ok"), "m4": (g or {}).get("m4"),
-                          "m1h": (g or {}).get("m1h"), "m30": (g or {}).get("m30"), "m15": (g or {}).get("m15"),
-                          "ev": (g or {}).get("ev")}}
-        await asyncio.to_thread(lambda: requests.post(f"{SUPABASE_URL}/rest/v1/mood_shadow",
-                                headers={**sb_headers(), "Prefer": "return=minimal"}, json=row, timeout=15))
-        print(f"[MOOD SHADOW] {key}: {mood} | own idea {_d or 'none'} | hierarchy would use step {tier} ({name}) {side or ''}", flush=True)
-    except Exception as e:
-        print(f"[MOOD SHADOW] skipped: {type(e).__name__}: {str(e)[:80]}", flush=True)
-
-
 async def build_signal_response(question, user_id=None, retry_mismatch=False, _swapped_from=None, _swap_bank=False, _asked=None, _zg_tier=1):
     matched_key = match_pair_key(question)
 
@@ -32623,11 +32575,13 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         _m, _mi = await _mood_info(matched_key, config)
         if _m in ("reversing", "choppy"):
             _mood_mode, _mood_idea = _m, _mi
-            print(f"[SIGNAL] {pair_name}: {_m} market -> own entries, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
-            try:
-                asyncio.create_task(_mood_shadow_log(matched_key, config, _m, _mi, user_id is None))
-            except Exception:
-                pass
+            if not _mi and os.getenv("MOOD_HIERARCHY", "1") == "1":
+                # Dec 18: the mode's own entry has nothing -> the normal 8-step hierarchy runs (same as a trending market),
+                # and only when it has nothing do 3 EMA + ML agree, 3 EMA and ML alone decide.
+                _mood_mode, _mood_idea = None, None
+                print(f"[SIGNAL] {pair_name}: {_m} market, own entry has nothing -> normal 8-step hierarchy, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
+            else:
+                print(f"[SIGNAL] {pair_name}: {_m} market -> own entry first", flush=True)
     if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS and not _mood_mode:
         try:
             _g = await _zone_gate(matched_key, config)

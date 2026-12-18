@@ -34883,14 +34883,15 @@ def _news_alert_importance(event):
             or (cur == "USD" and ("cpi" in t or "consumer price" in t) and "core" not in t)):
         tier = 0
     elif any(k in t for k in ("official bank rate", "main refinancing rate", "policy rate",
-                              "interest rate decision", "cash rate", "overnight rate")):
+                              "interest rate decision", "cash rate", "overnight rate")) and "votes" not in t:
         tier = 1
     elif any(k in t for k in ("press conference", "gdp", "retail sales", "pce", "ism ",
                               "cpi", "unemployment", "employment change")):
         tier = 2
     else:
         tier = 3
-    return (tier, 0 if cur == "USD" else 1, event.get("event_dt_utc", ""))
+    minor = 1 if any(k in t for k in ("votes", "summary", "statement", "minutes")) else 0
+    return (tier, 0 if cur == "USD" else 1, minor, event.get("event_dt_utc", ""))
 
 
 async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
@@ -35001,7 +35002,13 @@ async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
     ]
     # Only the most important few are listed; the rest are just counted in the
     # headline (and open from the "See all" button).
-    shown_group = sorted(headliner_group, key=lambda g: _news_alert_importance(g[1]))[:max(1, NEWS_ALERT_MAX_SHOWN)]
+    # One entry per same-time-same-currency cluster (the clearest title), then the top few.
+    _best = {}
+    for _i, _e in group:
+        _k = (_e["currency"], _e.get("event_dt_utc", ""))
+        if _k not in _best or _news_alert_importance(_e) < _news_alert_importance(_best[_k][1]):
+            _best[_k] = (_i, _e)
+    shown_group = sorted(_best.values(), key=lambda g: _news_alert_importance(g[1]))[:max(1, NEWS_ALERT_MAX_SHOWN)]
     shown_group.sort(key=lambda g: g[1].get("event_dt_utc", ""))
     headliner_group = shown_group
     _see_all_label = f"📅 See all {len(group)} events"

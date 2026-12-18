@@ -137,6 +137,209 @@ def idea_r4(H):
     return None
 
 
+# ---- 18 Dec 2026 (Henry): more entries for choppy and reversing Forex markets, tried before the fallbacks ----
+def _atr(Q, n=14):
+    if len(Q) < n + 2:
+        return None
+    trs = [max(Q[k]["h"] - Q[k]["l"], abs(Q[k]["h"] - Q[k - 1]["c"]), abs(Q[k]["l"] - Q[k - 1]["c"])) for k in range(len(Q) - n, len(Q))]
+    return sum(trs) / n
+
+
+def _rsi_series(closes, n=14):
+    """Wilder RSI for every candle (None until n candles exist)."""
+    out = [None] * len(closes)
+    if len(closes) <= n:
+        return out
+    g = l = 0.0
+    for k in range(1, n + 1):
+        d = closes[k] - closes[k - 1]
+        g += max(d, 0.0)
+        l += max(-d, 0.0)
+    g, l = g / n, l / n
+    out[n] = 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+    for k in range(n + 1, len(closes)):
+        d = closes[k] - closes[k - 1]
+        g = (g * (n - 1) + max(d, 0.0)) / n
+        l = (l * (n - 1) + max(-d, 0.0)) / n
+        out[k] = 100.0 if l == 0 else 100 - 100 / (1 + g / l)
+    return out
+
+
+def _adx_last_two(H, n=14):
+    """(ADX now, ADX one candle ago) on 1-hour candles, or None."""
+    if len(H) < 3 * n:
+        return None
+    pdm, mdm, tr = [], [], []
+    for k in range(1, len(H)):
+        up, dn = H[k]["h"] - H[k - 1]["h"], H[k - 1]["l"] - H[k]["l"]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+        tr.append(max(H[k]["h"] - H[k]["l"], abs(H[k]["h"] - H[k - 1]["c"]), abs(H[k]["l"] - H[k - 1]["c"])))
+    sp, sm, st = sum(pdm[:n]), sum(mdm[:n]), sum(tr[:n])
+    dxs = []
+    for k in range(n, len(tr) + 1):
+        if k > n:
+            sp = sp - sp / n + pdm[k - 1]
+            sm = sm - sm / n + mdm[k - 1]
+            st = st - st / n + tr[k - 1]
+        if st <= 0:
+            dxs.append(0.0)
+            continue
+        pi, mi = 100 * sp / st, 100 * sm / st
+        dxs.append(100 * abs(pi - mi) / (pi + mi) if pi + mi > 0 else 0.0)
+    if len(dxs) < n + 1:
+        return None
+    a = sum(dxs[:n]) / n
+    series = [a]
+    for d in dxs[n:]:
+        a = (a * (n - 1) + d) / n
+        series.append(a)
+    return series[-1], series[-2]
+
+
+def _trend_still_strong(H):
+    """Reversal ideas wait when the 1-hour trend is still strong: ADX above 40 and still rising."""
+    try:
+        r = _adx_last_two(H)
+        return bool(r and r[0] > 40 and r[0] > r[1])
+    except Exception:
+        return False
+
+
+def _fresh(Q):
+    return bool(Q) and (time.time() - Q[-1]["ct"]) <= 1200
+
+
+def idea_sweep(Q):
+    """Liquidity sweep: last closed 15-minute candle wicks past the last 20 candles' high (low) and closes back inside, or the candle
+    before did and the last one closes beyond its far side."""
+    n = len(Q)
+    if n < 40 or not _fresh(Q):
+        return None
+    a = _atr(Q)
+    if not a:
+        return None
+    i = n - 1
+    hi, lo = max(x["h"] for x in Q[i - 20:i]), min(x["l"] for x in Q[i - 20:i])
+    q = Q[i]
+    rng = q["h"] - q["l"]
+    if rng > 0:
+        if q["h"] > hi + 0.1 * a and q["c"] < hi and q["c"] < q["o"] and (q["h"] - max(q["o"], q["c"])) >= 0.5 * rng:
+            return "SELL"
+        if q["l"] < lo - 0.1 * a and q["c"] > lo and q["c"] > q["o"] and (min(q["o"], q["c"]) - q["l"]) >= 0.5 * rng:
+            return "BUY"
+    hi2, lo2 = max(x["h"] for x in Q[i - 21:i - 1]), min(x["l"] for x in Q[i - 21:i - 1])
+    p = Q[i - 1]
+    if p["h"] > hi2 + 0.1 * a and p["c"] < hi2 and q["c"] < p["l"] and q["c"] < q["o"]:
+        return "SELL"
+    if p["l"] < lo2 - 0.1 * a and p["c"] > lo2 and q["c"] > p["h"] and q["c"] > q["o"]:
+        return "BUY"
+    return None
+
+
+def idea_bb_rsi(Q):
+    """Band and RSI extreme: the candle before closed outside the 20-candle band (2 deviations) with RSI over 70 / under 30,
+    and the last candle closes back inside the band in the turning direction."""
+    n = len(Q)
+    if n < 40 or not _fresh(Q):
+        return None
+    cl = [x["c"] for x in Q]
+    rsi = _rsi_series(cl)
+    i = n - 1
+    w = cl[i - 20:i]
+    m = sum(w) / 20
+    sd = (sum((v - m) ** 2 for v in w) / 20) ** 0.5
+    if sd <= 0 or rsi[i - 1] is None:
+        return None
+    up, dn = m + 2 * sd, m - 2 * sd
+    p, q = Q[i - 1], Q[i]
+    if p["c"] > up and rsi[i - 1] >= 70 and q["c"] < up and q["c"] < q["o"]:
+        return "SELL"
+    if p["c"] < dn and rsi[i - 1] <= 30 and q["c"] > dn and q["c"] > q["o"]:
+        return "BUY"
+    return None
+
+
+def idea_avg_return(Q):
+    """Return to average price: price is far (2.2 x ATR) from today's average price and the last candle turns back toward it."""
+    n = len(Q)
+    if n < 40 or not _fresh(Q):
+        return None
+    a = _atr(Q)
+    if not a:
+        return None
+    day = int(Q[-1]["t"] // 86400)
+    D = [x for x in Q if int(x["t"] // 86400) == day]
+    if len(D) < 8:
+        return None
+    avg = sum((x["h"] + x["l"] + x["c"]) / 3 for x in D) / len(D)
+    q, p = Q[-1], Q[-2]
+    dev = q["c"] - avg
+    if dev >= 2.2 * a and q["c"] < q["o"] and q["c"] < p["c"]:
+        return "SELL"
+    if dev <= -2.2 * a and q["c"] > q["o"] and q["c"] > p["c"]:
+        return "BUY"
+    return None
+
+
+def idea_rsi_div(Q):
+    """RSI divergence: price makes a higher high (lower low) than the last swing but RSI does not; the last candle then turns."""
+    n = len(Q)
+    if n < 60 or not _fresh(Q):
+        return None
+    cl = [x["c"] for x in Q]
+    rsi = _rsi_series(cl)
+    i = n - 1
+    sh, sl = [], []
+    for j in range(i - 40, i):
+        if all(Q[j]["h"] >= Q[j + k]["h"] for k in (-2, -1, 1)):
+            sh.append(j)
+        if all(Q[j]["l"] <= Q[j + k]["l"] for k in (-2, -1, 1)):
+            sl.append(j)
+    q, p = Q[i], Q[i - 1]
+    if len(sh) >= 2:
+        a, b = sh[-2], sh[-1]
+        if (i - b) <= 6 and b - a >= 4 and Q[b]["h"] > Q[a]["h"] and rsi[a] and rsi[b] and rsi[a] >= 60 and rsi[b] <= rsi[a] - 3 \
+                and q["c"] < q["o"] and q["c"] < p["l"]:
+            return "SELL"
+    if len(sl) >= 2:
+        a, b = sl[-2], sl[-1]
+        if (i - b) <= 6 and b - a >= 4 and Q[b]["l"] < Q[a]["l"] and rsi[a] and rsi[b] and rsi[a] <= 40 and rsi[b] >= rsi[a] + 3 \
+                and q["c"] > q["o"] and q["c"] > p["h"]:
+            return "BUY"
+    return None
+
+
+def idea_reversal_candle(Q):
+    """Reversal candle at the day's extreme: a shooting star / bearish engulfing near the last 24 hours' high (SELL),
+    a hammer / bullish engulfing near the 24-hour low (BUY)."""
+    n = len(Q)
+    if n < 100 or not _fresh(Q):
+        return None
+    a = _atr(Q)
+    if not a:
+        return None
+    w = Q[-96:]
+    top, bot = max(x["h"] for x in w), min(x["l"] for x in w)
+    q, p = Q[-1], Q[-2]
+    rng = q["h"] - q["l"]
+    if rng <= 0:
+        return None
+    body = abs(q["c"] - q["o"])
+    upw, lw = q["h"] - max(q["o"], q["c"]), min(q["o"], q["c"]) - q["l"]
+    if q["h"] >= top - 0.25 * a or p["h"] >= top - 0.25 * a:
+        star = upw >= 2 * max(body, 0.05 * rng) and upw >= 0.6 * rng and q["c"] < q["o"] + 0.0
+        engulf = p["c"] > p["o"] and q["c"] < q["o"] and q["o"] >= p["c"] and q["c"] <= p["o"]
+        if star or engulf:
+            return "SELL"
+    if q["l"] <= bot + 0.25 * a or p["l"] <= bot + 0.25 * a:
+        ham = lw >= 2 * max(body, 0.05 * rng) and lw >= 0.6 * rng and q["c"] > q["o"] - 0.0
+        engulf = p["c"] < p["o"] and q["c"] > q["o"] and q["o"] <= p["c"] and q["c"] >= p["o"]
+        if ham or engulf:
+            return "BUY"
+    return None
+
+
 def idea_pivot(c15):
     """The bank's own pivot-reversal idea on the latest closed 15-minute candle."""
     import strategy_bank
@@ -195,7 +398,7 @@ def route(res, c1h, c15, pair_key=""):
     return res, ""
 
 
-def mood_and_idea(c1h, c15):
+def mood_and_idea(c1h, c15, extra=False):
     """(mood, idea, note). idea is {"name","family","direction","label","agree_labels"} or None.
     reversing: sell the bounce / buy the dip, then failed breakout, then pivot reversal. choppy: first structure break."""
     H = _clean(c1h, 3600)
@@ -207,7 +410,7 @@ def mood_and_idea(c1h, c15):
     if m == "reversing":
         for fn, name, label in ((lambda: idea_r1(Q, H, adr), "r1_bounce", "Reversal after a big move"),
                                 (lambda: idea_r5(Q), "r5_failed_break", "Failed breakout reversal"),
-                                (lambda: idea_pivot(c15), "pivotrev", "Pivot reversal")):
+                                (lambda: idea_pivot(c15), "pivotrev", "Pivot reversal")) + _extra_rev(extra, Q, H):
             try:
                 d = fn()
             except Exception:
@@ -218,7 +421,7 @@ def mood_and_idea(c1h, c15):
     # choppy (Dec 11, Henry): range edge (added in trading_bot, runs before this), then failed breakout, pivot reversal, first structure break
     for fn, name, label in ((lambda: idea_r5(Q), "r5_failed_break", "Failed breakout reversal"),
                             (lambda: idea_pivot(c15), "pivotrev", "Pivot reversal"),
-                            (lambda: idea_r4(H) if (time.time() - H[-1]["ct"]) <= 1200 else None, "r4_structure", "First structure break")):
+                            (lambda: idea_r4(H) if (time.time() - H[-1]["ct"]) <= 1200 else None, "r4_structure", "First structure break")) + _extra_chop(extra, Q):
         try:
             d = fn()
         except Exception:
@@ -226,6 +429,27 @@ def mood_and_idea(c1h, c15):
         if d in ("BUY", "SELL"):
             return m, _idea_dict(name, label, d), f"{label} {d}"
     return m, None, "no range entry, fallbacks"
+
+
+def _extra_rev(extra, Q, H):
+    """Forex only (extra=True): more reversing-market entries, tried after the old ones. Waits while the 1-hour trend is still strong."""
+    if not extra:
+        return ()
+    strong = _trend_still_strong(H)
+    out = [(lambda: idea_sweep(Q), "sweep", "Liquidity sweep reversal")]
+    if not strong:
+        out += [(lambda: idea_rsi_div(Q), "rsi_div", "RSI divergence"),
+                (lambda: idea_reversal_candle(Q), "rev_candle", "Reversal candle at the day's extreme")]
+    return tuple(out)
+
+
+def _extra_chop(extra, Q):
+    """Forex only (extra=True): more choppy-market entries, tried after the old ones."""
+    if not extra:
+        return ()
+    return ((lambda: idea_sweep(Q), "sweep", "Liquidity sweep reversal"),
+            (lambda: idea_bb_rsi(Q), "bb_rsi", "Band and RSI extreme"),
+            (lambda: idea_avg_return(Q), "avg_return", "Return to average price"))
 
 
 def day_size(c1h):

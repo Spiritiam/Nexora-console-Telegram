@@ -7565,7 +7565,7 @@ async def _mood_info(pair_key, pair_config):
         c1h = None if isinstance(c1h, Exception) else c1h
         c15 = None if isinstance(c15, Exception) else c15
         if c1h and c15:
-            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15)
+            mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15, True)
             if mood == "choppy":
                 # Strategy A first: range edge (zone / support / resistance with a turn-back candle); then failed breakout, pivot reversal, structure break
                 try:

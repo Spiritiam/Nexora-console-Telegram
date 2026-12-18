@@ -7457,6 +7457,34 @@ async def _bank_raw(pair_key, pair_config):
 
 
 _MOOD_CACHE = {}
+_MOOD_IMP = {}   # last big move per market: +1 rise, -1 fall, 0 none (used by the reversing-market hierarchy steps)
+# 18 Dec 2026 (Henry): choppy and reversing Forex markets try the normal hierarchy steps 1-6 first, WITHOUT the 50 EMA rule
+# (the 50 EMA means "trade with the trend", which is wrong here); reversing markets also never go with the big move that is turning back.
+# Then the mood's own entries, then 3 EMA + ML agree, 3 EMA, ML. MOOD_HIER=0 turns this off.
+MOOD_HIER = os.getenv("MOOD_HIER", "1") == "1"
+
+
+def _mood_hier_pick(g, mode, imp):
+    """Gate dict (same shape the normal steps use) for the first hierarchy step that fits a choppy / reversing market, or (None, '').
+    1-4: ML edge positive + 5-minute zone + a 4-hour / 1-hour / 30-minute / 15-minute manipulation on the ML side (no 50 EMA rule).
+    5: the 4-hour manipulation alone.  6: ML edge positive + 5-minute zone."""
+    if not g or g.get("side") not in ("BUY", "SELL"):
+        return None, ""
+    side = g["side"]
+
+    def _with_move(s):
+        return mode == "reversing" and imp and ((imp > 0 and s == "BUY") or (imp < 0 and s == "SELL"))
+    base = bool(g.get("pos") and g.get("at") and not _with_move(side))
+    if base:
+        for key, tf, n in (("m4", "4-hour", 1), ("m1h", "1-hour", 2), ("m30", "30-minute", 3), ("m15", "15-minute", 4)):
+            if g.get(key) == side:
+                return dict(g, ok=False, ok2=False, tf=tf), f"step {n} (ML + zone + {tf} manipulation)"
+    d = g.get("m4_alone")
+    if d in ("BUY", "SELL") and not _with_move(d):
+        return dict(g, side=d, ok=False, ok2=False, m4only=True), "step 5 (4-hour manipulation alone)"
+    if base:
+        return dict(g, ok=False, ok2=True), "step 6 (ML + zone)"
+    return None, ""
 
 
 def _range_edge_dir(c5):
@@ -7566,6 +7594,10 @@ async def _mood_info(pair_key, pair_config):
         c15 = None if isinstance(c15, Exception) else c15
         if c1h and c15:
             mood, idea, note = await asyncio.to_thread(mood_router.mood_and_idea, c1h, c15, True)
+            try:
+                _MOOD_IMP[pair_key] = mood_router.mood(mood_router._clean(c1h, 3600))[1]
+            except Exception:
+                _MOOD_IMP[pair_key] = 0
             if mood == "choppy":
                 # Strategy A first: range edge (zone / support / resistance with a turn-back candle); then failed breakout, pivot reversal, structure break
                 try:
@@ -32575,7 +32607,20 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         _m, _mi = await _mood_info(matched_key, config)
         if _m in ("reversing", "choppy"):
             _mood_mode, _mood_idea = _m, _mi
-            print(f"[SIGNAL] {pair_name}: {_m} market -> own entries, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
+            print(f"[SIGNAL] {pair_name}: {_m} market -> hierarchy steps 1-6 without the 50 EMA rule, then own entries, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
+            if MOOD_HIER and ZONE_GATE_LIVE:
+                try:
+                    _mg = await _zone_gate(matched_key, config)
+                    _mbusy = await _pair_busy(matched_key, user_id is None)
+                    if _mg and not _mbusy:
+                        _mz, _mwhy = _mood_hier_pick(_mg, _m, _MOOD_IMP.get(matched_key, 0))
+                        if _mz:
+                            _zg = _mz
+                            print(f"[SIGNAL] {pair_name}: {_m} market -> {_mwhy} {_mz['side']}", flush=True)
+                        else:
+                            print(f"[SIGNAL] {pair_name}: {_m} market -> no hierarchy step fits, trying own entries", flush=True)
+                except Exception as _me:
+                    print(f"[SIGNAL] {pair_name}: mood hierarchy skipped: {type(_me).__name__}: {str(_me)[:80]}", flush=True)
     if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS and not _mood_mode:
         try:
             _g = await _zone_gate(matched_key, config)

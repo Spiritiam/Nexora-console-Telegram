@@ -4159,6 +4159,37 @@ async def run_redopic(context):
             print(f"[REDOPIC] MetaAPI candles for {_mts}: {len(_mc or [])}", flush=True)
             if _mc:
                 candles = _mc
+        if "tp2chan" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off, once per signal (18 Dec 2026, US Oil 24677): the TP2 picture was held because the normal candle feed never showed the touch although the
+            # trade closed at TP2. Uses the feed that really reached the level (the normal one, else the MT5 broker candles), builds the picture at the TP2
+            # moment (REDOPIC_AT, UTC), posts it as a reply under the signal in the 3 channels, saves it for the app, and tells the admin.
+            if await asyncio.to_thread(_napp_state_get, f"tp2chan_{sig['id']}"):
+                print(f"[REDOPIC] signal {sig.get('id')} TP2 picture already posted by this one-off", flush=True)
+                return
+            await asyncio.to_thread(_napp_state_set, f"tp2chan_{sig['id']}", "1")
+            _lvl2 = float(sig["take_profit"])
+            _posted2 = datetime.fromisoformat(str(sig["posted_at"]).replace("Z", "+00:00")).replace(tzinfo=None)
+            _at2 = os.environ.get("REDOPIC_AT", "").strip()
+            _upto2 = datetime.fromisoformat(_at2) if _at2 else datetime.utcnow()
+
+            def _feed_high(cs):
+                return max((float(c["high"]) for c in (cs or []) if _candle_dt(c) is not None and _posted2 - timedelta(minutes=5) <= _candle_dt(c) <= _upto2 + timedelta(minutes=5)), default=None)
+            _src = "normal feed"
+            _hi_n = _feed_high(candles)
+            if _hi_n is None or _hi_n < _lvl2:
+                try:
+                    _mts2 = PAIR_CONFIG[_pk].get("mt5_symbol")
+                    _mc2 = await asyncio.to_thread(lambda: get_candles_metaapi(_mts2, "5min", 1500) or get_candles_metaapi_backup(_mts2, "5min", 1500))
+                    _hi_m = _feed_high(_mc2)
+                    print(f"[REDOPIC] TP2 {_lvl2}: normal feed high {_hi_n}, MT5 candles high {_hi_m}", flush=True)
+                    if _mc2 and _hi_m is not None and _hi_m >= _lvl2:
+                        candles, _src = _mc2, "MT5 broker candles"
+                except Exception as _e2:
+                    print(f"[REDOPIC] MT5 candles failed: {type(_e2).__name__}: {str(_e2)[:80]}", flush=True)
+            ok = await _send_signal_result_picture(sig, candles, _upto2 + timedelta(minutes=5), "TP2", skip_admin=True, force_channels=True, force=True, use_given=True)
+            print(f"[REDOPIC] signal {sig.get('id')} TP2 picture posted to the channels: {ok} (candles from {_src}, feed reached the level: {_src != 'normal feed' or (_hi_n is not None and _hi_n >= _lvl2)})", flush=True)
+            await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=(f"\u2705 {_ui_pair(sig.get('pair_name'))} TP2 picture posted to the 3 channels (candles: {_src})." if ok else f"\u26a0\ufe0f {_ui_pair(sig.get('pair_name'))} TP2 picture could not be posted, check the logs."))
+            return
         if "tp1preview" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, nothing goes to the channels or the app: the TP1 picture drawn up to the moment the trade showed TP1 (REDOPIC_AT, UTC),
             # plus how high / low the candle feed actually went since the signal.

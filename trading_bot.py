@@ -32575,13 +32575,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         _m, _mi = await _mood_info(matched_key, config)
         if _m in ("reversing", "choppy"):
             _mood_mode, _mood_idea = _m, _mi
-            if not _mi and os.getenv("MOOD_HIERARCHY", "1") == "1":
-                # Dec 18: the mode's own entry has nothing -> the normal 8-step hierarchy runs (same as a trending market),
-                # and only when it has nothing do 3 EMA + ML agree, 3 EMA and ML alone decide.
-                _mood_mode, _mood_idea = None, None
-                print(f"[SIGNAL] {pair_name}: {_m} market, own entry has nothing -> normal 8-step hierarchy, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
-            else:
-                print(f"[SIGNAL] {pair_name}: {_m} market -> own entry first", flush=True)
+            print(f"[SIGNAL] {pair_name}: {_m} market -> own entries, then 3 EMA + ML agree, 3 EMA, ML", flush=True)
     if ZONE_GATE_LIVE and matched_key in FX_SCAN_KEYS and not _mood_mode:
         try:
             _g = await _zone_gate(matched_key, config)

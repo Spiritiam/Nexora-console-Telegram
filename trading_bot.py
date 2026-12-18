@@ -34870,6 +34870,29 @@ async def send_news_direction_analysis(bot, chat_id, event, batch_events=None):
     schedule_auto_delete(wait_message.chat_id, wait_message.message_id)
 
 
+# Channel/DM news alert shows only the biggest events; the rest are counted in the
+# headline and live in the bot's News Calendar (one tap away).
+NEWS_ALERT_MAX_SHOWN = int(os.getenv("NEWS_ALERT_MAX_SHOWN", "2"))
+
+
+def _news_alert_importance(event):
+    """Lower = more important. Tier first, then USD before other currencies."""
+    t = str(event.get("title", "")).lower()
+    cur = event.get("currency", "")
+    if ("non-farm" in t or "nonfarm" in t or "federal funds rate" in t or "fomc" in t
+            or (cur == "USD" and ("cpi" in t or "consumer price" in t) and "core" not in t)):
+        tier = 0
+    elif any(k in t for k in ("official bank rate", "main refinancing rate", "policy rate",
+                              "interest rate decision", "cash rate", "overnight rate")):
+        tier = 1
+    elif any(k in t for k in ("press conference", "gdp", "retail sales", "pce", "ism ",
+                              "cpi", "unemployment", "employment change")):
+        tier = 2
+    else:
+        tier = 3
+    return (tier, 0 if cur == "USD" else 1, event.get("event_dt_utc", ""))
+
+
 async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
     """
     Runs every 5 minutes. Fires ONE notification per day, ~30 minutes
@@ -34976,6 +34999,12 @@ async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
         (idx, event) for idx, event in group
         if get_cluster_and_headliner(event, all_today_events)[1]
     ]
+    # Only the most important few are listed; the rest are just counted in the
+    # headline (and open from the "See all" button).
+    shown_group = sorted(headliner_group, key=lambda g: _news_alert_importance(g[1]))[:max(1, NEWS_ALERT_MAX_SHOWN)]
+    shown_group.sort(key=lambda g: g[1].get("event_dt_utc", ""))
+    headliner_group = shown_group
+    _see_all_label = f"📅 See all {len(group)} events"
 
     # Channel copy uses url= deep links, NOT callback_data - a
     # callback button on a channel post either fails silently for
@@ -34990,7 +35019,8 @@ async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
             url=f"https://t.me/{BOT_USERNAME}?start=newsevent_{list_id}_{idx}"
         )]
         for idx, event in headliner_group
-    ])
+    ] + ([[InlineKeyboardButton(_see_all_label, url=f"https://t.me/{BOT_USERNAME}?start=goto_newscalendar")]]
+         if len(group) > len(headliner_group) else []))
     # Per-user DM copy stays on callback_data - it's already inside
     # a private 1:1 chat, so there's no "channel spam" or "blocked
     # DM" risk to route around here.
@@ -35000,7 +35030,8 @@ async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
             callback_data=f"newsevent_{list_id}_{idx}"
         )]
         for idx, event in headliner_group
-    ])
+    ] + ([[InlineKeyboardButton(_see_all_label, callback_data="newsmenu_calendar")]]
+         if len(group) > len(headliner_group) else []))
 
     # Per-event real bias - forecast/previous + real TARGETED
     # fundamental research (see fetch_targeted_fundamental_research),
@@ -35026,7 +35057,7 @@ async def check_upcoming_high_impact_news(context: ContextTypes.DEFAULT_TYPE):
     # one tap away on each headliner's button.
     event_bias_results = [
         (event, None, None)
-        for _, event in sorted(group, key=lambda g: g[1].get("event_dt_utc", ""))
+        for _, event in headliner_group
     ]
 
     def _format_event_bias_line(event, direction, reason, offset_minutes, tz_label):

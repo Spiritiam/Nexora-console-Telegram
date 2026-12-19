@@ -877,25 +877,29 @@ def month_sync(user_id, ym=None, name="", extra=None):
     ym = ym if (ym and len(ym) == 7 and ym[4] == "-") else now_local.strftime("%Y-%m")
     _s, _e, s_utc, e_utc = _month_bounds(ym, off)
     ttl = 300 if ym == now_local.strftime("%Y-%m") else 3600
-    plats = []
-    combined = 0.0
     have = connected_platforms_sync(user_id)
-    for key, label in PLATFORMS:
+
+    def _one(key, label):
         if key not in have:
-            plats.append({"key": key, "label": label, "connected": False, "supported": key != "pxt", "days": [], "total": 0, "trades": 0, "wins": 0})
-            continue
+            return {"key": key, "label": label, "connected": False, "supported": key != "pxt", "days": [], "total": 0, "trades": 0, "wins": 0}
         try:
             sm = _summarise(_platform_trades_sync(user_id, key, s_utc, e_utc, ttl), off)
-            combined += sm["total"]
-            plats.append({"key": key, "label": label, "connected": True, "supported": True, "balance": _balance_sync(user_id, key), **sm,
-                          **({"note": PXT_TRACK_NOTE} if key == "pxt" else {})})
+            return {"key": key, "label": label, "connected": True, "supported": True, "balance": _balance_sync(user_id, key), **sm,
+                    **({"note": PXT_TRACK_NOTE} if key == "pxt" else {})}
         except Exception as e:
             print(f"[JOURNAL] {key} history error for {user_id}: {type(e).__name__}: {str(e)[:120]}")
-            plats.append({"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0})
+            return {"key": key, "label": label, "connected": True, "supported": True, "error": True, "days": [], "total": 0, "trades": 0, "wins": 0}
+    # 19 Dec 2026: the platforms and the lifetime count are read at the same time (was one after the other, so the first open of the page was slow)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(PLATFORMS) + 1) as _ex:
+        _life = _ex.submit(_lifetime_sync, user_id)
+        _futs = [_ex.submit(_one, k, l) for k, l in PLATFORMS]
+        plats = [f.result() for f in _futs]
+        n_all, _w, first = _life.result()
+    combined = sum(p.get("total", 0) for p in plats if p.get("connected") and not p.get("error"))
     for p in plats:
         if p["key"] == "deriv" and p.get("connected") and extra and extra.get("deriv") is not None:
             p["balance"] = extra["deriv"]
-    n_all, _w, first = _lifetime_sync(user_id)
     lv = level_key(n_all, first)
     gl = {}
     try:

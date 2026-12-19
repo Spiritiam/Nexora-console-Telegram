@@ -61,6 +61,9 @@ input:focus{outline:2px solid var(--g);outline-offset:-1px;border-color:transpar
 .plv.ok{background:rgba(47,224,122,.1);border-color:rgba(47,224,122,.35);color:#2fe07a}.plv.mid{background:rgba(255,190,60,.1);border-color:rgba(255,190,60,.35);color:#ffbe3c}.plv.hard{background:rgba(255,90,82,.1);border-color:rgba(255,90,82,.35);color:#ff6a62}.plv span{color:#fff}
 .plt{font-weight:700;font-size:14.5px;margin:16px 0 8px}.plc{display:flex;gap:8px;margin-bottom:8px}.plc button{background:rgba(255,255,255,.07);border:1px solid var(--gb);color:#fff;border-radius:99px;padding:7px 15px;font:600 13.5px Geist,sans-serif;cursor:pointer}.plc button.on{background:#fff;color:#04070a}
 .plf{font-size:12.5px;color:var(--mu);line-height:1.5;margin-top:10px}.lots{margin:0}
+.pl .plh{width:100%;background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer;padding:0;margin-bottom:0;position:relative;padding-right:26px}
+.pl .plch{position:absolute;right:2px;top:50%;width:9px;height:9px;margin-top:-7px;border-right:2px solid var(--mu);border-bottom:2px solid var(--mu);transform:rotate(45deg);transition:transform .2s}
+.pl.open .plch{transform:rotate(-135deg);margin-top:-2px}.pl.open .plh{margin-bottom:12px}.pl .plbody{display:none}.pl.open .plbody{display:block}
 </style></head><body>
 
 <div id="loginv"><div class="glass"><div class="logo" style="margin-bottom:18px">SPIRIT<i>F</i><u>X</u></div>
@@ -172,6 +175,7 @@ function render(){const pl=data.platforms||[];
  document.querySelectorAll('.c[data-d]').forEach(b=>b.onclick=()=>{sel=sel===b.dataset.d?null:b.dataset.d;render()});
  if(sel&&by[sel])day(by[sel]);else $('dd').classList.add('hide')}
 let mk='gold';
+let planOpen=false;
 function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hide');return}
  const rem=j.goal-ct;if(rem<=0){e.classList.add('hide');return}
  const t=new Date(j.today+'T00:00:00'),dim=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();let n=0;
@@ -179,7 +183,7 @@ function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hi
  if(n<1){e.classList.add('hide');return}
  const D=rem/n,B=P.balance,m=x=>'$'+nf(x),g=B>0?D/B*100:null;
  const gs=g===null?'-':(g>=10?Math.round(g):g.toFixed(1))+'%';
- let h='<div class="pl"><div class="plh"><b>Your plan</b><span>to reach '+m(j.goal)+'</span></div>'+
+ let h='<div class="pl'+(planOpen?' open':'')+'"><button type="button" class="plh" id="plhd" aria-expanded="'+(planOpen?'true':'false')+'"><b>Your plan</b><span>to reach '+m(j.goal)+'</span><i class="plch"></i></button><div class="plbody">'+
  '<div class="pls"><div><small>Each day</small><b>'+m(D)+'</b></div><div><small>Days left</small><b>'+n+'</b></div><div><small>Of your balance</small><b>'+gs+'</b></div></div>';
  if(g!==null){const c=g<=1?['ok','A modest daily target','Steady and within reach for careful traders.']:g<=3?['mid','An ambitious daily target','Possible, but it needs strict risk control.']:g<=20?['hard','A very hard daily target','Hitting this means taking big risks. A smaller goal is safer.']:['hard','Not realistic for this time and balance','A smaller goal is easier to keep up and safer for your account.'];
   h+='<div class="plv '+c[0]+'"><b>'+c[1]+'</b><span>'+c[2]+'</span></div>'}
@@ -189,8 +193,9 @@ function planCard(P,j,ct){const e=$('planp');if(!(j.goal>0)){e.classList.add('hi
   h+='<div class="plt">Lot size you would need each day</div><div class="plc">'+Object.keys(M).map(k=>'<button data-m="'+k+'" class="'+(k===mk?'on':'')+'">'+M[k]+'</button>').join('')+'</div>'+
   '<div class="lots">'+[50,100,200].map(pp=>'<span>'+M[mk]+', if you catch '+pp+' pips</span><span>'+L(pp)+' lot</span>').join('')+'</div>'+
   '<div class="plf">Or stay on 0.01 lot: about '+Math.ceil(D/10)+' win'+(Math.ceil(D/10)>1?'s':'')+' a day at 100 pips each. Bigger lots need more margin and make losses bigger too.</div>'}
- h+='<div class="plf">A planning guide, not a promise. Markets can go either way.</div></div>';
+ h+='<div class="plf">A planning guide, not a promise. Markets can go either way.</div></div></div>';
  e.innerHTML=h;e.classList.remove('hide');
+ $('plhd').onclick=()=>{planOpen=!planOpen;const pl=e.querySelector('.pl');pl.classList.toggle('open',planOpen);$('plhd').setAttribute('aria-expanded',planOpen?'true':'false')};
  e.querySelectorAll('.plc button').forEach(b=>b.onclick=()=>{mk=b.dataset.m;planCard(P,j,ct)})}
 function day(x){const e=$('dd');e.classList.remove('hide');
  e.innerHTML='<div class="row"><b>'+esc(x.d)+'</b><b class="'+(x.pnl<0?'r':'g')+'">'+sg(x.pnl)+'</b></div>'+x.trades.map(t=>'<div class="row"><span class="mu">'+esc(t.t)+' '+esc(t.s)+'</span><span class="'+(t.p<0?'r':'g')+'">'+sg(t.p)+'</span></div>').join('')}

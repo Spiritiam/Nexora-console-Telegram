@@ -36673,7 +36673,7 @@ async def run_r100_caption_edit_once(context):
             f"{SUPABASE_URL}/rest/v1/channel_signal_context_db?index_key=eq.r100&updated_at=gte.2026-12-05T06:55:00&updated_at=lte.2026-12-05T07:05:00&select=signal_key&order=updated_at.desc&limit=1",
             headers=sb_headers(), timeout=10).json())
         key = rows[0]["signal_key"] if isinstance(rows, list) and rows else None
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton("\U0001F3AF Trade This Signal", url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{key}")]]) if key else None
+        markup = InlineKeyboardMarkup([[InlineKeyboardButton("Trade This Signal", url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{key}")]]) if key else None
         new_caption = (
             "\U0001F7E2 <b>BUY Volatility 100 Index</b> \u26a1\n"
             "Backed by: 4-hour manipulation\n\n"
@@ -42296,7 +42296,7 @@ async def _post_synthetic_signal_for_index(bot, index_key):
                 # 12 Dec (Henry): scheduled Deriv signals carry just two buttons, side by side
                 reply_markup=InlineKeyboardMarkup([[
                     InlineKeyboardButton(
-                        "🎯 Trade This Signal",
+                        "Trade This Signal",
                         url=f"https://t.me/{BOT_USERNAME}?start=chantrade_{signal_key}"
                     ),
                     InlineKeyboardButton("Get Signal App", url=SIGNAL_APP_URL)

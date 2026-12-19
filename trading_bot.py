@@ -27328,7 +27328,13 @@ async def toppers_post_tick(context):
         sent = 0
         for cid in [CHANNEL_1_ID, CHANNEL_2_ID, CHANNEL_3_ID]:
             try:
-                await context.bot.send_message(chat_id=cid, text=text, reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+                # 19 Dec 2026 (Henry): the weekly post now goes with the "Who made the most with the bot in the last 7 days?" picture; plain text only if the picture fails
+                try:
+                    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "banners", "top_performers_week.png"), "rb") as _ph:
+                        await context.bot.send_photo(chat_id=cid, photo=_ph, caption=text, reply_markup=kb, parse_mode=ParseMode.HTML)
+                except Exception as _pe:
+                    print(f"[TOP] picture post to {cid} failed ({type(_pe).__name__}), sending text only")
+                    await context.bot.send_message(chat_id=cid, text=text, reply_markup=kb, parse_mode=ParseMode.HTML, disable_web_page_preview=True)
                 sent += 1
             except Exception as e:
                 print(f"[TOP] post to {cid} failed: {type(e).__name__}")

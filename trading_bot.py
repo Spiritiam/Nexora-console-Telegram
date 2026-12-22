@@ -9438,6 +9438,9 @@ async def _sc_tick_one(context, account):
 
 
 _SC_AUTO_ADOPTED = set()
+_SC_ADOPT_SCAN = {}
+_SC_ADOPT_PENDING = {}
+SC_ADOPT_EVERY = float(os.getenv("SC_ADOPT_EVERY", "30"))
 
 
 async def _sc_auto_targets(a):
@@ -9447,6 +9450,23 @@ async def _sc_auto_targets(a):
     _SC_M4X_EXTRA.pop(uid, None)
     _held = [p for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS
              if (_SC["st"].get((uid, p)) or {}).get("mode") == mode and (_SC["st"].get((uid, p)) or {}).get("phase") in ("open", "cool")]
+    # 22 Dec 2026 (Henry): a trade the bot did not record as open (order confirmed late, read error at entry) was never trailed or moved to break-even.
+    # Every SC_ADOPT_EVERY seconds look at the broker for open trades on the bot's markets and hand them to the normal manager.
+    if SC_ADOPT_EVERY > 0 and time.time() - _SC_ADOPT_SCAN.get(uid, 0) > SC_ADOPT_EVERY:
+        _SC_ADOPT_SCAN[uid] = time.time()
+        try:
+            _sm = await get_client_symbol_map(a)
+            for p in SC_AUTO_PAIRS + SC_EXTRA_PAIRS + SC_LEGACY_PAIRS:
+                if p in _held:
+                    continue
+                _pos = await _xc_get_positions(a["metaapi_account_id"], resolve_trade_symbol(_sm, PAIR_CONFIG[p]), shared_ttl=10)
+                if _pos:
+                    _SC_ADOPT_PENDING.setdefault(uid, set()).add(p)
+                    print(f"[SC] adopting untracked open trade on {p} for {uid} ({mode})", flush=True)
+        except Exception as e:
+            print(f"[SC] adopt scan failed for {uid}: {type(e).__name__}", flush=True)
+    _pend = _SC_ADOPT_PENDING.pop(uid, set())
+    _held = _held + [p for p in _pend if p not in _held]
     if _held:
         if SC_FROM_SIGNALS and mode in SC_SIG_PAIRS and not (
                 mode == "flip_sr" and FLIP_MAX_PER_DAY > 0 and await asyncio.to_thread(_flip_day_count_sync, uid) >= FLIP_MAX_PER_DAY):

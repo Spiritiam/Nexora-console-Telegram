@@ -7168,6 +7168,7 @@ async def _ema5_deriv(index_key, config):
 
 
 # 1-minute burst entry (gold, BTC) for the Aggressive Scalper and Account Flip. BURST_ENTRY_LIVE=0 reverts to the 5-minute EMA entry.
+REV_TURN_CHECK = os.getenv("REV_TURN_CHECK", "1") == "1"
 BURST_ENTRY_LIVE = os.getenv("BURST_ENTRY_LIVE", "1") == "1"
 BURST_RULES = {
     "xauusd": {"side": "follow", "trend": True, "kv": 3, "kr": 3},
@@ -33377,6 +33378,31 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
             reason = ("Market conditions continue to favor " + ("buyers" if direction == "BUY" else "sellers") + " here.")
         else:
             reason = _backed_by(reason, direction)
+        # Reversing market, last step (ML alone): the side only stands once a turning candle has formed. No turning candle:
+        # fall back to the side price is really moving (5-minute EMA state), so the signal is never skipped. REV_TURN_CHECK=0 turns it off.
+        if REV_TURN_CHECK and _mood_mode == "reversing" and _zg is None and not _bank_use:
+            try:
+                _c5 = await asyncio.to_thread(get_cached_candles, matched_key, config, "5min", outputsize=30, max_age=(time.time() % 300) + 3)
+                _cc = [x for x in (_c5 or [])][-4:-1] if _c5 and len(_c5) >= 5 else []   # last closed bars (the newest is still forming)
+                _turn = None
+                if len(_cc) == 3:
+                    _a, _b, _c = _cc[-3], _cc[-2], _cc[-1]
+                    _up = float(_c["close"]) > float(_c["open"]) and float(_c["close"]) > float(_b["high"])
+                    _dn = float(_c["close"]) < float(_c["open"]) and float(_c["close"]) < float(_b["low"])
+                    _turn = "BUY" if _up else ("SELL" if _dn else None)
+                _st = (_ema or {}).get("state")
+                _mv = {"up": "BUY", "down": "SELL"}.get(_st)
+                if _turn == direction:
+                    print(f"[SIGNAL] {pair_name}: reversing, turning candle confirms {direction}", flush=True)
+                elif _mv and _mv != direction:
+                    print(f"[SIGNAL] {pair_name}: reversing, no turning candle for {direction} -> falling back to the moving side {_mv}", flush=True)
+                    direction = _mv
+                    agreeing_strategies = []
+                    reason = f"Backed by: 3 EMA \u2192 {direction}."
+                else:
+                    print(f"[SIGNAL] {pair_name}: reversing, no turning candle but no better side -> keeping {direction}", flush=True)
+            except Exception as _e:
+                print(f"[SIGNAL] turning-candle check skipped: {type(_e).__name__}: {str(_e)[:80]}", flush=True)
     if _swapped_from and user_id is not None:
         # Only a manual (DM) request is told about the swap; scheduled signals just replace the pair silently.
         if _swap_bank:

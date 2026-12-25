@@ -4034,6 +4034,14 @@ async def run_redopic(context):
     """One-off (env REDOPIC="<entry price>"): rebuilds the TP1 picture of the BTC signal with that entry price and sends it to the admin only."""
     try:
         ep = os.environ.get("REDOPIC", "").strip()
+        if "postsynth" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (25 Dec 2026, Henry): post one Deriv volatility-index signal to the channels and the app, like a scheduled one. REDOPIC = index key.
+            if ep in SYNTHETIC_CONFIG:
+                print(f"[REDOPIC] postsynth {ep}: posting", flush=True)
+                await _post_synthetic_signal_for_index(context.bot, ep)
+            else:
+                print(f"[REDOPIC] postsynth: unknown index {ep}", flush=True)
+            return
         if "pxtpeek" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, read-only: open trades and today's fills on the owner's PrimeXBT demo account (REDOPIC = account id, e.g. D1426267).
             def _peek():

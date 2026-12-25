@@ -7754,7 +7754,7 @@ async def _ema5_pick_pairs(origin_key, scheduled=True, origin_busy=False, bank_o
         return []
     closed = is_forex_market_closed()
     pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
-    keys = [k for k in pool if k != origin_key and (k in ("btcusd", "ethusd") or not closed)]
+    keys = [k for k in pool if k != origin_key and not pair_market_closed(k)]
     res = await asyncio.gather(*[_ema5_exness(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
     busy = await asyncio.gather(*[_pair_busy(k, scheduled) for k in keys], return_exceptions=True)
     bank = await asyncio.gather(*[_bank_decision(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
@@ -8031,7 +8031,7 @@ async def _zone_pick_pairs(origin_key, scheduled=True, need_zone=True, flag="ok"
     """Free pairs where the ML side is positive (and, with need_zone, price sits at a 5-minute key level), best predicted edge first."""
     closed = is_forex_market_closed()
     pool = (SCHED_SWAP_KEYS + [k for k in ("usdjpy", "eurusd", "audusd", "usdcad", "nzdusd") if k not in SCHED_SWAP_KEYS]) if scheduled else FX_SCAN_KEYS
-    keys = [k for k in pool if k != origin_key and (k in ("btcusd", "ethusd") or not closed)]
+    keys = [k for k in pool if k != origin_key and not pair_market_closed(k)]
     res = await asyncio.gather(*[_zone_gate(k, PAIR_CONFIG[k]) for k in keys], return_exceptions=True)
     busy = await asyncio.gather(*[_pair_busy(k, scheduled) for k in keys], return_exceptions=True)
     ranked = []
@@ -31151,8 +31151,21 @@ async def post_inner_circle_key_point(context: ContextTypes.DEFAULT_TYPE):
 # this is checked.
 # ============================================
 
+FX_HOLIDAYS = [x.strip() for x in os.getenv("FX_HOLIDAYS", "12-25,01-01").split(",") if x.strip()]   # MM-DD, brokers close the currency pairs
+FX_HOLIDAY_PAIRS = ("gbpjpy", "eurjpy", "usdjpy", "gbpusd", "eurusd", "audusd", "usdcad", "usdchf", "nzdusd")
+
+
 def is_forex_market_closed():
     return datetime.utcnow().weekday() in (5, 6)  # Saturday=5, Sunday=6
+
+
+def pair_market_closed(key):
+    """Weekend closure, plus the broker holiday closure (Dec 25, Jan 1) for the currency pairs. BTC and ETH never close."""
+    if key in ("btcusd", "ethusd"):
+        return False
+    if is_forex_market_closed():
+        return True
+    return key in FX_HOLIDAY_PAIRS and datetime.utcnow().strftime("%m-%d") in FX_HOLIDAYS
 
 # ============================================
 # AI-GENERATED BIAS (NEW)
@@ -32643,7 +32656,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
         print(f"[SIGNAL] ❌ No matching pair found for: {question}")
         return None, None, None, None
 
-    if matched_key not in ("btcusd", "ethusd") and is_forex_market_closed():
+    if pair_market_closed(matched_key):
         print(f"[SIGNAL] ⏸️ {matched_key} blocked — forex market closed for the week")
         return None, None, "MARKET_CLOSED", None
 
@@ -32771,7 +32784,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                             _closed = is_forex_market_closed()
                             _order = [k for k in MANUAL_SWAP_ORDER if k in FX_SCAN_KEYS] + [k for k in FX_SCAN_KEYS if k not in MANUAL_SWAP_ORDER]
                             for _alt in _order:
-                                if _alt == matched_key or (_alt not in ("btcusd", "ethusd") and _closed):
+                                if _alt == matched_key or pair_market_closed(_alt):
                                     continue
                                 try:
                                     if await _pair_busy(_alt, False):

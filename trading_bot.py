@@ -31165,7 +31165,7 @@ def pair_market_closed(key):
         return False
     if is_forex_market_closed():
         return True
-    return key in FX_HOLIDAY_PAIRS and datetime.utcnow().strftime("%m-%d") in FX_HOLIDAYS
+    return datetime.utcnow().strftime("%m-%d") in FX_HOLIDAYS   # holiday: every non-crypto pair (Forex side)
 
 # ============================================
 # AI-GENERATED BIAS (NEW)

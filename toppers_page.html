@@ -83,9 +83,9 @@ h1{font-size:clamp(30px,9vw,40px);line-height:1.08;letter-spacing:-.04em;font-we
 </div>
 <script>
 const $=id=>document.getElementById(id);let DATA=null,grp='forex',per='7d',view='acc';
-try{const sv=JSON.parse(localStorage.getItem('sfxTop')||'{}'),hs=new URLSearchParams(location.hash.slice(1));const g0=hs.get('g')||sv.g,v0=hs.get('v')||sv.v;if(v0==='bots')view='bots';if(g0==='forex'||g0==='deriv')grp=g0;
+try{localStorage.removeItem('sfxTop');if(location.hash)history.replaceState(null,'',location.pathname+location.search);   // always open on Accounts, Forex, 7 days
  document.querySelectorAll('#gt .tab').forEach(x=>x.classList.toggle('on',x.dataset.g===grp));document.querySelectorAll('#pt .tab').forEach(x=>x.classList.toggle('on',x.dataset.p===per));document.querySelectorAll('#vt .tab').forEach(x=>x.classList.toggle('on',x.dataset.v===view))}catch(e){}
-const keep=()=>{try{localStorage.setItem('sfxTop',JSON.stringify({g:grp,p:per,v:view}));history.replaceState(null,'','#g='+grp+'&p='+per+'&v='+view)}catch(e){}};
+const keep=()=>{};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const pl=e=>e.plat?'<span class="tag" style="background:rgba(255,255,255,.09);color:#cfd6df">'+esc(e.plat)+'</span>':'';
 const tagc=b=>/Scalper/.test(b)?'to':/Flip/.test(b)?'tp':/Full/.test(b)?'tb':'tg';

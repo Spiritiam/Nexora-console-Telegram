@@ -9469,6 +9469,8 @@ async def _sc_auto_targets(a):
                 if p in _held:
                     continue
                 _pos = await _xc_get_positions(a["metaapi_account_id"], resolve_trade_symbol(_sm, PAIR_CONFIG[p]), shared_ttl=10)
+                if _pos and not _is_exness_ref(a["metaapi_account_id"]):
+                    _pos = [x for x in _pos if str(x.get("comment") or "").startswith("NexoraSC")]   # other brokers: only the bot's own trades can be adopted (a manual trade would loop forever)
                 if _pos:
                     _SC_ADOPT_PENDING.setdefault(uid, set()).add(p)
                     print(f"[SC] adopting untracked open trade on {p} for {uid} ({mode})", flush=True)

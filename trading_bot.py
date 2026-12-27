@@ -13392,6 +13392,24 @@ def _pxt_metrics_sync(key_id, secret_b64):
                    "with the Trade permission, and that you copied the Key ID and the secret fully.")
 
 
+def _pxt_trade_probe_sync(key_id, secret_b64):
+    """True = key may trade (or we cannot tell), False = PrimeXBT says the key is read-only.
+    Harmless probe: asks PrimeXBT to close a position id that cannot exist on the account. A key with Trade
+    gets a 'not found' style answer, a read-only key gets 403 NOT_PERMITTED. Never opens or closes a real trade.
+    Fails open: only an explicit 'needs trade' answer returns False, so a PrimeXBT hiccup never blocks a connect."""
+    try:
+        st, ack = _pxt_call(key_id, secret_b64, "POST", "/v3/trading/positions/id/close", {"positionId": 1}, timeout=15)
+    except Exception as e:
+        print(f"[PXT CONNECT] trade probe skipped: {type(e).__name__}")
+        return True
+    txt = (json.dumps(ack) if not isinstance(ack, str) else ack).upper()
+    if st == 403 and ("NOT_PERMITTED" in txt or "NEEDS 'TRADE'" in txt or "HOLDS 'READ'" in txt):
+        print("[PXT CONNECT] key is read-only (no Trade permission)")
+        return False
+    print(f"[PXT CONNECT] trade probe http={st}")
+    return True
+
+
 @_napp_ex_guard
 async def nexora_app_form_submit_handler(request):
     """Answers from a form block our server defined in the app. Saved under the form_id; nothing else happens."""
@@ -13579,6 +13597,9 @@ async def nexora_app_primexbt_connect_handler(request):
     ok, m = await asyncio.to_thread(_pxt_metrics_sync, key, secret)
     if not ok:
         return _napp_json({"message": m}, 400)
+    if not await asyncio.to_thread(_pxt_trade_probe_sync, key, secret):
+        return _napp_json({"message": "This PrimeXBT key can only read your account, so the bot cannot trade with it. "
+                                      "Make a new key on PrimeXBT, turn on Trade as well as Read, then connect again."}, 400)
     if m.get("closed") or m.get("blocked"):
         return _napp_json({"message": "This PrimeXBT account is closed or blocked."}, 400)
     acct = str(m.get("accountId"))

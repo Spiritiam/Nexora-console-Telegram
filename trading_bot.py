@@ -1329,6 +1329,10 @@ def _exness_forget_credentials_sync(account_ref):
         print(f"[EXNESS] could not delete stored credentials: {type(e).__name__}")
 
 
+EXNESS_NO_TRADING_MSG = ("This Exness key can only look at your account, so the bot cannot trade with it. "
+                         "Make a new key on the Exness website with Trading set to Full access, then connect again.")
+
+
 def _exness_verify_and_store_sync(user_id, account_number, api_key, secret):
     """Checks the keys against Exness, then stores them (secret encrypted).
     Returns (ok, message, balance)."""
@@ -1344,6 +1348,16 @@ def _exness_verify_and_store_sync(user_id, account_number, api_key, secret):
         print(f"[EXNESS CONNECT] verify failed for {user_id}: {type(e).__name__}: {str(e)[:120]}")
         return False, ("Exness rejected these keys for this account. Check that the API key was created for "
                        "THIS account number, with Trading access, and that you copied the secret key fully."), None
+    # Connect-time only (27 Dec 2026, Henry): refuse a key whose Trading is not Full access. Harmless probe: ask Exness to close a
+    # position id that cannot exist. Fails open: only an explicit permission-denied answer blocks the connect.
+    try:
+        _pc, _pd, _ = broker.close_position("1")
+        if _pc == 403 and "PERMISSION" in str(_pd).upper():
+            print(f"[EXNESS CONNECT] key for {user_id} has no Trading permission")
+            return False, EXNESS_NO_TRADING_MSG, None
+        print(f"[EXNESS CONNECT] trade probe http={_pc}")
+    except Exception as e:
+        print(f"[EXNESS CONNECT] trade probe skipped: {type(e).__name__}")
     try:
         headers = {**sb_headers(), "Prefer": "return=minimal"}
         requests.delete(f"{SUPABASE_URL}/rest/v1/exness_api_accounts?user_id=eq.{user_id}", headers=sb_headers(), timeout=10)
@@ -4041,6 +4055,18 @@ async def run_redopic(context):
                 await _post_synthetic_signal_for_index(context.bot, ep)
             else:
                 print(f"[REDOPIC] postsynth: unknown index {ep}", flush=True)
+            return
+        if "keypush" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (27 Dec 2026, Henry): phone notification to app users whose Exness key cannot trade. REDOPIC = comma-separated app user ids.
+            _t = "Your trade was not placed"
+            _b = ("Your Exness key was made without Trading set to Full access, so the bot cannot trade for you. "
+                  "Make a new key with Trading on Full access, then connect again. Video: https://youtu.be/3CiHl-4gISI")
+            loop = asyncio.get_running_loop()
+            for uid in [x.strip() for x in ep.split(",") if x.strip().isdigit()]:
+                toks = await loop.run_in_executor(None, _napp_push_tokens_sync, uid)
+                if toks:
+                    await loop.run_in_executor(None, _napp_push_send_sync, uid, _t, _b)
+                print(f"[REDOPIC] keypush {uid}: {'sent to ' + str(len(toks)) + ' phone(s)' if toks else 'no phone registered'}", flush=True)
             return
         if "pxtpeek" in os.environ.get("REDOPIC_MODE", "").split(","):
             # Admin only, read-only: open trades and today's fills on the owner's PrimeXBT demo account (REDOPIC = account id, e.g. D1426267).
@@ -13216,6 +13242,9 @@ NAPP_EX_CODES = {
     "exness_keys_rejected": (False, 400, "Exness did not accept these keys",
                              "Check that the API key was created for this exact account number, with Trading access turned on, and that you copied the secret key in full.",
                              "retry", "bad_request"),
+    "exness_no_trading": (False, 400, "This key cannot trade",
+                          "This Exness key can only look at your account, so the bot cannot trade with it. Make a new key with Trading set to Full access, then connect again.",
+                          "retry", "bad_request"),
     "exness_api_connected": (True, 200, "Exness account connected",
                              "Your Exness account is connected and ready. Choose how the bot should trade for you below.",
                              "none", None),
@@ -14112,7 +14141,7 @@ async def nexora_app_exness_connect_api_handler(request):
 
     ok, _detail, _bal = await asyncio.to_thread(_exness_verify_and_store_sync, synth, number, api_key, secret)
     if not ok:
-        return _napp_ex_reply("exness_keys_rejected")
+        return _napp_ex_reply("exness_no_trading" if _detail == EXNESS_NO_TRADING_MSG else "exness_keys_rejected")
     try:
         await asyncio.to_thread(upsert_mt5_autotrade_account, synth, {
             "account_number": number, "account_name": "Exness", "server": "Exness API",

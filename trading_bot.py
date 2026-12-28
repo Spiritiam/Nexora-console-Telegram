@@ -223,7 +223,7 @@ MT5_AUTOTRADE_BOTS = {
             "strategy_williams_r", "strategy_heikin_ashi_trend",
         ],
         "timeframe": "1min",
-        "description": "Fast, short-term trades on GBPJPY, US Oil, USTEC and US30. Protects profit automatically and keeps watching for the next opportunity.",
+        "description": "Fast, short trades on US Oil, GBP/JPY, USTEC and US30 only. Stop loss: US Oil and GBP/JPY 25 pips, USTEC and US30 50 points. No take profit: once a trade is in profit by a little more than its stop loss, the stop moves up to lock that profit, then follows the price. You can change the stop loss (not below 20 pips).",
     },
     "flip_fast": {
         "label": "⚡ Account Flip (Fast)",
@@ -260,7 +260,7 @@ MT5_AUTOTRADE_BOTS = {
         "label": "🚀 Account Flip",
         "strategy_functions": [],
         "timeframe": "1h",
-        "description": "Patient, selective trades on gold and silver at key market levels. Protects profit automatically and builds the position as the move develops. A trade might only come about once a day.",
+        "description": "Higher risk. US Oil, Bitcoin, GBP/JPY, USTEC and US30. Stop loss 50 pips (50 points on USTEC and US30), take profit at 3 times the stop loss, and a trailing stop that locks in profit. When a trade is winning it adds up to 4 more trades, so a sudden turn can cost more. At most 2 new trades per market per day. You can change the stop loss (not below 20 pips).",
     },
     "conservative_structure": {
         "label": "🏛️ Conservative Structure",
@@ -283,6 +283,18 @@ MT5_AUTOTRADE_BOTS_VISIBLE = {
     k: MT5_AUTOTRADE_BOTS[k]
     for k in ("aggressive_scalper", "flip_sr")
 }
+# 28 Dec 2026 (Henry): plain-words guide to the bots, shown before a user chooses (Telegram menus; the app shows the same words from its server config).
+AUTO_BOTS_GUIDE_HTML = (
+    "📡 <b>Full Signal Coverage</b> — <b>more trades, more risk</b>\n"
+    "Trades every SpiritFX signal, including the ones people request. Gold, Bitcoin, US Oil, GBP/JPY, Ethereum, US30, USTEC and the main currency pairs (not silver). "
+    "More trades means more risk on a small account. Stop loss and take profit come with each signal "
+    "(Gold: stop 100 pips, TP1 150, TP2 300) and you can change them.\n\n"
+    "📻 <b>SpiritFX Signals Only</b> — <b>fewer trades</b>\n"
+    "Trades only the signals posted in the SpiritFX channels: mostly Gold, Bitcoin, US Oil and GBP/JPY. "
+    "Same stop loss and take profit as each signal, and you can change them.\n\n"
+    "🎯 <b>Pick a Bot</b> — <b>Aggressive Scalper</b> or <b>Account Flip</b>\n"
+    "Tap it to read how each one works, its markets, stop loss and risk. You cannot pick a market: each bot trades all of its own markets."
+)
 # Which pairs each visible bot may trade (first = shown first).
 MT5_BOT_PAIRS = {
     "aggressive_scalper": ["auto"],
@@ -9782,7 +9794,7 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 if account.get("bot_choice") == "follow_channel":
                     await asyncio.to_thread(_samedir_record_sync, user_id, pair_name, direction)
                 mode_header = (
-                    "📻 Channel Signals Only — Trade Opened" if account.get("bot_choice") == "copy_channel"
+                    "📻 SpiritFX Signals Only — Trade Opened" if account.get("bot_choice") == "copy_channel"
                     else "📡 Full Signal Coverage — Trade Opened"
                 )
                 if plan == "split" and split_ids:
@@ -38339,7 +38351,7 @@ async def build_exness_autotrade_dashboard(user_id, account, expiry, now):
     bot_choice = account.get("bot_choice", "follow_channel")
     bot_label = (
         "📡 Full Signal Coverage" if bot_choice == "follow_channel"
-        else "📻 Channel Signals Only" if bot_choice == "copy_channel"
+        else "📻 SpiritFX Signals Only" if bot_choice == "copy_channel"
         else "🚀 Account Flip (own price-action strategy)" if bot_choice == "account_flip"
         else MT5_AUTOTRADE_BOTS.get(bot_choice, {}).get("label", bot_choice)
     )
@@ -38846,23 +38858,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # no password step).
         mt5_signup_state[user_id] = {"flow": "presetup"}
         await query.message.edit_text(
-            "🤖 <b>How should Exness Auto-Trade decide your trades?</b>\n\n"
-            "📡 <b>Full Signal Coverage</b> — auto-trades whatever "
-            "the main channel already posts (XAUUSD, USOIL, XAGUSD, BTCUSD, "
-            "etc). And trades every qualifying signal our system generates, "
-            "giving you access to signals that never makes it to the "
-            "channel. More coverage, more opportunities.\n\n"
-            "📻 <b>Channel Signals Only</b> — trades only what's actually "
-            "posted to the main channel, nothing else.\n\n"
-            "🎯 <b>Pick a Bot</b> — choose one of 4 dedicated strategy "
-            "bots and one specific pair for it to trade.\n\n"
-            "🚀 <b>Account Flip</b> — its own standalone price-action "
-            "strategy that layers in bigger positions while winning, "
-            "with a trailing stop across the whole stack. Higher risk.",
+            "🤖 <b>Which bot should trade for you?</b>\n\n" + AUTO_BOTS_GUIDE_HTML,
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📡 Full Signal Coverage", callback_data="mt5auto_follow_channel")],
-                [InlineKeyboardButton("📻 Channel Signals Only", callback_data="mt5auto_copy_channel")],
+                [InlineKeyboardButton("📻 SpiritFX Signals Only", callback_data="mt5auto_copy_channel")],
                 [InlineKeyboardButton("🎯 Pick a Bot", callback_data="mt5auto_choose_bot")],
             ])
         )
@@ -38876,7 +38876,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "generates, not just what's posted to the channel. That "
             "means significantly more trades and more notifications "
             "than our other modes. If you'd prefer fewer, more "
-            "selective trades, Channel Signals Only or Pick a Bot may "
+            "selective trades, SpiritFX Signals Only or Pick a Bot may "
             "suit you better.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
@@ -39399,23 +39399,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "mt5switch_menu":
         user_id = str(query.from_user.id)
         await query.message.edit_text(
-            "🔄 <b>Switch how Exness Auto-Trade decides your trades:</b>\n\n"
-            "📡 <b>Full Signal Coverage</b> — auto-trades whatever "
-            "the main channel already posts (XAUUSD, USOIL, XAGUSD, BTCUSD, "
-            "etc). And trades every qualifying signal our system generates, "
-            "giving you access to signals that never makes it to the "
-            "channel. More coverage, more opportunities.\n\n"
-            "📻 <b>Channel Signals Only</b> — trades only what's actually "
-            "posted to the main channel, nothing else.\n\n"
-            "🎯 <b>Pick a Bot</b> — choose one of 4 dedicated strategy "
-            "bots and one specific pair for it to trade.\n\n"
-            "🚀 <b>Account Flip</b> — its own standalone price-action "
-            "strategy that layers in bigger positions while winning, "
-            "with a trailing stop across the whole stack. Higher risk.",
+            "🔄 <b>Switch which bot trades for you:</b>\n\n" + AUTO_BOTS_GUIDE_HTML,
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
                 [InlineKeyboardButton("📡 Full Signal Coverage", callback_data="mt5switch_follow_channel")],
-                [InlineKeyboardButton("📻 Channel Signals Only", callback_data="mt5switch_copy_channel")],
+                [InlineKeyboardButton("📻 SpiritFX Signals Only", callback_data="mt5switch_copy_channel")],
                 [InlineKeyboardButton("🎯 Pick a Bot", callback_data="mt5switch_choose_bot")],
                 [InlineKeyboardButton("⬅️ Back", callback_data="mt5auto_dashboard")],
             ])
@@ -39490,7 +39478,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "generates, not just what's posted to the channel. That "
             "means significantly more trades and more notifications "
             "than our other modes. If you'd prefer fewer, more "
-            "selective trades, Channel Signals Only or Pick a Bot may "
+            "selective trades, SpiritFX Signals Only or Pick a Bot may "
             "suit you better.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
@@ -39514,7 +39502,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_id = str(query.from_user.id)
         upsert_mt5_autotrade_account(user_id, {"bot_choice": "copy_channel", "pair_choice": None})
         await query.message.edit_text(
-            "✅ <b>Switched to Channel Signals Only.</b>\n\n"
+            "✅ <b>Switched to SpiritFX Signals Only.</b>\n\n"
             "Tap 🤖 Exness Auto-Trade anytime to check your status or switch again.",
             parse_mode=ParseMode.HTML
         )
@@ -41890,7 +41878,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             bot_choice = signup.get("bot_choice", "follow_channel")
             summary = (
                 "📡 Full Signal Coverage" if bot_choice == "follow_channel"
-                else "📻 Channel Signals Only" if bot_choice == "copy_channel"
+                else "📻 SpiritFX Signals Only" if bot_choice == "copy_channel"
                 else f"{MT5_AUTOTRADE_BOTS[bot_choice]['label']} on {pair_display(signup['pair_choice'])}"
             )
             sent_ready = await update.message.reply_text(
@@ -42041,7 +42029,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             bot_choice = signup.get("bot_choice", "follow_channel")
             summary = (
                 "📡 Full Signal Coverage" if bot_choice == "follow_channel"
-                else "📻 Channel Signals Only" if bot_choice == "copy_channel"
+                else "📻 SpiritFX Signals Only" if bot_choice == "copy_channel"
                 else f"{MT5_AUTOTRADE_BOTS[bot_choice]['label']} on {pair_display(signup['pair_choice'])}"
             )
             sent_ready = await update.message.reply_text(

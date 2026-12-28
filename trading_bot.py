@@ -12811,8 +12811,8 @@ def _napp_exness_settings(row):
         "bot_choice": row.get("bot_choice"),
         "pair": row.get("pair_choice"),
         "risk_mode": row.get("risk_mode") or "lot",
-        "lot_size": row.get("lot_size"),
-        "risk_percent": row.get("risk_percent"),
+        "lot_size": row.get("lot_size") or None,
+        "risk_percent": row.get("risk_percent") or None,
         "flip_base_lot": row.get("flip_base_lot"),
         "paused": bool(row.get("trading_paused")),
         "sl_pips": row.get("sl_override_pips"),
@@ -14212,13 +14212,13 @@ async def _napp_config_logic(uid, row, body, action):
                     lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
                 else:
                     lot = float((row or {}).get("lot_size") or 0.01)
-                return None if lot is None else {"risk_mode": "lot", "lot_size": lot}
+                return None if lot is None else {"risk_mode": "lot", "lot_size": lot, "risk_percent": 0}
             if rm == "percent":
                 if "risk_percent" in body:
                     rp = _napp_exness_num(body, "risk_percent", NAPP_EXNESS_RISK_MIN, NAPP_EXNESS_RISK_MAX)
                 else:
                     rp = float((row or {}).get("risk_percent") or 1.0)
-                return None if rp is None else {"risk_mode": "percent", "risk_percent": rp}
+                return None if rp is None else {"risk_mode": "percent", "risk_percent": rp, "lot_size": 0}
             return None
 
         if action == "size":
@@ -14350,13 +14350,13 @@ async def nexora_app_exness_config_handler(request):
                     lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
                 else:
                     lot = float((row or {}).get("lot_size") or 0.01)
-                return None if lot is None else {"risk_mode": "lot", "lot_size": lot}
+                return None if lot is None else {"risk_mode": "lot", "lot_size": lot, "risk_percent": 0}
             if rm == "percent":
                 if "risk_percent" in body:
                     rp = _napp_exness_num(body, "risk_percent", NAPP_EXNESS_RISK_MIN, NAPP_EXNESS_RISK_MAX)
                 else:
                     rp = float((row or {}).get("risk_percent") or 1.0)
-                return None if rp is None else {"risk_mode": "percent", "risk_percent": rp}
+                return None if rp is None else {"risk_mode": "percent", "risk_percent": rp, "lot_size": 0}
             return None
 
         if action == "size":
@@ -14657,7 +14657,7 @@ async def nexora_app_prop_config_handler(request):
         lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
         if lot is None:
             return bad(f"Lot size must be {NAPP_EXNESS_LOT_MIN} to {NAPP_EXNESS_LOT_MAX}.")
-        fields = {"risk_mode": "lot", "lot_size": lot}
+        fields = {"risk_mode": "lot", "lot_size": lot, "risk_percent": 0}
         if mode == "bot":
             bot_key, pair = body.get("bot"), body.get("pair")
             if not mt5_bot_pair_ok(bot_key, pair):
@@ -14724,7 +14724,7 @@ async def nexora_app_primexbt_config_handler(request):
         lot = _napp_exness_num(body, "lot_size", NAPP_EXNESS_LOT_MIN, NAPP_EXNESS_LOT_MAX)
         if lot is None:
             return bad(f"Lot size must be {NAPP_EXNESS_LOT_MIN} to {NAPP_EXNESS_LOT_MAX}.")
-        fields = {"risk_mode": "lot", "lot_size": lot}
+        fields = {"risk_mode": "lot", "lot_size": lot, "risk_percent": 0}
         if mode == "bot":
             bot_key, pair = body.get("bot"), body.get("pair")
             if not mt5_bot_pair_ok(bot_key, pair):
@@ -39148,6 +39148,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "lot_size": signup.get("lot_size", 0.01),
                 "risk_percent": signup.get("risk_percent", 1.0),
             }
+            # Only the chosen sizing mode keeps a number; the unused one is 0.
+            if account_fields["risk_mode"] == "lot":
+                account_fields["risk_percent"] = 0
+            elif account_fields["risk_mode"] == "percent":
+                account_fields["lot_size"] = 0
             if signup.get("risk_mode") == "account_flip":
                 account_fields.update({
                     "flip_base_lot": signup.get("flip_base_lot", 0.01),
@@ -41894,7 +41899,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             schedule_auto_delete(sent_ready.chat_id, sent_ready.message_id)
             return
 
-        upsert_mt5_autotrade_account(user_id, {"risk_mode": "lot", "lot_size": lot_size})
+        upsert_mt5_autotrade_account(user_id, {"risk_mode": "lot", "lot_size": lot_size, "risk_percent": 0})
         sent_lot_saved = await update.message.reply_text(
             f"✅ Lot size set to <b>{lot_size}</b> per trade.",
             parse_mode=ParseMode.HTML, reply_markup=main_keyboard
@@ -42045,7 +42050,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             schedule_auto_delete(sent_ready.chat_id, sent_ready.message_id)
             return
 
-        upsert_mt5_autotrade_account(user_id, {"risk_mode": "percent", "risk_percent": risk_percent})
+        upsert_mt5_autotrade_account(user_id, {"risk_mode": "percent", "risk_percent": risk_percent, "lot_size": 0})
         sent_risk_saved = await update.message.reply_text(
             f"✅ Risk set to <b>{risk_percent}%</b> per trade.",
             parse_mode=ParseMode.HTML, reply_markup=main_keyboard

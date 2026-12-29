@@ -7542,7 +7542,12 @@ _MOOD_IMP = {}   # last big move per market: +1 rise, -1 fall, 0 none (used by t
 MOOD_HIER = os.getenv("MOOD_HIER", "1") == "1"
 
 
-def _mood_hier_pick(g, mode, imp, with15=True):
+# 29 Dec 2026 (Henry): in a CHOPPY Forex market the 4-hour manipulation alone (step 5) is no longer used: it keeps one side for the whole 4-hour candle
+# and lost most of the last days. The next steps (6, own entries, 3 EMA + ML agree, 3 EMA, ML) decide instead. CHOPPY_M4_ALONE=1 puts it back.
+CHOPPY_M4_ALONE = os.getenv("CHOPPY_M4_ALONE", "0") == "1"
+
+
+def _mood_hier_pick(g, mode, imp, with15=True, m4_alone_ok=True):
     """Gate dict (same shape the normal steps use) for the first hierarchy step that fits a choppy / reversing market, or (None, '').
     1-4: ML edge positive + 5-minute zone + a 4-hour / 1-hour / 30-minute / 15-minute manipulation on the ML side (no 50 EMA rule).
     5: the 4-hour manipulation alone.  6: ML edge positive + 5-minute zone."""
@@ -7560,7 +7565,7 @@ def _mood_hier_pick(g, mode, imp, with15=True):
             if g.get(key) == side:
                 return dict(g, ok=False, ok2=False, tf=tf), f"step {n} (ML + zone + {tf} manipulation)"
     d = g.get("m4_alone")
-    if d in ("BUY", "SELL") and not _with_move(d):
+    if d in ("BUY", "SELL") and not _with_move(d) and m4_alone_ok:
         return dict(g, side=d, ok=False, ok2=False, m4only=True), "step 5 (4-hour manipulation alone)"
     if base:
         return dict(g, ok=False, ok2=True), "step 6 (ML + zone)"
@@ -16187,6 +16192,7 @@ pending_verifications = PendingVerificationsStore()
 
 last_signal_direction = {}
 SIGNAL_CONSISTENCY_SECONDS = 3600  # 1 hour
+KEEP_LAST_SIGNAL_SIDE = os.getenv("KEEP_LAST_SIGNAL_SIDE", "0") == "1"
 
 # ============================================
 # PRICE + HISTORY CACHE (NEW)
@@ -32772,7 +32778,7 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                     _mg = await _zone_gate(matched_key, config)
                     _mbusy = await _pair_busy(matched_key, user_id is None)
                     if _mg and not _mbusy:
-                        _mz, _mwhy = _mood_hier_pick(_mg, _m, _MOOD_IMP.get(matched_key, 0))
+                        _mz, _mwhy = _mood_hier_pick(_mg, _m, _MOOD_IMP.get(matched_key, 0), True, CHOPPY_M4_ALONE or _m != "choppy")
                         if _mz:
                             _zg = _mz
                             print(f"[SIGNAL] {pair_name}: {_m} market -> {_mwhy} {_mz['side']}", flush=True)
@@ -33456,8 +33462,15 @@ async def build_signal_response(question, user_id=None, retry_mismatch=False, _s
                   f"Backed by: 3 EMA \u2192 {direction}." if (_mood_mode or _zg_ema) else f"Backed by: trend model \u2192 {direction}.")
     else:
         # No trend: ML fallback; a manual request keeps the pair's recent signal direction (consistency).
-        _reuse = await asyncio.to_thread(_recent_signal_direction, pair_name) if user_id is not None else None
-        if _reuse and _reuse != direction:
+        # 29 Dec 2026 (Henry): a manual request no longer copies the pair's last signal (it went 0 wins / 39 losses in a row). The side price is really
+        # moving (5-minute EMA state) is used instead; with no clear move the ML side stays. KEEP_LAST_SIGNAL_SIDE=1 puts the old rule back.
+        _reuse = await asyncio.to_thread(_recent_signal_direction, pair_name) if (user_id is not None and KEEP_LAST_SIGNAL_SIDE) else None
+        _mv_now = {"up": "BUY", "down": "SELL"}.get((_ema or {}).get("state")) if not KEEP_LAST_SIGNAL_SIDE else None
+        if _mv_now and _mv_now != direction:
+            direction = _mv_now
+            agreeing_strategies = []
+            reason = f"Backed by: 3 EMA \u2192 {direction}."
+        elif _reuse and _reuse != direction:
             direction = _reuse
             agreeing_strategies = []
             reason = ("Market conditions continue to favor " + ("buyers" if direction == "BUY" else "sellers") + " here.")

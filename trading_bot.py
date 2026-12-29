@@ -7963,7 +7963,30 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None, now=None)
         out["m4_alone"] = _h4_dir(h4m or h4, now, sessions=(kind == "exness"), lookback=int(os.getenv("M4_ALONE_BARS", "500")))
     except Exception:
         out["m4_alone"] = None
+    # 29 Dec 2026 (Henry, option 1): "4-hour manipulation alone" is only used while price is still close to where that 4-hour candle closed.
+    # If price has already moved further than half the pair's stop distance in the signal's direction, the move is over, so the step is skipped and the
+    # next steps decide (signals are never skipped). Forex only (Deriv has its own code). M4_ALONE_MAX_MOVE = times the stop distance, 0 = off.
+    try:
+        _mx = float(os.getenv("M4_ALONE_MAX_MOVE", "0.5"))
+        if kind == "exness" and _mx > 0 and out.get("m4_alone") in ("BUY", "SELL"):
+            _t = _h4_dir_t(h4m or h4, now, lookback=int(os.getenv("M4_ALONE_BARS", "500")))
+            _sl_mult = get_sl_tp_multipliers(key)[0]
+            _sl_d = float(cfg["pip_size"]) * float(_sl_mult)
+            if _t and _t[0] == out["m4_alone"] and _sl_d > 0:
+                _px = float(c5[-1]["close"])
+                _moved = (_t[2] - _px) if _t[0] == "SELL" else (_px - _t[2])
+                if _moved > _mx * _sl_d:
+                    _lk = (key, _t[1])
+                    if _M4_STALE_LOGGED.get(_lk) is None:
+                        _M4_STALE_LOGGED[_lk] = now
+                        print(f"[SIGNAL] {key}: 4-hour manipulation {_t[0]} is stale (price moved {_moved:.2f} since that candle closed, limit {_mx * _sl_d:.2f}) -> not used alone", flush=True)
+                    out["m4_alone"] = None
+    except Exception:
+        pass
     return out
+
+
+_M4_STALE_LOGGED = {}
 
 
 def _m4_alone_gate(g):

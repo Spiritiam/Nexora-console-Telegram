@@ -11069,8 +11069,14 @@ async def nexora_app_chat_handler(request):
                 await asyncio.to_thread(_napp_usage_bump_sync, user_key, -1, 0)
                 sig_used = cfg["signals"]
                 reserved = None
-                reply = (f"You have used your {cfg['signals']} signal requests for today. "
-                         "They reset at midnight UTC. You can still ask me questions or check the news.")
+                # 29 Dec 2026 (Henry): friendlier, and tells the user how long until they can ask again (resets at midnight UTC)
+                _now_u = datetime.utcnow()
+                _left = int(((_now_u + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) - _now_u).total_seconds() // 60)
+                _h, _m = divmod(max(_left, 1), 60)
+                _wait = (f"{_h} hour{'s' if _h != 1 else ''} {_m} min" if _h else f"{_m} min")
+                reply = (f"You have used all {cfg['signals']} of your signal requests for today. 🙂\n"
+                         f"You can ask again in about {_wait} (1:00 AM Nigeria time).\n"
+                         "Until then I can still answer your questions or show you the news.")
             else:
                 sig_used = reserved[0]
         if reserved is not None:

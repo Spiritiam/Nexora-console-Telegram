@@ -7965,13 +7965,18 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None, now=None)
         out["m4_alone"] = None
     # 29 Dec 2026 (Henry, option 1): "4-hour manipulation alone" is only used while price is still close to where that 4-hour candle closed.
     # If price has already moved further than half the pair's stop distance in the signal's direction, the move is over, so the step is skipped and the
-    # next steps decide (signals are never skipped). Forex only (Deriv has its own code). M4_ALONE_MAX_MOVE = times the stop distance, 0 = off.
+    # next steps decide (signals are never skipped). Forex and Deriv (30 Dec 2026). M4_ALONE_MAX_MOVE = times the stop distance, 0 = off.
     try:
         _mx = float(os.getenv("M4_ALONE_MAX_MOVE", "0.5"))
-        if kind == "exness" and _mx > 0 and out.get("m4_alone") in ("BUY", "SELL"):
-            _t = _h4_dir_t(h4m or h4, now, lookback=int(os.getenv("M4_ALONE_BARS", "500")))
-            _sl_mult = get_sl_tp_multipliers(key)[0]
-            _sl_d = float(cfg["pip_size"]) * float(_sl_mult)
+        if kind in ("exness", "deriv") and _mx > 0 and out.get("m4_alone") in ("BUY", "SELL"):
+            _t = _h4_dir_t(h4m or h4, now, lookback=int(os.getenv("M4_ALONE_BARS", "500")), sessions=(kind == "exness"))
+            if kind == "exness":
+                _sl_mult = get_sl_tp_multipliers(key)[0]
+                _sl_d = float(cfg["pip_size"]) * float(_sl_mult)
+            else:   # Deriv signal stop = 1.5 x the average 1-hour candle range of the last 14 (same as the signal itself)
+                _rc = h1[-14:]
+                _sl_d = 1.5 * (sum(float(x["high"]) - float(x["low"]) for x in _rc) / len(_rc)) if _rc else 0
+
             if _t and _t[0] == out["m4_alone"] and _sl_d > 0:
                 _px = float(c5[-1]["close"])
                 _moved = (_t[2] - _px) if _t[0] == "SELL" else (_px - _t[2])
@@ -8984,7 +8989,7 @@ _SC_M4X_LAST = {}    # (user, pair) -> open time of the last 4-hour candle this 
 _SC_M4X_EXTRA = {}   # user -> pairs ticked only for a 4-hour manipulation entry while another market has a trade
 
 
-def _h4_dir_t(h4, now, lookback=500):
+def _h4_dir_t(h4, now, lookback=500, sessions=True):
     """Same rule as _h4_dir (latest 4-hour manipulation on a 08/12/16 UTC candle) but also returns that candle's open time and close."""
     try:
         cs = []
@@ -8995,7 +9000,7 @@ def _h4_dir_t(h4, now, lookback=500):
         cs.sort()
         for i in range(len(cs) - 1, max(len(cs) - 1 - lookback, 0), -1):
             t, o, h, l, c = cs[i]
-            if t - cs[i - 1][0] > 14400 + 60 or datetime.utcfromtimestamp(t).hour not in (8, 12, 16):
+            if t - cs[i - 1][0] > 14400 + 60 or (sessions and datetime.utcfromtimestamp(t).hour not in (8, 12, 16)):
                 continue
             ph, pl = cs[i - 1][2], cs[i - 1][3]
             if h > ph and c < ph and c < o:
@@ -21294,6 +21299,10 @@ async def _build_synthetic_signal_response_core(index_key, min_agree=2, manual=F
                             _res = await _build_synthetic_signal_response_inner(_alt, min_agree, manual, _swapped_from=index_key, _zg=_ga)
                             if _res:
                                 return _res
+                        # 30 Dec 2026 (Henry): never miss a signal. Same rule as Forex (NEVER_SKIP): the very last fallback is the ML direction, even without a positive edge.
+                        if NEVER_SKIP and _gd_saved and _gd_saved.get("side") in ("BUY", "SELL"):
+                            print(f"[SIGNAL] {index_key}: no tier has an entry -> last fallback, ML direction {_gd_saved['side']}", flush=True)
+                            return await _build_synthetic_signal_response_inner(index_key, min_agree, manual, _zg=dict(_gd_saved, ag_label="ML model"))
                         print(f"[SIGNAL] {index_key}: no tier has an entry -> skipped", flush=True)
                         return None
             except Exception as _e:

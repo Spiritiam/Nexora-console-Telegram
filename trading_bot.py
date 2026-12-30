@@ -7975,11 +7975,16 @@ def _zone_gate_calc(key, cfg, h1, h4, d1, c5, kind="exness", h4m=None, now=None)
             if _t and _t[0] == out["m4_alone"] and _sl_d > 0:
                 _px = float(c5[-1]["close"])
                 _moved = (_t[2] - _px) if _t[0] == "SELL" else (_px - _t[2])
-                if _moved > _mx * _sl_d:
-                    _lk = (key, _t[1])
+                # 30 Dec 2026 (Henry): also stale when the manipulation has FAILED, i.e. price is back beyond that candle's own extreme
+                # (BUY: price below the candle's low; SELL: price above the candle's high).
+                _failed = (_px < _t[3]) if _t[0] == "BUY" else (_px > _t[3])
+                if _moved > _mx * _sl_d or _failed:
+                    _lk = (key, _t[1], _failed)
                     if _M4_STALE_LOGGED.get(_lk) is None:
                         _M4_STALE_LOGGED[_lk] = now
-                        print(f"[SIGNAL] {key}: 4-hour manipulation {_t[0]} is stale (price moved {_moved:.2f} since that candle closed, limit {_mx * _sl_d:.2f}) -> not used alone", flush=True)
+                        _why = (f"price is back beyond that candle's {'low' if _t[0] == 'BUY' else 'high'} ({_t[3]:.2f}), so it failed" if _failed
+                                else f"price moved {_moved:.2f} since that candle closed, limit {_mx * _sl_d:.2f}")
+                        print(f"[SIGNAL] {key}: 4-hour manipulation {_t[0]} is stale ({_why}) -> not used alone", flush=True)
                     out["m4_alone"] = None
     except Exception:
         pass
@@ -8994,9 +8999,9 @@ def _h4_dir_t(h4, now, lookback=500):
                 continue
             ph, pl = cs[i - 1][2], cs[i - 1][3]
             if h > ph and c < ph and c < o:
-                return "SELL", t, c
+                return "SELL", t, c, h
             if l < pl and c > pl and c > o:
-                return "BUY", t, c
+                return "BUY", t, c, l
         return None
     except Exception:
         return None

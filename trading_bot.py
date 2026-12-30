@@ -16991,6 +16991,9 @@ async def place_and_link_mt5_trade(signal_id, signal_data):
     early_redeploy = None
     split = bool(TP_SPLIT_ENABLED and signal_id and signal_data.get("tp1") is not None and PERSONAL_LOT >= 0.02)
     half = round(PERSONAL_LOT / 2, 2)
+    # 30 Dec 2026: Henry's ETHUSDm needs at least 0.1 lot, so the 0.05 halves were refused ("Invalid volume"). Ethereum goes as ONE 0.1 trade (TP2), no split.
+    if split and str(signal_data.get("mt5_symbol") or "").upper().startswith("ETHUSD"):
+        split = False
     if split:
         order_id = await place_mt5_trade(signal_data, signal_id=signal_id, leg="TP1", volume=half)
         first_comment = f"NexoraAI #{signal_id} TP1"

@@ -12460,6 +12460,30 @@ async def nexora_app_choice_handler(request):
             return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
         key = str((body or {}).get("key", ""))[:80]
         val = str((body or {}).get("value", ""))[:80]
+        # 31 Dec 2026: market switches built on the server (key mkt_<platform>_<market>, value on/off); they live in the
+        # same store the bot reads, not in app_user_choices.
+        _mm = re.match(r"^mkt_(exness|primexbt|prop|deriv)_([a-z0-9]+)$", key)
+        if _mm:
+            _plat, _mk = _mm.group(1), _mm.group(2)
+            if val not in ("on", "off"):
+                return _napp_json({"error": "bad_choice", "message": "That option is not available."}, 400)
+            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
+            _keys = [m[0] for m in _mkt_catalog(_plat)]
+            if _uid is None or _mk not in _keys:
+                return _napp_json({"error": "bad_choice", "message": "Could not save. Try again."}, 400)
+            if not _applies:
+                return _napp_json({"error": "bad_request", "message": "Markets can be chosen on Aggressive Scalper and Account Flip only."}, 400)
+            _MKT_CACHE.pop(str(_uid), None)
+            _off = set(await asyncio.to_thread(_mkt_off_sync, _uid))
+            if val == "off":
+                if len(_keys) - len(_off | {_mk}) < 1:
+                    return _napp_json({"error": "bad_request", "message": "Keep at least one market on. To stop trading, switch Auto-Trade off."}, 400)
+                _off.add(_mk)
+            else:
+                _off.discard(_mk)
+            await asyncio.to_thread(_napp_state_set, f"mkts_{_uid}", ",".join(k for k in _keys if k in _off))
+            _MKT_CACHE.pop(str(_uid), None)
+            return _napp_json({"choices": {key: val}})
         defs = await _napp_choice_defs()
         if key not in defs or val not in defs[key]:
             return _napp_json({"error": "bad_choice", "message": "That option is not available."}, 400)
@@ -12477,6 +12501,17 @@ async def nexora_app_choice_handler(request):
     except Exception:
         rows = []
     out = {r["key"]: r["value"] for r in rows if isinstance(r, dict) and "key" in r}
+    # 31 Dec 2026: show the real market switches (what the bot uses) for this user's connected platforms.
+    for _plat in ("exness", "primexbt", "prop", "deriv"):
+        try:
+            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
+            if _uid is None or not _applies:
+                continue
+            _off = await asyncio.to_thread(_mkt_off_sync, _uid)
+            for _k, _n, _s in _mkt_catalog(_plat):
+                out[f"mkt_{_plat}_{_k}"] = "off" if _k in _off else "on"
+        except Exception:
+            pass
     return _napp_json({"choices": out})
 
 

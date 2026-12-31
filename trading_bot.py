@@ -15017,7 +15017,16 @@ async def nexora_app_prop_status_handler(request):
             reachable = False
     opts = _napp_exness_options()
     opts["bots"] = [b for b in opts["bots"]]
+    # 31 Dec 2026: same settings shape as Exness / PrimeXBT so the Prop Firm page can look the same.
+    _xset = _napp_exness_settings(row) if row else {}
+    try:
+        _flip_open = bool(row and row.get("bot_choice") == "account_flip"
+                          and await asyncio.to_thread(_napp_exness_flip_open_sync, pid))
+    except Exception:
+        _flip_open = False
     return _napp_json({
+        "xsettings": _xset,
+        "flip_open": _flip_open,
         "enabled": not _napp_exness_killed(),
         "subscription": {
             "active": active_sub,
@@ -15175,6 +15184,12 @@ async def nexora_app_prop_config_handler(request):
         fields = {"trading_paused": action == "pause"}
         done = ("Auto-Trade is off. No new trades will open; trades already open are left alone."
                 if action == "pause" else "Auto-Trade is on.")
+    elif action in ("strategy", "size", "sltp"):
+        # 31 Dec 2026: same mode / size / stop-loss sheets as Exness and PrimeXBT (shared logic).
+        res = await _napp_config_logic(pid, row, body, action)
+        if not isinstance(res, dict):
+            return res
+        fields, done = res["fields"], res["done"]
     elif action == "save":
         # One simple save: how to trade + lot size + optional stop loss / take profit.
         mode = body.get("mode")
@@ -15215,7 +15230,8 @@ async def nexora_app_prop_config_handler(request):
         print(f"[NEXORA PROP] config save error: {type(e).__name__}")
         return _napp_json({"error": "server", "message": "Could not save. Try again."}, 500)
     new_row, _ = await asyncio.to_thread(_napp_exness_row_sync, pid)
-    return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row)})
+    return _napp_json({"ok": True, "message": done, "settings": _napp_prop_settings(new_row),
+                       "xsettings": _napp_exness_settings(new_row) if new_row else {}})
 
 
 async def nexora_app_primexbt_config_handler(request):

@@ -4098,12 +4098,13 @@ async def run_redopic(context):
             # stop 100% of the stop distance, trailing starts at +110% and follows 25% of the stop behind the peak. 15-minute candles walk the trade (stop checked first in a bar).
             # Two stop sizes (1.0x and 1.5x the average 1-hour range). One trade at a time per market and 30 minutes wait after a close. Account Flip's extra layers are not in the test.
             import bisect
-            _keys = [x.strip() for x in ep.split(",") if x.strip() in SYNTHETIC_CONFIG] or [k for k in DSC_AG_CFG if k in SYNTHETIC_CONFIG]
+            _cfg1 = lambda k: SYNTHETIC_CONFIG.get(k) or DSC_EXTRA_CONFIG.get(k)
+            _keys = [x.strip() for x in ep.split(",") if x.strip() and _cfg1(x.strip())] or [k for k in DSC_AG_CFG if k in DSC_EXTRA_CONFIG]
             _res = {1.0: {}, 1.5: {}}
             _days = {}
             for _k in _keys:
                 try:
-                    _sym = _dsc_cfg_any(_k)["symbol"]
+                    _sym = _cfg1(_k)["symbol"]
                     _now = int(time.time())
                     _h = await deriv_get_historical_candles(_sym, 3600, 1500, _now)
                     await asyncio.sleep(3)
@@ -4167,7 +4168,7 @@ async def run_redopic(context):
                         continue
                     _all += rs
                     w = sum(1 for x in rs if x > 0)
-                    _out.append(f"{_dsc_cfg_any(_k).get('display', _k)}: {len(rs)} trades, won {w}, lost {len(rs) - w}, money {sum(rs) * 2.5:+.2f} ({_days.get(_k)} days)")
+                    _out.append(f"{_cfg1(_k).get('display', _k)}: {len(rs)} trades, won {w}, lost {len(rs) - w}, money {sum(rs) * 2.5:+.2f} ({_days.get(_k)} days)")
                 if _all:
                     w = sum(1 for x in _all if x > 0)
                     _out.append(f"ALL: {len(_all)} trades, won {w}, lost {len(_all) - w}, money {sum(_all) * 2.5:+.2f}; after 100 trades about {sum(_all) / len(_all) * 250:+.2f}")
@@ -21017,6 +21018,62 @@ def _deriv_m_kick(index_key, ag=False):
     t.add_done_callback(_DERIV_M_TASKS.discard)
 
 
+# 31 Dec 2026 (Henry): on these Deriv markets Aggressive Scalper and Account Flip take new entries ONLY on the 1-hour manipulation (the newest completed 1-hour candle swept the
+# previous candle's high/low and closed back; allowed up to 30 minutes after the close). No posted signals, no 4-hour backup. Markets not in this list take no new entries.
+# Their stops, trailing and layers are untouched. DERIV_M1H_KEYS="" switches this off.
+DERIV_M1H_KEYS = {x.strip() for x in os.getenv("DERIV_M1H_KEYS", "r50,r100").split(",") if x.strip()}
+DERIV_M1H_MAX_AGE_S = int(os.getenv("DERIV_M1H_MAX_AGE_MIN", "30")) * 60
+_DSIG_H1 = {}          # market -> (1-hour candle close time, direction)
+_DV_H1_PENDING = set()
+_DV_H1_TASKS = set()
+
+
+async def _dv_h1_refresh(index_key):
+    try:
+        now = time.time()
+        rows = await deriv_get_historical_candles(_dsc_cfg_any(index_key)["symbol"], 3600, 6, int(now))
+        cs = sorted((int(r["time"]), float(r["high"]), float(r["low"]), float(r["close"])) for r in (rows or []) if int(r["time"]) + 3600 <= now + 1)
+        if len(cs) < 2:
+            return
+        (pt, ph, pl, _pc), (t, h, l, c) = cs[-2], cs[-1]      # only the newest completed candle counts
+        if t - pt != 3600 or now - (t + 3600) > DERIV_M1H_MAX_AGE_S:
+            return
+        d = "SELL" if (h > ph and c < ph) else ("BUY" if (l < pl and c > pl) else None)
+        if d and (_DSIG_H1.get(index_key) or (0, None))[0] != t + 3600:
+            _DSIG_H1[index_key] = (t + 3600, d)
+            print(f"[DERIV M1H] {index_key} {d} on the closed 1-hour candle - Aggressive Scalper / Account Flip can take it", flush=True)
+    except Exception as e:
+        print(f"[DERIV M1H] {index_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+
+
+def _dv_h1_kick(index_key):
+    if index_key in _DV_H1_PENDING or time.time() - _DERIV_M_CACHE.get("h1:" + index_key, 0) < 20:
+        return
+    _DERIV_M_CACHE["h1:" + index_key] = time.time()
+
+    async def _go():
+        try:
+            await _dv_h1_refresh(index_key)
+        finally:
+            _DV_H1_PENDING.discard(index_key)
+
+    _DV_H1_PENDING.add(index_key)
+    t = asyncio.ensure_future(_go())
+    _DV_H1_TASKS.add(t)
+    t.add_done_callback(_DV_H1_TASKS.discard)
+
+
+def _dv_sig(index_key, ag):
+    """(entry tuple or None, max age in seconds) for a Deriv market. Scalper / Flip with 1-hour mode on: only the 1-hour entry, only on DERIV_M1H_KEYS."""
+    if ag and DERIV_M1H_KEYS:
+        if index_key not in DERIV_M1H_KEYS:
+            return None, SC_SIG_MAX_AGE_S
+        _dv_h1_kick(index_key)
+        return _DSIG_H1.get(index_key), DERIV_M1H_MAX_AGE_S
+    _deriv_m_kick(index_key, ag)
+    return (_DSIG_AG if ag else _DSIG).get(index_key), SC_SIG_MAX_AGE_S
+
+
 # 11 Dec 2026 (Henry): quiet-time fallback for the Deriv Aggressive Scalper and Account Flip. When no Deriv signal has reached the bots for
 # DERIV_EMA_QUIET_MIN minutes (default 10, Henry 12 Dec), every Deriv index is scanned on the 5-minute 25/50/100 EMA bounce and one signal is given to the bots;
 # then it waits another quiet period. Their stops, break-even, trailing and layers are untouched. DERIV_EMA_FALLBACK=0 switches it off.
@@ -23715,9 +23772,8 @@ async def _dsc_tick_one_inner(context, account):
             # instead of picking their own entries. Stops, trailing and layers are unchanged. Each signal is taken once per account.
             st["phase"] = "armed"
             _ag = DSC_AG_VOL and account["deriv_bot_choice"] in ("aggressive", "flip_sr")     # 13 Dec: Aggressive Scalper and Account Flip both use the tested entry table (their own exits are unchanged)
-            _deriv_m_kick(index_key, _ag)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv
-            _s = (_DSIG_AG if _ag else _DSIG).get(index_key)
-            if not _s or now - _s[0] > SC_SIG_MAX_AGE_S or st.get("dsig_t") == _s[0]:
+            _s, _mx = _dv_sig(index_key, _ag)   # 12 Dec: candle look-up runs in the background so the 3-second round never waits on Deriv (31 Dec: 1-hour mode on Vol 50 / Vol 100)
+            if not _s or now - _s[0] > _mx or st.get("dsig_t") == _s[0]:
                 return
             direction = _s[1]
             st["dsig_t"] = _s[0]
@@ -23874,9 +23930,8 @@ async def _dsc_auto_targets(a):
             for p in pairs:
                 if p in _open or not _ag_new_ok(p):
                     continue
-                _deriv_m_kick(p, DSC_AG_VOL)
-                _s = (_DSIG_AG if DSC_AG_VOL else _DSIG).get(p)
-                if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
+                _s, _mx = _dv_sig(p, DSC_AG_VOL)
+                if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= _mx and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                     _new.append(p)
         return _open + _new
     for p in pairs:
@@ -23894,9 +23949,8 @@ async def _dsc_auto_targets(a):
         _new_pairs = [k for k in pairs if _ag_new_ok(k)] if (mode == "aggressive" and DSC_EXTRA) else ([k for k in pairs if k in DSC_AG_CFG] if (mode == "flip_sr" and DSC_AG_VOL) else pairs)
         for p in _new_pairs:
             _agf = DSC_AG_VOL and mode in ("aggressive", "flip_sr")
-            _deriv_m_kick(p, _agf)
-            _s = (_DSIG_AG if _agf else _DSIG).get(p)
-            if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= SC_SIG_MAX_AGE_S and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
+            _s, _mx = _dv_sig(p, _agf)
+            if _s and _bc_side_ok(p, _s[1]) and time.time() - _s[0] <= _mx and (_DSC["st"].get((uid, p)) or {}).get("dsig_t") != _s[0]:
                 return [p]
         return []
     for p in DERIV_AUTOTRADE_PAIRS:

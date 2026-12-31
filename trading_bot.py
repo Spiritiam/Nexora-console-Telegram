@@ -4072,6 +4072,108 @@ async def run_redopic(context):
             else:
                 print(f"[REDOPIC] postsynth: unknown index {ep}", flush=True)
             return
+        if "pxtsyms" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (31 Dec 2026, Henry), admin only, read-only: which of US30 / US Tech / Ethereum / indices PrimeXBT offers (owner demo account D1426267; the next mode then continues).
+            def _syms():
+                b = _pxt_broker_sync(PXT_REF_PREFIX + "D1426267")
+                if not b:
+                    return ["could not load the PrimeXBT keys for " + ep]
+                have = b.settings()
+                keys = ("US30", "US100", "US500", "NAS", "NDX", "DJ", "WALL", "ETH", "USTEC", "GER", "UK1", "JP2")
+                hit = sorted(s for s in have if any(k in s.upper() for k in keys))
+                out = [f"{len(have)} markets in total; matches: {', '.join(hit) if hit else 'none'}"]
+                for s in hit[:12]:
+                    c = have[s]
+                    out.append(f"  {s}: minQty {c.get('minQty')} qtyStep {c.get('qtyStep')} maxQty {c.get('maxQty')}")
+                return out
+            try:
+                lines = await asyncio.to_thread(_syms)
+            except Exception as ex:
+                lines = [f"error {type(ex).__name__}: {str(ex)[:200]}"]
+            await context.bot.send_message(chat_id=ADMIN_USER_ID, text="PrimeXBT markets (D1426267):\n" + "\n".join(lines))
+            print("[REDOPIC] pxtsyms :: " + " | ".join(lines)[:1500], flush=True)
+        if "m1hdv" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (31 Dec 2026, Henry): test of a 1-hour manipulation entry for the Deriv Aggressive Scalper / Account Flip on the Volatility markets with real Deriv candles.
+            # Entry = close of a completed 1-hour candle that swept the previous candle's high/low and closed back (same rule as Forex). Exit = the Deriv bots' own exit:
+            # stop 100% of the stop distance, trailing starts at +110% and follows 25% of the stop behind the peak. 15-minute candles walk the trade (stop checked first in a bar).
+            # Two stop sizes (1.0x and 1.5x the average 1-hour range). One trade at a time per market and 30 minutes wait after a close. Account Flip's extra layers are not in the test.
+            import bisect
+            _keys = [x.strip() for x in ep.split(",") if x.strip() in SYNTHETIC_CONFIG] or [k for k in DSC_AG_CFG if k in SYNTHETIC_CONFIG]
+            _res = {1.0: {}, 1.5: {}}
+            _days = {}
+            for _k in _keys:
+                try:
+                    _sym = _dsc_cfg_any(_k)["symbol"]
+                    _now = int(time.time())
+                    _h = await deriv_get_historical_candles(_sym, 3600, 1500, _now)
+                    await asyncio.sleep(3)
+                    _q = await deriv_get_historical_candles(_sym, 900, 5000, _now)
+                    await asyncio.sleep(3)
+                    h1 = sorted((int(r["time"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"])) for r in (_h or []) if int(r["time"]) + 3600 <= _now + 1)
+                    q = sorted((int(r["time"]), float(r["open"]), float(r["high"]), float(r["low"]), float(r["close"])) for r in (_q or []) if int(r["time"]) + 900 <= _now + 1)
+                    if len(h1) < 40 or len(q) < 200:
+                        print(f"[REDOPIC] m1hdv {_k}: not enough candles (1h {len(h1)}, 15m {len(q)})", flush=True)
+                        continue
+                    qt = [x[0] for x in q]
+                    _days[_k] = round((q[-1][0] - q[0][0]) / 86400.0, 1)
+                    sigs = []
+                    for i in range(15, len(h1)):
+                        t, o, h, l, c = h1[i]
+                        if t - h1[i - 1][0] != 3600 or t + 3600 < q[0][0]:
+                            continue
+                        ph, pl = h1[i - 1][2], h1[i - 1][3]
+                        d = "SELL" if (h > ph and c < ph) else ("BUY" if (l < pl and c > pl) else None)
+                        if not d:
+                            continue
+                        rng = sum(x[2] - x[3] for x in h1[i - 14:i]) / 14.0
+                        if rng > 0:
+                            sigs.append((t + 3600, d, c, rng))
+                    for _m in (1.0, 1.5):
+                        rs, free_at = [], 0
+                        for te, d, ent, rng in sigs:
+                            if te < free_at:
+                                continue
+                            dist = _m * rng
+                            sg = 1 if d == "BUY" else -1
+                            peak, stop, r, xt = 0.0, -1.0, None, None
+                            j = bisect.bisect_left(qt, te)
+                            while j < len(q):
+                                _t, _o, _hh, _ll, _cc = q[j]
+                                fav = ((_hh - ent) if sg == 1 else (ent - _ll)) / dist
+                                adv = ((_ll - ent) if sg == 1 else (ent - _hh)) / dist
+                                if adv <= stop:
+                                    r, xt = stop, _t + 900
+                                    break
+                                if fav > peak:
+                                    peak = fav
+                                if peak >= 1.1:
+                                    stop = max(stop, peak - 0.25)
+                                j += 1
+                            if r is None:
+                                continue
+                            rs.append(r)
+                            free_at = xt + 1800
+                        _res[_m][_k] = rs
+                    print(f"[REDOPIC] m1hdv {_k}: {len(sigs)} signals, candles 1h {len(h1)} 15m {len(q)}", flush=True)
+                except Exception as ex:
+                    print(f"[REDOPIC] m1hdv {_k} failed: {type(ex).__name__}: {str(ex)[:100]}", flush=True)
+            _out = ["Deriv 1-hour manipulation test (admin only)", "Each stop loss counted as $2.50. Account Flip layers not included."]
+            for _m in (1.0, 1.5):
+                _out.append("")
+                _out.append(f"Stop size {_m}x the usual 1-hour move:")
+                _all = []
+                for _k, rs in _res[_m].items():
+                    if not rs:
+                        continue
+                    _all += rs
+                    w = sum(1 for x in rs if x > 0)
+                    _out.append(f"{_dsc_cfg_any(_k).get('display', _k)}: {len(rs)} trades, won {w}, lost {len(rs) - w}, money {sum(rs) * 2.5:+.2f} ({_days.get(_k)} days)")
+                if _all:
+                    w = sum(1 for x in _all if x > 0)
+                    _out.append(f"ALL: {len(_all)} trades, won {w}, lost {len(_all) - w}, money {sum(_all) * 2.5:+.2f}; after 100 trades about {sum(_all) / len(_all) * 250:+.2f}")
+            await context.bot.send_message(chat_id=ADMIN_USER_ID, text="\n".join(_out))
+            print("[REDOPIC] m1hdv :: " + " | ".join(_out)[:1800], flush=True)
+            return
         if "m1hbt" in os.environ.get("REDOPIC_MODE", "").split(","):
             # One-off (31 Dec 2026, Henry): test of a 1-hour manipulation entry for the Aggressive Scalper on US30, US Tech and GBPJPY with real candles.
             # Entry = close of a completed 1-hour candle that swept the previous candle's high/low and closed back. Exit = the scalper's own rule: stop 100%,

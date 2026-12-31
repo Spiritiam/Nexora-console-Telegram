@@ -9561,6 +9561,8 @@ async def _sc_tick_one(context, account):
         # ---- nothing running: stop conditions --------------------------
         if account.get("trading_paused"):
             return
+        if await _mkt_is_off(user_id, pair_key):
+            return   # 31 Dec 2026: the user switched this market off: no new entries (open trades above are still managed)
         cap = cfg.get("max_trades_per_day")
         if cap and st["trades"] >= cap:
             if not st.get("notified"):
@@ -14819,6 +14821,109 @@ def _napp_prop_settings(row):
     return st
 
 
+# ----------------------------------------------------------------------
+# 31 Dec 2026 (Henry): per-user market switches for Aggressive Scalper and Account Flip (Forex: Exness / PrimeXBT / prop firm, and Deriv).
+# Stored as a list of markets the user switched OFF, in app_push_state key mkts_<user id> (nothing stored = every market on).
+# Only NEW entries are skipped; trades already open are managed as before.
+# ----------------------------------------------------------------------
+MKT_FOREX = [("xauusd", "Gold", "XAUUSD"), ("usoil", "US Oil", "USOIL"), ("us30", "US30", "Wall Street"),
+             ("nas100", "US Tech", "USTEC"), ("ethusd", "Ethereum", "ETHUSD")]
+MKT_DERIV = [("r10", "Volatility 10", ""), ("r25", "Volatility 25", ""), ("r50", "Volatility 50", ""), ("r75", "Volatility 75", ""),
+             ("r100", "Volatility 100", ""), ("hz10", "Volatility 10 (1s)", ""), ("hz25", "Volatility 25 (1s)", ""),
+             ("hz50", "Volatility 50 (1s)", ""), ("hz75", "Volatility 75 (1s)", ""), ("hz100", "Volatility 100 (1s)", "")]
+_MKT_CACHE = {}
+
+
+def _mkt_off_sync(uid):
+    """Set of market keys this user switched off (cached 20 s)."""
+    uid = str(uid)
+    hit = _MKT_CACHE.get(uid)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    v = _napp_state_get(f"mkts_{uid}")
+    off = {x for x in str(v or "").split(",") if x}
+    _MKT_CACHE[uid] = (time.time(), off)
+    return off
+
+
+async def _mkt_is_off(uid, key):
+    try:
+        hit = _MKT_CACHE.get(str(uid))
+        if hit and time.time() - hit[0] < 20:
+            return key in hit[1]
+        return key in await asyncio.to_thread(_mkt_off_sync, uid)
+    except Exception:
+        return False
+
+
+def _mkt_catalog(platform):
+    return MKT_DERIV if platform == "deriv" else [m for m in MKT_FOREX if m[0] in SC_PAIRS_FINAL]
+
+
+def _mkt_target(platform, synth):
+    """(user id the settings are stored under, bot applies?) for the platform, or (None, False)."""
+    if platform == "exness":
+        row, ok = _napp_exness_row_sync(str(synth))
+        uid = str(synth)
+    elif platform == "primexbt":
+        uid = _pxt_id(synth)
+        row, ok = _napp_exness_row_sync(uid)
+    elif platform == "prop":
+        uid = _prop_id(synth)
+        row, ok = _napp_exness_row_sync(uid)
+    elif platform == "deriv":
+        uid = str(synth)
+        try:
+            r = requests.get(f"{SUPABASE_URL}/rest/v1/deriv_accounts?user_id=eq.{uid}&select=deriv_bot_choice",
+                             headers=sb_headers(), timeout=10).json()
+            row = r[0] if isinstance(r, list) and r else None
+            ok = isinstance(r, list)
+        except Exception:
+            row, ok = None, False
+        return (uid if ok else None), bool(row and row.get("deriv_bot_choice") in ("aggressive", "flip_sr"))
+    else:
+        return None, False
+    if not ok:
+        return None, False
+    return uid, bool(row and row.get("bot_choice") in ("aggressive_scalper", "flip_sr"))
+
+
+async def nexora_app_markets_handler(request):
+    synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
+    if err:
+        return err
+    body = {}
+    if request.method == "POST":
+        body = await _napp_exness_body(request)
+        if body is None:
+            return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+    platform = str(body.get("platform") or request.query.get("platform") or "")
+    if platform not in ("exness", "primexbt", "prop", "deriv"):
+        return _napp_json({"error": "bad_request", "message": "Unknown platform."}, 400)
+    uid, applies = await asyncio.to_thread(_mkt_target, platform, synth)
+    if uid is None:
+        return _napp_json({"error": "server", "message": "Could not load your markets. Try again."}, 503)
+    cat = _mkt_catalog(platform)
+    keys = [m[0] for m in cat]
+    if request.method == "POST":
+        if not applies:
+            return _napp_json({"error": "bad_request", "message": "Markets can be chosen for Aggressive Scalper and Account Flip only."}, 400)
+        off = body.get("off")
+        if not isinstance(off, list):
+            return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+        off = [k for k in keys if k in {str(x) for x in off}]
+        if len(off) >= len(keys):
+            return _napp_json({"error": "bad_request", "message": "Keep at least one market on. To stop trading, switch Auto-Trade off."}, 400)
+        await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", ",".join(off))
+        _MKT_CACHE.pop(str(uid), None)
+    cur = await asyncio.to_thread(_mkt_off_sync, uid)
+    return _napp_json({
+        "applies": applies,
+        "markets": [{"key": k, "name": n, "sub": sub, "on": k not in cur} for k, n, sub in cat] if applies else [],
+    })
+
+
+
 async def _prop_is_demo(account_ref, server=""):
     """31 Dec 2026: True = demo, False = real, None = unknown, for a prop-firm / MT5 account (the app used to say 'Demo' for everyone).
     Reads the MT5 account type from the broker once and remembers it."""
@@ -15700,6 +15805,8 @@ def run_korapay_webhook_server():
     webhook_app.router.add_post("/api/nexora/primexbt/disconnect", nexora_app_primexbt_disconnect_handler)
     webhook_app.router.add_post("/api/nexora/primexbt/config", nexora_app_primexbt_config_handler)
     webhook_app.router.add_get("/api/nexora/prop/status", nexora_app_prop_status_handler)
+    webhook_app.router.add_get("/api/nexora/markets", nexora_app_markets_handler)
+    webhook_app.router.add_post("/api/nexora/markets", nexora_app_markets_handler)
     webhook_app.router.add_post("/api/nexora/prop/pay", nexora_app_prop_pay_handler)
     webhook_app.router.add_post("/api/nexora/prop/connect", nexora_app_prop_connect_handler)
     webhook_app.router.add_post("/api/nexora/prop/config", nexora_app_prop_config_handler)
@@ -23799,6 +23906,8 @@ async def _dsc_tick_one_inner(context, account):
         # ---- stop conditions -------------------------------------------
         if account.get("trading_paused"):
             return
+        if await _mkt_is_off(user_id, index_key):
+            return   # 31 Dec 2026: the user switched this market off: no new entries (open trades above are still managed)
         if False:  # no loss-streak pause: keeps trading until you turn it off
             if not st.get("notified"):
                 st["notified"] = True

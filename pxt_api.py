@@ -28,9 +28,12 @@ PXT_SYMBOLS = {
     "BTCUSD": "BTC/USD", "GBPJPY": "GBP/JPY", "EURJPY": "EUR/JPY", "USDJPY": "USD/JPY",
     "GBPUSD": "GBP/USD", "EURUSD": "EUR/USD", "AUDUSD": "AUD/USD", "USDCAD": "USD/CAD",
     "USDCHF": "USD/CHF", "NZDUSD": "NZD/USD",
+    # 31 Dec 2026 (Henry): confirmed on PrimeXBT (market list read from the owner's demo account): US30, USTEC, ETH/USD
+    "US30": "US30", "NAS100": "USTEC", "ETHUSD": "ETH/USD",
 }
 # MT5 lots -> PrimeXBT base units (override with env PXT_CONTRACT_JSON='{"CRUDE":1000}')
-PXT_CONTRACT = {"XAU/USD": 100, "XAU/USD.24": 100, "XAG/USD": 5000, "CRUDE": 1000, "BTC/USD": 1}
+PXT_CONTRACT = {"XAU/USD": 100, "XAU/USD.24": 100, "XAG/USD": 5000, "CRUDE": 1000, "BTC/USD": 1,
+               "US30": 1, "USTEC": 1, "ETH/USD": 1}
 FOREX_CONTRACT = 100000
 
 

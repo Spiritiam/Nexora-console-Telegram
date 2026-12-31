@@ -4068,6 +4068,89 @@ async def run_redopic(context):
             else:
                 print(f"[REDOPIC] postsynth: unknown index {ep}", flush=True)
             return
+        if "m1hbt" in os.environ.get("REDOPIC_MODE", "").split(","):
+            # One-off (31 Dec 2026, Henry): test of a 1-hour manipulation entry for the Aggressive Scalper on US30, US Tech and GBPJPY with real candles.
+            # Entry = close of a completed 1-hour candle that swept the previous candle's high/low and closed back. Exit = the scalper's own rule: stop 100%,
+            # at +110% the stop locks +100%, then trails 50% of the stop behind price; no take profit. 15-minute candles walk the trade (stop checked first in a bar).
+            # One trade at a time per market and 30 minutes wait after a close, like the live scalper. Result goes to the admin only.
+            _out = ["1-hour manipulation entry test (admin only)"]
+            for _pk in ("us30", "nas100", "gbpjpy"):
+                try:
+                    _pip = SC_PAIR_CFG[_pk]["pip"]
+                    _sl = SC_SIGNAL_SL_PIPS[_pk] * _pip
+                    _h1 = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "1h", outputsize=1000, force_fresh=True)
+                    _m15 = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "15min", outputsize=2500, force_fresh=True)
+                    def _norm(cs):
+                        r = []
+                        for x in cs or []:
+                            t = _mlema_ts(x.get("time"))
+                            if t is not None:
+                                r.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+                        r.sort()
+                        return r
+                    H, M = _norm(_h1), _norm(_m15)
+                    print(f"[REDOPIC] m1hbt {_pk}: {len(H)} one-hour and {len(M)} 15-minute candles", flush=True)
+                    if len(H) < 30 or len(M) < 100:
+                        _out.append(f"{_pk}: not enough candles ({len(H)} / {len(M)})")
+                        continue
+                    t0 = M[0][0]
+                    wins = losses = 0
+                    tot_sl = 0.0
+                    busy_until = 0
+                    trades = []
+                    for i in range(1, len(H)):
+                        pv, cu = H[i - 1], H[i]
+                        end = cu[0] + 3600
+                        if end < t0 or end <= busy_until:
+                            continue
+                        side = None
+                        if cu[2] > pv[2] and cu[4] < pv[2]:
+                            side = "SELL"
+                        elif cu[3] < pv[3] and cu[4] > pv[3]:
+                            side = "BUY"
+                        if not side:
+                            continue
+                        sg = 1 if side == "BUY" else -1
+                        entry = cu[4]
+                        stop = entry - sg * _sl
+                        locked = False
+                        res = None
+                        last_t = end
+                        for (mt, mo, mh, ml, mc) in M:
+                            if mt < end:
+                                continue
+                            last_t = mt + 900
+                            adverse = ml if side == "BUY" else mh
+                            favour = mh if side == "BUY" else ml
+                            if (side == "BUY" and adverse <= stop) or (side == "SELL" and adverse >= stop):
+                                res = (stop - entry) * sg / _sl
+                                break
+                            prof = (favour - entry) * sg
+                            if prof >= 1.1 * _sl:
+                                locked = True
+                                stop = (max if side == "BUY" else min)(stop, entry + sg * _sl, favour - sg * 0.5 * _sl)
+                        if res is None:
+                            res = ((M[-1][4] - entry) * sg) / _sl
+                            last_t = M[-1][0] + 900
+                        busy_until = last_t + 1800
+                        trades.append(res)
+                        if res > 0.0001:
+                            wins += 1
+                        elif res < -0.0001:
+                            losses += 1
+                        tot_sl += res
+                    n = len(trades)
+                    days = max(1.0, (M[-1][0] - t0) / 86400)
+                    _out.append(f"{_pk}: {n} trades over about {days:.0f} days ({n / days:.1f} a day) | won {wins}, lost {losses}, flat {n - wins - losses} | result {tot_sl:+.2f} stops = ${tot_sl * 2.5:+.2f} at $2.50 a stop, ${tot_sl * 2.5 / max(n, 1):+.2f} a trade")
+                except Exception as _e:
+                    _out.append(f"{_pk}: failed {type(_e).__name__}: {str(_e)[:80]}")
+            _txt = "\n".join(_out)
+            print("[REDOPIC] m1hbt :: " + _txt.replace("\n", " || "), flush=True)
+            try:
+                await _app_instance.bot.send_message(chat_id=int(ADMIN_USER_ID), text=_txt)
+            except Exception as _e:
+                print(f"[REDOPIC] m1hbt send failed: {type(_e).__name__}", flush=True)
+            return
         if "keypush" in os.environ.get("REDOPIC_MODE", "").split(","):
             # One-off (27 Dec 2026, Henry): phone notification to app users whose Exness key cannot trade. REDOPIC = comma-separated app user ids.
             _t = "Your trade was not placed"

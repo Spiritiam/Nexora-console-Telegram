@@ -349,10 +349,10 @@ for _bk in SC_SIG_PAIRS:
 for _bk in SC_SIG_PAIRS:
     SC_SIG_PAIRS[_bk] = [_p for _p in SC_SIG_PAIRS[_bk] if _p not in SC_NO_NEW_PAIRS]
 # 31 Dec 2026 (Henry): both bots trade exactly these five markets and enter only on the 1-hour manipulation (see _sc_signal_for). Env SC_PAIRS changes the list.
-SC_PAIRS_FINAL = [x.strip() for x in os.getenv("SC_PAIRS", "us30,nas100,usoil,xauusd,ethusd").split(",") if x.strip()]
+SC_PAIRS_FINAL = [x.strip() for x in os.getenv("SC_PAIRS", "us30,nas100,usoil,xauusd,ethusd,aapl,msft,googl,amzn").split(",") if x.strip()]
 for _bk in SC_SIG_PAIRS:
     SC_SIG_PAIRS[_bk] = [_p for _p in SC_PAIRS_FINAL if _p not in SC_NO_NEW_PAIRS]
-SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
+SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100", "aapl", "msft", "googl", "amzn"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
 # Dec 4 (Henry): no daily limit on Account Flip any more (the 3 a day cap only existed because Full Signal Coverage sent several entries). 0 = no limit.
 FLIP_MAX_PER_DAY = int(os.getenv("FLIP_MAX_PER_DAY", "0"))
 # 17 Dec 2026 (Henry): Account Flip takes at most this many new entries per market (US Oil, Bitcoin, GBPJPY, USTEC, US30) per account per UTC day, on top of the
@@ -4109,6 +4109,10 @@ async def run_redopic(context):
                         end = cu[0] + 3600
                         if end < t0 or end <= busy_until:
                             continue
+                        if _pk in STOCK_TICKERS:
+                            _ue = datetime.utcfromtimestamp(end)
+                            if _ue.weekday() >= 5 or not (14 * 60 + 35 <= _ue.hour * 60 + _ue.minute <= 20 * 60 + 55):
+                                continue
                         side = None
                         if cu[2] > pv[2] and cu[4] < pv[2]:
                             side = "SELL"
@@ -4129,7 +4133,10 @@ async def run_redopic(context):
                             adverse = ml if side == "BUY" else mh
                             favour = mh if side == "BUY" else ml
                             if (side == "BUY" and adverse <= stop) or (side == "SELL" and adverse >= stop):
-                                res = (stop - entry) * sg / _sl
+                                _fill = stop
+                                if (side == "BUY" and mo < stop) or (side == "SELL" and mo > stop):
+                                    _fill = mo   # price gapped past the stop: filled at the open
+                                res = (_fill - entry) * sg / _sl
                                 break
                             prof = (favour - entry) * sg
                             if prof >= 1.1 * _sl:
@@ -4146,8 +4153,8 @@ async def run_redopic(context):
                             losses += 1
                         tot_sl += res
                     n = len(trades)
-                    days = max(1.0, (M[-1][0] - t0) / 86400)
-                    _out.append(f"{_pk}: {n} trades, won {wins} lost {losses}, ${tot_sl * 2.5:+.2f} (${tot_sl * 2.5 / max(n, 1):+.2f} a trade), {days:.0f} days")
+                    days = max(1, len({int(x[0] // 86400) for x in M if datetime.utcfromtimestamp(x[0]).weekday() < 5 or _pk not in STOCK_TICKERS}))
+                    _out.append(f"{_pk}: {n} trades, won {wins} lost {losses}, ${tot_sl * 2.5:+.2f} (${tot_sl * 2.5 / max(n, 1):+.2f} a trade), {days} days of candles ({len(M)} 15-min, {len(H)} 1-hour)")
                 except Exception as _e:
                     _out.append(f"{_pk}: failed {type(_e).__name__}: {str(_e)[:80]}")
             _txt = "\n".join(_out)
@@ -8287,7 +8294,7 @@ async def _ema5_pick_deriv(origin_key):
 # gold 100 ($10), oil 50 ($0.50), BTC 50 (~$496). Silver is no longer traded by these bots.
 # Aggressive Scalper / Account Flip stops (halved from 100 gold / 50 others).
 # Nov 25: Aggressive Scalper gold stop cut from 50 to 25 pips ($2.50 on 0.01 lot) like BTC and oil.
-SC_SIGNAL_SL_PIPS = {"xauusd": 30, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 25, "us30": 50, "nas100": 50, "ethusd": 25}   # us30 / nas100: 50 pips (1 pip = 1 index point), 11 Dec 2026
+SC_SIGNAL_SL_PIPS = {"xauusd": 30, "xauusd247": 50, "btcusd": 25, "usoil": 25, "xagusd": 25, "gbpjpy": 25, "us30": 50, "nas100": 50, "ethusd": 25, "aapl": 25, "msft": 25, "googl": 25, "amzn": 25}   # us30 / nas100: 50 pips (1 pip = 1 index point), 11 Dec 2026
 # Account Flip only: wider stops (gold 50, oil 30, BTC 30). The Aggressive Scalper keeps SC_SIGNAL_SL_PIPS.
 FLIP_SIGNAL_SL_PIPS = dict(SC_SIGNAL_SL_PIPS, xauusd=30, xauusd247=50, btcusd=50, usoil=25, ethusd=25, eurjpy=30, usdjpy=30, gbpjpy=50)   # 17 Dec 2026 (Henry): GBPJPY 50 pips for Account Flip too
 # Lowest custom stop (in these bots' own pips) a user may set on Aggressive Scalper / Account Flip.
@@ -8351,6 +8358,11 @@ SC_PAIR_CFG = {
     "eurjpy": {"pip": 0.01,  "max_spread_pips": 10},
     "usdjpy": {"pip": 0.01,  "max_spread_pips": 8},
     "us30":   {"pip": 1.0,   "max_spread_pips": 10},
+    # 31 Dec 2026 (Henry): four US shares. 1 pip = 0.10 dollar, so the 25 pip base stop = $2.50 on the smallest lot (0.01 lot = 1 share).
+    "aapl":   {"pip": 0.1,   "max_spread_pips": 12},
+    "msft":   {"pip": 0.1,   "max_spread_pips": 12},
+    "googl":  {"pip": 0.1,   "max_spread_pips": 12},
+    "amzn":   {"pip": 0.1,   "max_spread_pips": 12},
     "nas100": {"pip": 1.0,   "max_spread_pips": 10},
 }
 _SC = {"subs": [], "subs_at": 0.0, "st": {}, "q": {}, "tick_n": 0}
@@ -9139,7 +9151,7 @@ async def _sc_m4x_row_4h(account, pair_key):
 
 # 31 Dec 2026 (Henry): Aggressive Scalper also enters on a 1-hour manipulation on US30 and US Tech (test on real candles: +$18 and +$8 over 16 days). Env SC_M1H_PAIRS
 # (comma separated, empty = off) changes the markets. Same rule as the 4-hour one: a completed 1-hour candle swept the previous candle's high/low and closed back.
-SC_M1H_PAIRS = {x.strip() for x in os.getenv("SC_M1H_PAIRS", "us30,nas100,usoil,xauusd,ethusd").split(",") if x.strip()}
+SC_M1H_PAIRS = {x.strip() for x in os.getenv("SC_M1H_PAIRS", "us30,nas100,usoil,xauusd,ethusd,aapl,msft,googl,amzn").split(",") if x.strip()}
 SC_M1H_MAX_AGE_S = float(os.getenv("SC_M1H_MAX_AGE_MIN", "30")) * 60
 _SC_M1H_SLOT = {}
 _SC_M1H_LAST = {}
@@ -9173,6 +9185,10 @@ async def _sc_m1h_row(account, pair_key):
     """Entry row from a 1-hour manipulation on the newest completed hour (Aggressive Scalper and Account Flip), or None."""
     if pair_key not in SC_M1H_PAIRS or account.get("bot_choice") not in ("aggressive_scalper", "flip_sr") or pair_key not in SC_PAIR_CFG:
         return None
+    if pair_key in STOCK_TICKERS:
+        _u = datetime.utcnow()
+        if _u.weekday() >= 5 or not (14 * 60 + 35 <= _u.hour * 60 + _u.minute <= 20 * 60 + 55):
+            return None   # US shares trade 14:30-21:00 UTC (winter), Monday to Friday only
     uid = str(account["user_id"])
     k = (uid, pair_key)
     now = time.time()

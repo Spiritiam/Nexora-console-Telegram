@@ -14819,6 +14819,40 @@ def _napp_prop_settings(row):
     return st
 
 
+async def _prop_is_demo(account_ref, server=""):
+    """31 Dec 2026: True = demo, False = real, None = unknown, for a prop-firm / MT5 account (the app used to say 'Demo' for everyone).
+    Reads the MT5 account type from the broker once and remembers it."""
+    try:
+        if not account_ref:
+            return None
+        _saved = await asyncio.to_thread(_napp_state_get, f"exkind_{account_ref}")
+        if _saved in ("real", "demo"):
+            return _saved == "demo"
+        val = None
+        connection = await get_client_mt5_connection(account_ref)
+        if connection is not None:
+            info = await asyncio.wait_for(connection.get_account_information(), timeout=15)
+            if isinstance(info, dict):
+                t = " ".join(str(info.get(k, "")) for k in ("type", "tradeMode", "accountType", "account_type", "mode")).lower()
+                print(f"[PROP KIND] {account_ref} type-fields='{t.strip()[:60]}' keys={sorted(info.keys())[:40]}", flush=True)
+                if "demo" in t or "contest" in t or "trial" in t:
+                    val = True
+                elif "real" in t:
+                    val = False
+        if val is None:
+            sv = str(server or "").lower()
+            if "demo" in sv or "trial" in sv or "contest" in sv:
+                val = True
+            elif "real" in sv and "demo" not in sv:
+                val = False
+        if val is not None:
+            await asyncio.to_thread(_napp_state_set, f"exkind_{account_ref}", "demo" if val else "real")
+        return val
+    except Exception as e:
+        print(f"[PROP KIND] lookup failed for {account_ref}: {type(e).__name__}", flush=True)
+        return None
+
+
 async def nexora_app_prop_status_handler(request):
     synth, err = await _napp_deriv_auth(request, limit_per_min=40, allow_killed=True)
     if err:
@@ -14858,6 +14892,7 @@ async def nexora_app_prop_status_handler(request):
             "name": row.get("account_name") if row else None,
             "balance": balance,
             "reachable": reachable,
+            "demo": (await _prop_is_demo(row.get("metaapi_account_id"), row.get("server"))) if (connected and active_sub) else None,
         },
         "connect": {"state": job.get("state"), "message": job.get("message")},
         "settings": _napp_prop_settings(row),

@@ -286,14 +286,14 @@ MT5_AUTOTRADE_BOTS_VISIBLE = {
 # 28 Dec 2026 (Henry): plain-words guide to the bots, shown before a user chooses (Telegram menus; the app shows the same words from its server config).
 AUTO_BOTS_GUIDE_HTML = (
     "📡 <b>Full Signal Coverage</b> — <b>more trades, more risk</b>\n"
-    "Trades every SpiritFX signal, including the ones people request. Gold, Bitcoin, US Oil, GBP/JPY, Ethereum, US30, USTEC and the main currency pairs (not silver). "
+    "Trades every SpiritFX signal on every market we cover: Gold, Bitcoin, US Oil, GBP/JPY, Ethereum, US30, USTEC and the main currency pairs (not silver). "
     "More trades means more risk on a small account. Stop loss and take profit come with each signal "
     "(Gold: stop 100 pips, TP1 150, TP2 300) and you can change them.\n\n"
     "📻 <b>SpiritFX Signals Only</b> — <b>fewer trades</b>\n"
     "Trades only the signals posted in the SpiritFX channels: mostly Gold, Bitcoin, US Oil and GBP/JPY. "
     "Same stop loss and take profit as each signal, and you can change them.\n\n"
     "🎯 <b>Pick a Bot</b> — <b>Aggressive Scalper</b> or <b>Account Flip</b>\n"
-    "Tap it to read how each one works, its markets, stop loss and risk. You cannot pick a market: each bot trades all of its own markets."
+    "Tap it to read how each one works, its markets, stop loss and risk. After you pick one, you can switch its markets on or off."
 )
 # Which pairs each visible bot may trade (first = shown first).
 MT5_BOT_PAIRS = {

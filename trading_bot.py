@@ -13432,6 +13432,7 @@ async def _napp_exness_status_build(synth):
     job = _napp_exness_jobs.get(synth) or {"state": "idle", "message": ""}
 
     balance, reachable = None, None
+    _bal_age = None
     if connected and active_sub:
         _ref = row["metaapi_account_id"]
         _hit = _NAPP_EX_BAL_CACHE.get(_ref)
@@ -13450,6 +13451,7 @@ async def _napp_exness_status_build(synth):
         if _hit and (time.time() - _hit[1]) < 30:
             # Asked again within 30s: reuse it, so app refreshes don't eat Exness's request limit.
             balance, reachable = _hit[0], True
+            _bal_age = int(time.time() - _hit[1])
         else:
             try:
                 balance = await _napp_run_on_main(get_client_mt5_balance(_ref), 25)
@@ -13459,6 +13461,7 @@ async def _napp_exness_status_build(synth):
             if balance is not None:
                 _NAPP_EX_BAL_CACHE[_ref] = (balance, time.time())
                 reachable = True
+                _bal_age = 0
                 try:
                     if (not _hit) or abs(float(_hit[0]) - float(balance)) > 1e-9 or (time.time() - _hit[1]) > 600:
                         await asyncio.to_thread(_napp_state_set, _dbkey, f"{float(balance)}|{time.time()}")
@@ -13467,6 +13470,7 @@ async def _napp_exness_status_build(synth):
             elif _hit and (time.time() - _hit[1]) < 7 * 86400:
                 # Exness said "slow down" (rate limit) or didn't answer: show the last balance we saw.
                 balance, reachable = _hit[0], True
+                _bal_age = int(time.time() - _hit[1])   # old value shown because Exness did not answer: the app can say how old it is
             else:
                 reachable = False
 
@@ -13496,6 +13500,7 @@ async def _napp_exness_status_build(synth):
             "server": row.get("server") if row else None,
             "name": row.get("account_name") if row else None,
             "balance": balance,
+            "balance_age_s": _bal_age,
             "reachable": reachable,
             "demo": (await asyncio.to_thread(_exness_is_demo_sync, row["metaapi_account_id"])) if (connected and active_sub) else None,
         },

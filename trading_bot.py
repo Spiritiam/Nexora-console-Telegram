@@ -10646,7 +10646,8 @@ def render_deriv_oauth_page(heading, message, kind="info", emoji=None, app=False
     <div class="bar"></div>
     <h1>{heading}</h1>
     <p>{message}</p>
-    <a class="btn" href="{back_url}">{back_label}</a>
+    <a class="btn" id="backbtn" href="{back_url}">{back_label}</a>
+    <p id="iosnote" style="display:none;margin-top:18px;font-size:16px;">Tap <b>SpiritFX Academy</b> at the very top left of your screen to go back to the app.</p>
   </div>
   <script>
     // Auto-redirect on the success page specifically, after a short
@@ -10654,7 +10655,14 @@ def render_deriv_oauth_page(heading, message, kind="info", emoji=None, app=False
     // vanishing instantly - the button above still covers every case
     // where a browser blocks the auto-redirect (Safari sometimes
     // does), so nobody gets stuck either way.
-    {"setTimeout(function(){ window.location.href = '" + back_url + "'; }, 1800);" if kind == "success" else ""}
+    // iPhone/iPad: the app has no link address registered there, so the jump only showed a pop-up and an error. Show the plain way back instead.
+    var isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var isApp = {"true" if app else "false"};
+    if (isIOS && isApp) {{
+      document.getElementById('backbtn').style.display = 'none';
+      document.getElementById('iosnote').style.display = 'block';
+    }}
+    {"if (!(isIOS && isApp)) { setTimeout(function(){ window.location.href = '" + back_url + "'; }, 1800); }" if kind == "success" else ""}
   </script>
 </body>
 </html>"""

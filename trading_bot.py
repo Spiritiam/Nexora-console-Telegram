@@ -9771,6 +9771,7 @@ async def _sc_tick_one(context, account):
                     volume = _ml[pair_key]  # 31 Dec 2026: the lot the user chose for this market (Account Flip's added trades follow the first trade)
             except Exception:
                 pass
+        volume = round(max(float(volume), MKT_MIN_LOT.get(pair_key, 0.0)), 2)
         order_id = await place_client_mt5_trade(
             acct_id, resolved, direction, volume, sl, _tp_order, trade_comment=f"NexoraSC-{int(now)}")
         if not order_id:
@@ -12502,6 +12503,8 @@ async def nexora_app_choice_handler(request):
                 return _napp_json({"error": "bad_choice", "message": "Could not save. Try again."}, 400)
             if not _applies:
                 return _napp_json({"error": "bad_request", "message": "Lot sizes per market work on Aggressive Scalper and Account Flip only."}, 400)
+            if _lv < MKT_MIN_LOT.get(_mk, 0.0):
+                return _napp_json({"error": "bad_choice", "message": f"The lowest lot for this market is {_lot_txt(MKT_MIN_LOT[_mk])}."}, 400)
             _MKTLOT_CACHE.pop(str(_uid), None)
             _cur = dict(await asyncio.to_thread(_mktlot_sync, _uid))
             _cur[_mk] = _lv
@@ -12568,7 +12571,7 @@ async def nexora_app_choice_handler(request):
             _base = float((_row or {}).get("lot_size") or 0.01)
             _mine = await asyncio.to_thread(_mktlot_sync, _uid)
             for _k, _n, _s in _mkt_catalog(_plat):
-                out[f"mktlot_{_plat}_{_k}"] = _lot_txt(_mine.get(_k, _base))
+                out[f"mktlot_{_plat}_{_k}"] = _lot_txt(max(_mine.get(_k, _base), MKT_MIN_LOT.get(_k, 0.0)))
         except Exception:
             pass
     try:
@@ -14950,6 +14953,8 @@ def _mkt_off_sync(uid):
     return off
 
 
+# 31 Dec 2026 (Henry): lowest lot per market; a lot can never go below it (US30 and US Tech 0.05, Ethereum 0.1).
+MKT_MIN_LOT = {"us30": 0.05, "nas100": 0.05, "ethusd": 0.1}
 _MKTLOT_CACHE = {}
 
 
@@ -39595,12 +39600,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _opts = ["0.01", "0.02", "0.05", "0.10", "0.20", "0.50", "1.00"]
             _base = float((_acct or {}).get("lot_size") or 0.01)
             _mine = await asyncio.to_thread(_mktlot_sync, uid)
+            _mine = {k: max(v, MKT_MIN_LOT.get(k, 0.0)) for k, v in _mine.items()}
             _word, _fmt, _pre = "lot", (lambda v: _lot_txt(v)), ""
         _lot_ok = kind == "dv" or (_acct or {}).get("risk_mode") != "percent"
         if parts[0] == "mkl" and len(parts) > 2 and parts[2] in keys and _lot_ok:
             _nm = next((n for k, n, _s in cat if k == parts[2]), parts[2])
-            _r = [[InlineKeyboardButton(f"{_pre}{o}" if kind == "dv" else o, callback_data=f"mks:{kind}:{parts[2]}:{o}")] for o in _opts]
-            _r.append([InlineKeyboardButton(f"Use my normal {_word} ({_fmt(_base)})", callback_data=f"mks:{kind}:{parts[2]}:0")])
+            _r = [[InlineKeyboardButton(f"{_pre}{o}" if kind == "dv" else o, callback_data=f"mks:{kind}:{parts[2]}:{o}")] for o in _opts
+                  if kind == "dv" or float(o) >= MKT_MIN_LOT.get(parts[2], 0.0)]
+            _r.append([InlineKeyboardButton(f"Use my normal {_word} ({_fmt(max(_base, MKT_MIN_LOT.get(parts[2], 0.0)) if kind != 'dv' else _base)})", callback_data=f"mks:{kind}:{parts[2]}:0")])
             _r.append([InlineKeyboardButton("⬅️ Back", callback_data=f"mkt:{kind}")])
             try:
                 await query.message.edit_text(f"🧩 <b>{_nm}: {_word} size</b>\n\nPick the {_word} the bot uses for each new trade on {_nm}.",
@@ -39619,7 +39626,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif kind == "dv":
                 if any(t["stake"] == _v for t in STAKE_TIERS):
                     _cur[parts[2]] = _v
-            elif NAPP_EXNESS_LOT_MIN <= _v <= NAPP_EXNESS_LOT_MAX:
+            elif max(NAPP_EXNESS_LOT_MIN, MKT_MIN_LOT.get(parts[2], 0.0)) <= _v <= NAPP_EXNESS_LOT_MAX:
                 _cur[parts[2]] = round(_v, 2)
             if kind == "dv":
                 await asyncio.to_thread(_napp_state_set, f"mktstake_{uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
@@ -39632,7 +39639,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for k, n, _s in cat:
             _row = [InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")]
             if _lot_ok:
-                _row.append(InlineKeyboardButton(f"{_word.title()} {_fmt(_mine.get(k, _base))}", callback_data=f"mkl:{kind}:{k}"))
+                _row.append(InlineKeyboardButton(f"{_word.title()} {_fmt(_mine.get(k, _base) if kind == 'dv' else max(_mine.get(k, _base), MKT_MIN_LOT.get(k, 0.0)))}", callback_data=f"mkl:{kind}:{k}"))
             rows.append(_row)
         rows.insert(0, [InlineKeyboardButton("🌐 All markets", callback_data=f"mkt_all:{kind}")])
         rows.append([InlineKeyboardButton("⬅️ Back", callback_data=("derivauto_menu" if kind == "dv" else "mt5auto_dashboard"))])

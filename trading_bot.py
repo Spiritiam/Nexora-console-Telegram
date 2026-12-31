@@ -4072,6 +4072,9 @@ async def run_redopic(context):
             else:
                 print(f"[REDOPIC] postsynth: unknown index {ep}", flush=True)
             return
+        if "m1hrep" in os.environ.get("REDOPIC_MODE", "").split(","):
+            await run_m1h_daily_report(context)      # one-off: send today's report now
+            return
         if "pxtsyms" in os.environ.get("REDOPIC_MODE", "").split(","):
             # One-off (31 Dec 2026, Henry), admin only, read-only: which of US30 / US Tech / Ethereum / indices PrimeXBT offers (owner demo account D1426267; the next mode then continues).
             def _syms():
@@ -43913,6 +43916,46 @@ def _sb_get_all_sync(path_and_query):
         offset += 1000
 
 
+M1H_REPORT_SINCE = os.getenv("M1H_REPORT_SINCE", "2026-12-31T17:35:00+00:00")
+_M1H_NAMES = {"US30": "US30", "USTEC": "US Tech", "USOIL": "US Oil", "XAUUSD": "Gold", "ETHUSD": "Ethereum"}
+
+
+async def run_m1h_daily_report(context):
+    """31 Dec 2026 (Henry): every day, to the admin only, how the 1-hour manipulation entry is doing on US30, US Tech, US Oil, Gold and Ethereum
+    (Aggressive Scalper and Account Flip) since it went live: trades, won, lost and money, for his own account and for all USD accounts."""
+    try:
+        if not ADMIN_USER_ID:
+            return
+        since = M1H_REPORT_SINCE.replace("+", "%2B")
+        syms = ",".join(_M1H_NAMES)
+        rows = await asyncio.to_thread(
+            _sb_get_all_sync,
+            f"trade_ledger?bot_choice=in.(aggressive_scalper,flip_sr)&symbol=in.({syms})&opened_at=gte.{since}&select=user_id,symbol,status,pnl,ccy,opened_at")
+
+        def _sec(title, rs):
+            done = [r for r in rs if str(r.get("status")) == "CLOSED" and r.get("pnl") is not None]
+            lines = [title]
+            for sy, nm in _M1H_NAMES.items():
+                d = [r for r in done if r["symbol"] == sy]
+                o = sum(1 for r in rs if r["symbol"] == sy and str(r.get("status")) == "OPEN")
+                if d or o:
+                    w = sum(1 for r in d if float(r["pnl"]) > 0)
+                    lines.append(f"{nm}: {len(d)} trades, won {w}, lost {len(d) - w}, money {sum(float(r['pnl']) for r in d):+.2f}" + (f" ({o} still open)" if o else ""))
+            if len(lines) == 1:
+                lines.append("No trades yet.")
+            else:
+                w = sum(1 for r in done if float(r["pnl"]) > 0)
+                lines.append(f"Total: {len(done)} trades, won {w}, lost {len(done) - w}, money {sum(float(r['pnl']) for r in done):+.2f}")
+            return "\n".join(lines)
+
+        mine = [r for r in rows if str(r.get("user_id")) == "9000000000025"]
+        usd = [r for r in rows if str(r.get("ccy") or "USD").upper() == "USD"]
+        txt = "1-hour manipulation entry, daily result\n(Aggressive Scalper and Account Flip, since 31 Dec 18:35 your time)\n\n" + _sec("Your account:", mine) + "\n\n" + _sec("All USD accounts:", usd)
+        await context.bot.send_message(chat_id=int(ADMIN_USER_ID), text=txt)
+    except Exception as e:
+        print(f"[M1H REPORT] failed: {type(e).__name__}: {str(e)[:120]}", flush=True)
+
+
 async def run_exness_link_report(bot, admin_chat_id):
     """ONE-TIME, READ-ONLY report: every connected Exness Auto-Trade account,
     checked for (1) verified email on file and (2) the email and trading
@@ -48238,6 +48281,13 @@ def main():
         time=parse_time("09:00"),
         name="check_milestone_progress",
         job_kwargs={"misfire_grace_time": 300}
+    )
+
+    job_queue.run_daily(
+        run_m1h_daily_report,
+        time=parse_time("20:00"),
+        name="m1h_daily_report",
+        job_kwargs={"misfire_grace_time": 600}
     )
 
     # Inner Circle Key Point card - Mon/Tue/Thu/Fri at 10:00 UTC (11:00

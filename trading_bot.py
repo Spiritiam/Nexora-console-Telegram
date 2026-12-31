@@ -349,7 +349,7 @@ for _bk in SC_SIG_PAIRS:
 for _bk in SC_SIG_PAIRS:
     SC_SIG_PAIRS[_bk] = [_p for _p in SC_SIG_PAIRS[_bk] if _p not in SC_NO_NEW_PAIRS]
 # 31 Dec 2026 (Henry): both bots trade exactly these five markets and enter only on the 1-hour manipulation (see _sc_signal_for). Env SC_PAIRS changes the list.
-SC_PAIRS_FINAL = [x.strip() for x in os.getenv("SC_PAIRS", "us30,nas100,usoil,xauusd,ethusd,aapl,msft,googl,amzn").split(",") if x.strip()]
+SC_PAIRS_FINAL = [x.strip() for x in os.getenv("SC_PAIRS", "us30,nas100,usoil,xauusd,ethusd").split(",") if x.strip()]
 for _bk in SC_SIG_PAIRS:
     SC_SIG_PAIRS[_bk] = [_p for _p in SC_PAIRS_FINAL if _p not in SC_NO_NEW_PAIRS]
 SC_EXTRA_PAIRS = ["gbpjpy", "ethusd", "eurjpy", "usdjpy", "us30", "nas100", "aapl", "msft", "googl", "amzn"]          # watched/managed by the scalper besides SC_AUTO_PAIRS
@@ -9151,7 +9151,7 @@ async def _sc_m4x_row_4h(account, pair_key):
 
 # 31 Dec 2026 (Henry): Aggressive Scalper also enters on a 1-hour manipulation on US30 and US Tech (test on real candles: +$18 and +$8 over 16 days). Env SC_M1H_PAIRS
 # (comma separated, empty = off) changes the markets. Same rule as the 4-hour one: a completed 1-hour candle swept the previous candle's high/low and closed back.
-SC_M1H_PAIRS = {x.strip() for x in os.getenv("SC_M1H_PAIRS", "us30,nas100,usoil,xauusd,ethusd,aapl,msft,googl,amzn").split(",") if x.strip()}
+SC_M1H_PAIRS = {x.strip() for x in os.getenv("SC_M1H_PAIRS", "us30,nas100,usoil,xauusd,ethusd").split(",") if x.strip()}
 SC_M1H_MAX_AGE_S = float(os.getenv("SC_M1H_MAX_AGE_MIN", "30")) * 60
 _SC_M1H_SLOT = {}
 _SC_M1H_LAST = {}

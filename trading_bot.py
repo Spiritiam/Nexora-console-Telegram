@@ -9764,6 +9764,13 @@ async def _sc_tick_one(context, account):
         if account.get("risk_mode") == "percent":
             account["_live_balance"] = await get_client_mt5_balance(acct_id)
         volume = compute_lot_size(account, fill, sl, pair_key)
+        if account.get("risk_mode") != "percent":
+            try:
+                _ml = await asyncio.to_thread(_mktlot_sync, user_id)
+                if pair_key in _ml:
+                    volume = _ml[pair_key]  # 31 Dec 2026: the lot the user chose for this market (Account Flip's added trades follow the first trade)
+            except Exception:
+                pass
         order_id = await place_client_mt5_trade(
             acct_id, resolved, direction, volume, sl, _tp_order, trade_comment=f"NexoraSC-{int(now)}")
         if not order_id:
@@ -12462,6 +12469,26 @@ async def nexora_app_choice_handler(request):
         val = str((body or {}).get("value", ""))[:80]
         # 31 Dec 2026: market switches built on the server (key mkt_<platform>_<market>, value on/off); they live in the
         # same store the bot reads, not in app_user_choices.
+        _ml = re.match(r"^mktlot_(exness|primexbt|prop)_([a-z0-9]+)$", key)
+        if _ml:
+            _plat, _mk = _ml.group(1), _ml.group(2)
+            try:
+                _lv = round(float(val), 2)
+            except Exception:
+                _lv = None
+            if _lv is None or not (NAPP_EXNESS_LOT_MIN <= _lv <= NAPP_EXNESS_LOT_MAX):
+                return _napp_json({"error": "bad_choice", "message": f"Lot size must be between {NAPP_EXNESS_LOT_MIN:g} and {NAPP_EXNESS_LOT_MAX:g}."}, 400)
+            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
+            if _uid is None or _mk not in [m[0] for m in _mkt_catalog(_plat)]:
+                return _napp_json({"error": "bad_choice", "message": "Could not save. Try again."}, 400)
+            if not _applies:
+                return _napp_json({"error": "bad_request", "message": "Lot sizes per market work on Aggressive Scalper and Account Flip only."}, 400)
+            _MKTLOT_CACHE.pop(str(_uid), None)
+            _cur = dict(await asyncio.to_thread(_mktlot_sync, _uid))
+            _cur[_mk] = _lv
+            await asyncio.to_thread(_napp_state_set, f"mktlot_{_uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+            _MKTLOT_CACHE.pop(str(_uid), None)
+            return _napp_json({"choices": {key: _lot_txt(_lv)}})
         _mm = re.match(r"^mkt_(exness|primexbt|prop|deriv)_([a-z0-9]+)$", key)
         if _mm:
             _plat, _mk = _mm.group(1), _mm.group(2)
@@ -12510,6 +12537,19 @@ async def nexora_app_choice_handler(request):
             _off = await asyncio.to_thread(_mkt_off_sync, _uid)
             for _k, _n, _s in _mkt_catalog(_plat):
                 out[f"mkt_{_plat}_{_k}"] = "off" if _k in _off else "on"
+        except Exception:
+            pass
+    # 31 Dec 2026: lot size per market (Forex): the user's own pick, else their normal lot, so the box shows what the bot will use.
+    for _plat in ("exness", "primexbt", "prop"):
+        try:
+            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
+            if _uid is None or not _applies:
+                continue
+            _row, _ok = await asyncio.to_thread(_napp_exness_row_sync, str(_uid))
+            _base = float((_row or {}).get("lot_size") or 0.01)
+            _mine = await asyncio.to_thread(_mktlot_sync, _uid)
+            for _k, _n, _s in _mkt_catalog(_plat):
+                out[f"mktlot_{_plat}_{_k}"] = _lot_txt(_mine.get(_k, _base))
         except Exception:
             pass
     return _napp_json({"choices": out})
@@ -14879,6 +14919,33 @@ def _mkt_off_sync(uid):
     off = {x for x in str(v or "").split(",") if x}
     _MKT_CACHE[uid] = (time.time(), off)
     return off
+
+
+_MKTLOT_CACHE = {}
+
+
+def _mktlot_sync(uid):
+    """31 Dec 2026 (Henry): the lot size a user chose per market (Forex, fixed-lot users). {market_key: lot}. Cached 20 s."""
+    uid = str(uid)
+    hit = _MKTLOT_CACHE.get(uid)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    out = {}
+    try:
+        for part in str(_napp_state_get(f"mktlot_{uid}") or "").split(","):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                f = float(v)
+                if k and NAPP_EXNESS_LOT_MIN <= f <= NAPP_EXNESS_LOT_MAX:
+                    out[k] = round(f, 2)
+    except Exception:
+        pass
+    _MKTLOT_CACHE[uid] = (time.time(), out)
+    return out
+
+
+def _lot_txt(x):
+    return f"{float(x):.2f}".rstrip("0").rstrip(".")
 
 
 async def _mkt_is_off(uid, key):

@@ -223,7 +223,7 @@ MT5_AUTOTRADE_BOTS = {
             "strategy_williams_r", "strategy_heikin_ashi_trend",
         ],
         "timeframe": "1min",
-        "description": "Fast, short trades on US Oil, GBP/JPY, USTEC and US30 only. Stop loss: US Oil and GBP/JPY 25 pips, USTEC and US30 50 points. No take profit: once a trade is in profit by a little more than its stop loss, the stop moves up to lock that profit, then follows the price. You can change the stop loss (not below 20 pips).",
+        "description": "Fast, short trades on US30, US Tech, US Oil, Gold and Ethereum only. Each trade has a stop loss and no fixed take profit: once a trade is in profit, the stop moves up to lock that profit, then follows the price. You can change the stop loss (not below 20 pips).",
     },
     "flip_fast": {
         "label": "⚡ Account Flip (Fast)",
@@ -260,7 +260,7 @@ MT5_AUTOTRADE_BOTS = {
         "label": "🚀 Account Flip",
         "strategy_functions": [],
         "timeframe": "1h",
-        "description": "Higher risk. US Oil, Bitcoin, GBP/JPY, USTEC and US30. Stop loss 50 pips (50 points on USTEC and US30), take profit at 3 times the stop loss, and a trailing stop that locks in profit. When a trade is winning it adds up to 4 more trades, so a sudden turn can cost more. At most 2 new trades per market per day. You can change the stop loss (not below 20 pips).",
+        "description": "Higher risk. US30, US Tech, US Oil, Gold and Ethereum. Each trade has a stop loss and a trailing stop that locks in profit. When a trade is winning it adds up to 4 more trades, so a sudden turn can cost more. At most 2 new trades per market per day. You can change the stop loss (not below 20 pips).",
     },
     "conservative_structure": {
         "label": "🏛️ Conservative Structure",

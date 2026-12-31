@@ -11708,7 +11708,8 @@ async def _napp_deriv_auth(request, limit_per_min=20, allow_killed=False, bucket
     if limit_per_min is not None:   # None = no counting at all (unlinking)
         hk = f"{bucket or request.path}:{user_key}"   # each endpoint has its own counter, so status calls on one card never block another card or Connect
         hits = [t for t in _napp_deriv_hits.get(hk, []) if now - t < 60]
-        if len(hits) >= limit_per_min:
+        _lim = limit_per_min * 5 if limit_per_min >= 15 else limit_per_min   # 31 Dec 2026: screens that load several things at once were blocked; sign-in and connect forms (10 or less) stay strict
+        if len(hits) >= _lim:
             return None, _napp_json({"error": "slow_down", "message": "Too many requests. Wait a minute."}, 429)
         hits.append(now)
         if len(_napp_deriv_hits) > 5000:

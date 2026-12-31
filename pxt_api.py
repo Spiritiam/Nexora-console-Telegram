@@ -35,6 +35,8 @@ PXT_SYMBOLS = {
 PXT_CONTRACT = {"XAU/USD": 100, "XAU/USD.24": 100, "XAG/USD": 5000, "CRUDE": 1000, "BTC/USD": 1,
                "US30": 1, "USTEC": 1, "ETH/USD": 1}
 FOREX_CONTRACT = 100000
+# 31 Dec 2026 (Henry): same smallest trade size as Exness on these markets (Exness's own minimum): US30 / US Tech 0.05, Ethereum 0.1. Smaller account lots are raised to this; bigger ones are kept.
+PXT_MIN_LOTS = {"US30": 0.05, "USTEC": 0.05, "ETH/USD": 0.1}
 
 
 def trading_enabled():
@@ -115,6 +117,7 @@ class PXTBroker:
         step = Decimal(str(c.get("qtyStep") or c.get("minQty") or "0.01"))
         if step <= 0:
             step = vmin
+        lots = max(float(lots), PXT_MIN_LOTS.get(symbol, 0.0))
         v = Decimal(str(lots)) * Decimal(str(_contract(symbol)))
         v = max(vmin, min(vmax, v))
         n = ((v - vmin) / step).to_integral_value(rounding=ROUND_DOWN)

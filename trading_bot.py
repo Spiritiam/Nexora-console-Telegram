@@ -15076,10 +15076,52 @@ async def nexora_app_markets_handler(request):
         await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", ",".join(off))
         _MKT_CACHE.pop(str(uid), None)
     cur = await asyncio.to_thread(_mkt_off_sync, uid)
-    return _napp_json({
-        "applies": applies,
-        "markets": [{"key": k, "name": n, "sub": sub, "on": k not in cur} for k, n, sub in cat] if applies else [],
-    })
+    # 31 Dec 2026: lot size per market (Forex, fixed-lot users) / stake per market (Deriv).
+    unit, base, mine, stake_opts = "", 0.0, {}, []
+    if applies and platform == "deriv":
+        unit = "stake"
+        stake_opts = [f"{t['stake']:g}" for t in STAKE_TIERS]
+        _drow = await asyncio.to_thread(get_deriv_account, str(uid))
+        base = float((_drow or {}).get("deriv_bot_stake") or 5)
+        if request.method == "POST" and isinstance(body.get("stakes"), dict):
+            _cur = dict(await asyncio.to_thread(_mktstake_sync, uid))
+            for _k, _v in body["stakes"].items():
+                try:
+                    _f = float(_v)
+                except Exception:
+                    continue
+                if _k in keys and any(t["stake"] == _f for t in STAKE_TIERS):
+                    _cur[_k] = _f
+            await asyncio.to_thread(_napp_state_set, f"mktstake_{uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+            _MKTSTAKE_CACHE.pop(str(uid), None)
+        mine = await asyncio.to_thread(_mktstake_sync, uid)
+    elif applies:
+        _row, _ok = await asyncio.to_thread(_napp_exness_row_sync, str(uid))
+        if (_row or {}).get("risk_mode") != "percent":
+            unit = "lot"
+            base = float((_row or {}).get("lot_size") or 0.01)
+            if request.method == "POST" and isinstance(body.get("lots"), dict):
+                _cur = dict(await asyncio.to_thread(_mktlot_sync, uid))
+                for _k, _v in body["lots"].items():
+                    try:
+                        _f = round(float(_v), 2)
+                    except Exception:
+                        continue
+                    if _k in keys and max(NAPP_EXNESS_LOT_MIN, MKT_MIN_LOT.get(_k, 0.0)) <= _f <= NAPP_EXNESS_LOT_MAX:
+                        _cur[_k] = _f
+                await asyncio.to_thread(_napp_state_set, f"mktlot_{uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+                _MKTLOT_CACHE.pop(str(uid), None)
+            mine = await asyncio.to_thread(_mktlot_sync, uid)
+    rows = []
+    for k, n, sub in (cat if applies else []):
+        m = {"key": k, "name": n, "sub": sub, "on": k not in cur}
+        if unit == "lot":
+            m["min_lot"] = MKT_MIN_LOT.get(k, NAPP_EXNESS_LOT_MIN)
+            m["lot"] = round(max(mine.get(k, base), m["min_lot"]), 2)
+        elif unit == "stake":
+            m["stake"] = mine.get(k, base)
+        rows.append(m)
+    return _napp_json({"applies": applies, "unit": unit, "stake_options": stake_opts, "markets": rows})
 
 
 

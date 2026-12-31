@@ -12469,6 +12469,25 @@ async def nexora_app_choice_handler(request):
         val = str((body or {}).get("value", ""))[:80]
         # 31 Dec 2026: market switches built on the server (key mkt_<platform>_<market>, value on/off); they live in the
         # same store the bot reads, not in app_user_choices.
+        _msk = re.match(r"^mktstake_deriv_([a-z0-9]+)$", key)
+        if _msk:
+            _mk = _msk.group(1)
+            _tier = None
+            try:
+                _tier = next((t for t in STAKE_TIERS if t["stake"] == float(val)), None)
+            except Exception:
+                pass
+            _uid, _applies = await asyncio.to_thread(_mkt_target, "deriv", synth)
+            if _tier is None or _uid is None or _mk not in [m[0] for m in MKT_DERIV]:
+                return _napp_json({"error": "bad_choice", "message": "That option is not available."}, 400)
+            if not _applies:
+                return _napp_json({"error": "bad_request", "message": "A stake per market works on Aggressive Scalper and Account Flip only."}, 400)
+            _MKTSTAKE_CACHE.pop(str(_uid), None)
+            _cur = dict(await asyncio.to_thread(_mktstake_sync, _uid))
+            _cur[_mk] = float(_tier["stake"])
+            await asyncio.to_thread(_napp_state_set, f"mktstake_{_uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+            _MKTSTAKE_CACHE.pop(str(_uid), None)
+            return _napp_json({"choices": {key: f"{_tier['stake']:g}"}})
         _ml = re.match(r"^mktlot_(exness|primexbt|prop)_([a-z0-9]+)$", key)
         if _ml:
             _plat, _mk = _ml.group(1), _ml.group(2)
@@ -12552,6 +12571,16 @@ async def nexora_app_choice_handler(request):
                 out[f"mktlot_{_plat}_{_k}"] = _lot_txt(_mine.get(_k, _base))
         except Exception:
             pass
+    try:
+        _uid, _applies = await asyncio.to_thread(_mkt_target, "deriv", synth)
+        if _uid is not None and _applies:
+            _drow = await asyncio.to_thread(get_deriv_account, str(_uid))
+            _dbase = float((_drow or {}).get("deriv_bot_stake") or 5)
+            _dmine = await asyncio.to_thread(_mktstake_sync, _uid)
+            for _k, _n, _s in MKT_DERIV:
+                out[f"mktstake_deriv_{_k}"] = f"{_dmine.get(_k, _dbase):g}"
+    except Exception:
+        pass
     return _napp_json({"choices": out})
 
 
@@ -14941,6 +14970,29 @@ def _mktlot_sync(uid):
     except Exception:
         pass
     _MKTLOT_CACHE[uid] = (time.time(), out)
+    return out
+
+
+_MKTSTAKE_CACHE = {}
+
+
+def _mktstake_sync(uid):
+    """31 Dec 2026 (Henry): the Deriv stake a user chose per market. {market_key: stake}. Cached 20 s."""
+    uid = str(uid)
+    hit = _MKTSTAKE_CACHE.get(uid)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    out = {}
+    try:
+        for part in str(_napp_state_get(f"mktstake_{uid}") or "").split(","):
+            if ":" in part:
+                k, v = part.split(":", 1)
+                f = float(v)
+                if k and any(t["stake"] == f for t in STAKE_TIERS):
+                    out[k] = f
+    except Exception:
+        pass
+    _MKTSTAKE_CACHE[uid] = (time.time(), out)
     return out
 
 
@@ -23889,6 +23941,13 @@ async def _dsc_tick_one_inner(context, account):
         stake = float(account["deriv_bot_stake"])
         risk = float(account["deriv_bot_risk"]) if account.get("deriv_bot_risk") else float(DEFAULT_RISK)
         mult = config["default_multiplier"]
+        try:
+            _ms = (await asyncio.to_thread(_mktstake_sync, user_id)).get(index_key)  # 31 Dec 2026: the stake the user chose for this market
+            _mt = next((t for t in STAKE_TIERS if _ms and t["stake"] == _ms), None)
+            if _mt:
+                stake, risk = float(_mt["stake"]), float(_mt["risk"])
+        except Exception:
+            pass
         now = time.time()
         today = datetime.utcnow().strftime("%Y-%m-%d")
         st = _DSC["st"].setdefault(key, {"phase": "arm", "day": today, "losses": 0})
@@ -39502,7 +39561,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
         return
 
-    if data.startswith("mkt:") or data.startswith("mkt_t:") or data.startswith("mkt_all:"):
+    if data.startswith("mkt:") or data.startswith("mkt_t:") or data.startswith("mkt_all:") or data.startswith("mkl:") or data.startswith("mks:"):
         # 31 Dec 2026 (Henry): per-market switches for Aggressive Scalper / Account Flip (Forex "fx" and Deriv "dv").
         parts = data.split(":")
         kind = parts[1] if len(parts) > 1 else "fx"
@@ -39525,13 +39584,63 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             off = set()
             await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", "")
             _MKT_CACHE.pop(uid, None)
-        rows = [[InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")] for k, n, _s in cat]
+        # 31 Dec 2026 (Henry): a lot size (Exness) or stake (Deriv) per market.
+        _acct = await asyncio.to_thread(get_deriv_account if kind == "dv" else get_mt5_autotrade_account, uid)
+        if kind == "dv":
+            _opts = [f"{t['stake']:g}" for t in STAKE_TIERS]
+            _base = float((_acct or {}).get("deriv_bot_stake") or 5)
+            _mine = await asyncio.to_thread(_mktstake_sync, uid)
+            _word, _fmt, _pre = "stake", (lambda v: f"${v:g}"), "$"
+        else:
+            _opts = ["0.01", "0.02", "0.05", "0.10", "0.20", "0.50", "1.00"]
+            _base = float((_acct or {}).get("lot_size") or 0.01)
+            _mine = await asyncio.to_thread(_mktlot_sync, uid)
+            _word, _fmt, _pre = "lot", (lambda v: _lot_txt(v)), ""
+        _lot_ok = kind == "dv" or (_acct or {}).get("risk_mode") != "percent"
+        if parts[0] == "mkl" and len(parts) > 2 and parts[2] in keys and _lot_ok:
+            _nm = next((n for k, n, _s in cat if k == parts[2]), parts[2])
+            _r = [[InlineKeyboardButton(f"{_pre}{o}" if kind == "dv" else o, callback_data=f"mks:{kind}:{parts[2]}:{o}")] for o in _opts]
+            _r.append([InlineKeyboardButton(f"Use my normal {_word} ({_fmt(_base)})", callback_data=f"mks:{kind}:{parts[2]}:0")])
+            _r.append([InlineKeyboardButton("⬅️ Back", callback_data=f"mkt:{kind}")])
+            try:
+                await query.message.edit_text(f"🧩 <b>{_nm}: {_word} size</b>\n\nPick the {_word} the bot uses for each new trade on {_nm}.",
+                                              parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(_r))
+            except Exception:
+                pass
+            return
+        if parts[0] == "mks" and len(parts) > 3 and parts[2] in keys and _lot_ok:
+            try:
+                _v = float(parts[3])
+            except Exception:
+                _v = 0.0
+            _cur = dict(_mine)
+            if _v <= 0:
+                _cur.pop(parts[2], None)
+            elif kind == "dv":
+                if any(t["stake"] == _v for t in STAKE_TIERS):
+                    _cur[parts[2]] = _v
+            elif NAPP_EXNESS_LOT_MIN <= _v <= NAPP_EXNESS_LOT_MAX:
+                _cur[parts[2]] = round(_v, 2)
+            if kind == "dv":
+                await asyncio.to_thread(_napp_state_set, f"mktstake_{uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+                _MKTSTAKE_CACHE.pop(uid, None)
+            else:
+                await asyncio.to_thread(_napp_state_set, f"mktlot_{uid}", ",".join(f"{k}:{v:g}" for k, v in _cur.items()))
+                _MKTLOT_CACHE.pop(uid, None)
+            _mine = _cur
+        rows = []
+        for k, n, _s in cat:
+            _row = [InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")]
+            if _lot_ok:
+                _row.append(InlineKeyboardButton(f"{_word.title()} {_fmt(_mine.get(k, _base))}", callback_data=f"mkl:{kind}:{k}"))
+            rows.append(_row)
         rows.insert(0, [InlineKeyboardButton("🌐 All markets", callback_data=f"mkt_all:{kind}")])
         rows.append([InlineKeyboardButton("⬅️ Back", callback_data=("derivauto_menu" if kind == "dv" else "mt5auto_dashboard"))])
         try:
             await query.message.edit_text(
                 f"🧩 <b>Choose your markets</b>\n\n{len(keys) - len(off)} of {len(keys)} markets on. Tap a market to switch it on or off.\n"
-                "A market you switch off gets no new trades. Trades already open are still looked after until they close. Fewer markets means fewer trades." + note,
+                "A market you switch off gets no new trades. Trades already open are still looked after until they close. Fewer markets means fewer trades."
+                + ("\nTap the " + _word + " next to a market to choose how big its trades are." if _lot_ok else "\nYou trade on risk %, so your risk % is used on every market.") + note,
                 parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
         except Exception:
             pass

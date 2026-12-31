@@ -4074,10 +4074,12 @@ async def run_redopic(context):
             # at +110% the stop locks +100%, then trails 50% of the stop behind price; no take profit. 15-minute candles walk the trade (stop checked first in a bar).
             # One trade at a time per market and 30 minutes wait after a close, like the live scalper. Result goes to the admin only.
             _out = ["1-hour manipulation entry test (admin only)"]
-            for _pk in ("us30", "nas100", "gbpjpy"):
+            for _pk in ([x.strip() for x in ep.split(",") if x.strip() in PAIR_CONFIG] or ["us30", "nas100", "gbpjpy"]):
                 try:
-                    _pip = SC_PAIR_CFG[_pk]["pip"]
-                    _sl = SC_SIGNAL_SL_PIPS[_pk] * _pip
+                    if _pk in SC_PAIR_CFG and _pk in SC_SIGNAL_SL_PIPS:
+                        _sl = SC_SIGNAL_SL_PIPS[_pk] * SC_PAIR_CFG[_pk]["pip"]
+                    else:
+                        _sl = float(PAIR_CONFIG[_pk]["pip_size"]) * float(get_sl_tp_multipliers(_pk)[0])
                     _h1 = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "1h", outputsize=1000, force_fresh=True)
                     _m15 = await asyncio.to_thread(get_cached_candles, _pk, PAIR_CONFIG[_pk], "15min", outputsize=2500, force_fresh=True)
                     def _norm(cs):
@@ -4141,7 +4143,7 @@ async def run_redopic(context):
                         tot_sl += res
                     n = len(trades)
                     days = max(1.0, (M[-1][0] - t0) / 86400)
-                    _out.append(f"{_pk}: {n} trades over about {days:.0f} days ({n / days:.1f} a day) | won {wins}, lost {losses}, flat {n - wins - losses} | result {tot_sl:+.2f} stops = ${tot_sl * 2.5:+.2f} at $2.50 a stop, ${tot_sl * 2.5 / max(n, 1):+.2f} a trade")
+                    _out.append(f"{_pk}: {n} trades, won {wins} lost {losses}, ${tot_sl * 2.5:+.2f} (${tot_sl * 2.5 / max(n, 1):+.2f} a trade), {days:.0f} days")
                 except Exception as _e:
                     _out.append(f"{_pk}: failed {type(_e).__name__}: {str(_e)[:80]}")
             _txt = "\n".join(_out)
@@ -9095,7 +9097,7 @@ def _h4_dir_t(h4, now, lookback=500, sessions=True):
         return None
 
 
-async def _sc_m4x_row(account, pair_key):
+async def _sc_m4x_row_4h(account, pair_key):
     """Entry row from the standalone 4-hour manipulation, looked at once per 30 minutes per account and market, or None."""
     uid = str(account["user_id"])
     k = (uid, pair_key)
@@ -9129,6 +9131,76 @@ async def _sc_m4x_row(account, pair_key):
         print(f"[SC M4X] {pair_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
     _SC_M4X_SLOT[k] = (slot, row)
     return row
+
+
+# 31 Dec 2026 (Henry): Aggressive Scalper also enters on a 1-hour manipulation on US30 and US Tech (test on real candles: +$18 and +$8 over 16 days). Env SC_M1H_PAIRS
+# (comma separated, empty = off) changes the markets. Same rule as the 4-hour one: a completed 1-hour candle swept the previous candle's high/low and closed back.
+SC_M1H_PAIRS = {x.strip() for x in os.getenv("SC_M1H_PAIRS", "us30,nas100").split(",") if x.strip()}
+SC_M1H_MAX_AGE_S = float(os.getenv("SC_M1H_MAX_AGE_MIN", "30")) * 60
+_SC_M1H_SLOT = {}
+_SC_M1H_LAST = {}
+
+
+def _h1_dir_t(h1, now, lookback=60):
+    """Latest completed 1-hour manipulation: (direction, candle open time, close, extreme) or None. Any hour of the day."""
+    try:
+        cs = []
+        for x in h1 or []:
+            t = _mlema_ts(x.get("time"))
+            if t is not None and t + 3600 <= now + 1:
+                cs.append((t, float(x["open"]), float(x["high"]), float(x["low"]), float(x["close"])))
+        cs.sort()
+        for i in range(len(cs) - 1, max(len(cs) - 1 - lookback, 0), -1):
+            t, o, h, l, c = cs[i]
+            if t - cs[i - 1][0] > 3600 + 60:
+                continue
+            ph, pl = cs[i - 1][2], cs[i - 1][3]
+            if h > ph and c < ph:
+                return "SELL", t, c, h
+            if l < pl and c > pl:
+                return "BUY", t, c, l
+            break   # only the newest completed candle counts
+        return None
+    except Exception:
+        return None
+
+
+async def _sc_m1h_row(account, pair_key):
+    """Entry row from a 1-hour manipulation on the newest completed hour, Aggressive Scalper only, or None."""
+    if pair_key not in SC_M1H_PAIRS or account.get("bot_choice") != "aggressive_scalper" or pair_key not in SC_PAIR_CFG:
+        return None
+    uid = str(account["user_id"])
+    k = (uid, pair_key)
+    now = time.time()
+    slot = int(now // 300)
+    sv = _SC_M1H_SLOT.get(k)
+    if sv and sv[0] == slot:
+        return sv[1]
+    row = None
+    try:
+        h1 = await asyncio.to_thread(get_cached_candles, pair_key, PAIR_CONFIG[pair_key], "1h", outputsize=6, max_age=240)
+        d = _h1_dir_t(h1, now)
+        if d and now - (d[1] + 3600) <= SC_M1H_MAX_AGE_S:
+            if k not in _SC_M1H_LAST:
+                _v = await asyncio.to_thread(_napp_state_get, f"m1h_{uid}_{pair_key}")
+                try:
+                    _SC_M1H_LAST[k] = float(_v) if _v else 0.0
+                except Exception:
+                    _SC_M1H_LAST[k] = 0.0
+            if _SC_M1H_LAST[k] < d[1]:
+                dist = FLIP_SIGNAL_SL_PIPS.get(pair_key, 25) * SC_PAIR_CFG[pair_key]["pip"]
+                sgn = 1 if d[0] == "BUY" else -1
+                row = {"id": f"m4x-{pair_key}-h1-{int(d[1])}", "direction": d[0], "entry_price": d[2], "stop_loss": d[2] - sgn * dist,
+                       "take_profit": d[2] + sgn * 2 * dist, "tp1": d[2] + sgn * dist, "source": "m4x", "_t": d[1], "_h1": True}
+    except Exception as e:
+        print(f"[SC M1H] {pair_key} lookup failed: {type(e).__name__}: {str(e)[:80]}", flush=True)
+    _SC_M1H_SLOT[k] = (slot, row)
+    return row
+
+
+async def _sc_m4x_row(account, pair_key):
+    """4-hour manipulation entry row, else (US30 / US Tech, Aggressive Scalper) a 1-hour manipulation row, else None."""
+    return (await _sc_m4x_row_4h(account, pair_key)) or (await _sc_m1h_row(account, pair_key))
 
 
 async def _sc_signal_for(account, pair_key, peek=False):
@@ -9568,7 +9640,11 @@ async def _sc_tick_one(context, account):
         st.update({"phase": "open", "pids": [str(order_id)], "dir": direction, "trailed": False,
                    "strat": (_p or {}).get("name") or ("signal" if _srow else ("ema5" if ml_used else "other")), "opened_ts": now,
                    "tp2": _tp_order})
-        if _srow and str(_srow.get("id", "")).startswith("m4x-"):
+        if _srow and _srow.get("_h1"):
+            _SC_M1H_LAST[(user_id, pair_key)] = float(_srow["_t"])
+            await asyncio.to_thread(_napp_state_set, f"m1h_{user_id}_{pair_key}", int(_srow["_t"]))
+            print(f"[SC] 1-hour manipulation entry {pair_key} {direction} for {user_id} ({account['bot_choice']}) on the 1-hour candle opened {datetime.utcfromtimestamp(_srow['_t']).strftime('%d %b %H:%M')} UTC", flush=True)
+        elif _srow and str(_srow.get("id", "")).startswith("m4x-"):
             _SC_M4X_LAST[(user_id, pair_key)] = float(_srow["_t"])
             await asyncio.to_thread(_napp_state_set, f"m4x_{user_id}_{pair_key}", int(_srow["_t"]))
             print(f"[SC] 4-hour manipulation entry {pair_key} {direction} for {user_id} ({account['bot_choice']}) on the 4-hour candle opened {datetime.utcfromtimestamp(_srow['_t']).strftime('%d %b %H:%M')} UTC", flush=True)

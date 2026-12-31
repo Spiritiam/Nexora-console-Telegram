@@ -286,14 +286,15 @@ MT5_AUTOTRADE_BOTS_VISIBLE = {
 # 28 Dec 2026 (Henry): plain-words guide to the bots, shown before a user chooses (Telegram menus; the app shows the same words from its server config).
 AUTO_BOTS_GUIDE_HTML = (
     "📡 <b>Full Signal Coverage</b> — <b>more trades, more risk</b>\n"
-    "Trades every SpiritFX signal on every market we cover: Gold, Bitcoin, US Oil, GBP/JPY, Ethereum, US30, USTEC and the main currency pairs (not silver). "
+    "Trades every SpiritFX signal on the markets you leave switched on (all are on to start): Gold, Bitcoin, US Oil, GBP/JPY, Ethereum, US30, USTEC and the main currency pairs (not silver). "
+    "You can switch markets off and set a lot size for each. "
     "More trades means more risk on a small account. Stop loss and take profit come with each signal "
     "(Gold: stop 100 pips, TP1 150, TP2 300) and you can change them.\n\n"
     "📻 <b>SpiritFX Signals Only</b> — <b>fewer trades</b>\n"
     "Trades only the signals posted in the SpiritFX channels: mostly Gold, Bitcoin, US Oil and GBP/JPY. "
-    "Same stop loss and take profit as each signal, and you can change them.\n\n"
+    "Same stop loss and take profit as each signal, and you can change them. You can set a lot size for each market.\n\n"
     "🎯 <b>Pick a Bot</b> — <b>Aggressive Scalper</b> or <b>Account Flip</b>\n"
-    "Tap it to read how each one works, its markets, stop loss and risk. After you pick one, you can switch its markets on or off."
+    "Tap it to read how each one works, its markets, stop loss and risk. After you pick one, you can switch its markets on or off and set a lot size for each."
 )
 # Which pairs each visible bot may trade (first = shown first).
 MT5_BOT_PAIRS = {
@@ -10017,6 +10018,10 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
             if account.get("bot_choice") in ("follow_channel", "copy_channel") and str(pair_name).upper() in NO_AUTO_TRADE_PAIRS:
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # 15 Dec 2026 (Henry): neither Full Signal Coverage nor SpiritFX Signals Only trades this pair (signal still posts / can be requested)
+            _mk = _mkt_key_of_pair(pair_key)
+            if account.get("bot_choice") == "follow_channel" and _mk in MKT_FSC_KEYS and await _mkt_is_off(user_id, _mk):
+                MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
+                continue  # 31 Dec 2026 (Henry): this user switched this market off for Full Signal Coverage (SpiritFX Signals Only has no switches)
             if account.get("bot_choice") == "follow_channel" and await asyncio.to_thread(_sc_account_cooloff_left_sync, user_id, pair_name):
                 MT5_AUTOTRADE_COPIED_SIGNALS.add(copy_key)
                 continue  # Full Signal Coverage: this account had 2+ stop losses in a row on this pair
@@ -10057,6 +10062,14 @@ async def run_mt5_autotrade_follow_channel_scan(context: ContextTypes.DEFAULT_TY
                 account["_live_balance"] = balance
 
             volume = compute_lot_size(account, entry_price, acct_sl, pair_key)
+            if account.get("risk_mode") != "percent":
+                try:
+                    _ml = await asyncio.to_thread(_mktlot_sync, user_id)
+                    if _mk in _ml:
+                        volume = _ml[_mk]  # 31 Dec 2026 (Henry): the lot this user chose for this market (Full Signal Coverage and SpiritFX Signals Only)
+                except Exception:
+                    pass
+            volume = round(max(float(volume), MKT_MIN_LOT.get(_mk, 0.0)), 2)  # lowest lot per market (US30 / US Tech 0.05, Ethereum 0.1)
 
             # Risk-% accounts: the smallest lot (0.01) can already risk far more than the
             # chosen % when the signal's stop is wide and the balance is small. Don't open it.
@@ -12498,11 +12511,11 @@ async def nexora_app_choice_handler(request):
                 _lv = None
             if _lv is None or not (NAPP_EXNESS_LOT_MIN <= _lv <= NAPP_EXNESS_LOT_MAX):
                 return _napp_json({"error": "bad_choice", "message": f"Lot size must be between {NAPP_EXNESS_LOT_MIN:g} and {NAPP_EXNESS_LOT_MAX:g}."}, 400)
-            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
-            if _uid is None or _mk not in [m[0] for m in _mkt_catalog(_plat)]:
+            _uid, _kind = await asyncio.to_thread(_mkt_target_k, _plat, synth)
+            if _uid is None or _mk not in [m[0] for m in _mkt_catalog(_plat, _kind)]:
                 return _napp_json({"error": "bad_choice", "message": "Could not save. Try again."}, 400)
-            if not _applies:
-                return _napp_json({"error": "bad_request", "message": "Lot sizes per market work on Aggressive Scalper and Account Flip only."}, 400)
+            if _kind is None:
+                return _napp_json({"error": "bad_request", "message": "Pick a bot first, then you can set a lot size for each market."}, 400)
             if _lv < MKT_MIN_LOT.get(_mk, 0.0):
                 return _napp_json({"error": "bad_choice", "message": f"The lowest lot for this market is {_lot_txt(MKT_MIN_LOT[_mk])}."}, 400)
             _MKTLOT_CACHE.pop(str(_uid), None)
@@ -12516,12 +12529,14 @@ async def nexora_app_choice_handler(request):
             _plat, _mk = _mm.group(1), _mm.group(2)
             if val not in ("on", "off"):
                 return _napp_json({"error": "bad_choice", "message": "That option is not available."}, 400)
-            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
-            _keys = [m[0] for m in _mkt_catalog(_plat)]
+            _uid, _kind = await asyncio.to_thread(_mkt_target_k, _plat, synth)
+            _keys = [m[0] for m in _mkt_catalog(_plat, _kind)]
             if _uid is None or _mk not in _keys:
                 return _napp_json({"error": "bad_choice", "message": "Could not save. Try again."}, 400)
-            if not _applies:
-                return _napp_json({"error": "bad_request", "message": "Markets can be chosen on Aggressive Scalper and Account Flip only."}, 400)
+            if _kind == "sig":
+                return _napp_json({"error": "bad_request", "message": "SpiritFX Signals Only trades the signals as they are posted, so its markets cannot be switched off. You can set a lot size for each market."}, 400)
+            if _kind is None:
+                return _napp_json({"error": "bad_request", "message": "Pick a bot first, then you can switch markets on or off."}, 400)
             _MKT_CACHE.pop(str(_uid), None)
             _off = set(await asyncio.to_thread(_mkt_off_sync, _uid))
             if val == "off":
@@ -12530,7 +12545,7 @@ async def nexora_app_choice_handler(request):
                 _off.add(_mk)
             else:
                 _off.discard(_mk)
-            await asyncio.to_thread(_napp_state_set, f"mkts_{_uid}", ",".join(k for k in _keys if k in _off))
+            await asyncio.to_thread(_mkt_save_off, _uid, _off, _keys)
             _MKT_CACHE.pop(str(_uid), None)
             return _napp_json({"choices": {key: val}})
         defs = await _napp_choice_defs()
@@ -12553,24 +12568,24 @@ async def nexora_app_choice_handler(request):
     # 31 Dec 2026: show the real market switches (what the bot uses) for this user's connected platforms.
     for _plat in ("exness", "primexbt", "prop", "deriv"):
         try:
-            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
-            if _uid is None or not _applies:
+            _uid, _kind = await asyncio.to_thread(_mkt_target_k, _plat, synth)
+            if _uid is None or _kind is None or _kind == "sig":
                 continue
             _off = await asyncio.to_thread(_mkt_off_sync, _uid)
-            for _k, _n, _s in _mkt_catalog(_plat):
+            for _k, _n, _s in _mkt_catalog(_plat, _kind):
                 out[f"mkt_{_plat}_{_k}"] = "off" if _k in _off else "on"
         except Exception:
             pass
     # 31 Dec 2026: lot size per market (Forex): the user's own pick, else their normal lot, so the box shows what the bot will use.
     for _plat in ("exness", "primexbt", "prop"):
         try:
-            _uid, _applies = await asyncio.to_thread(_mkt_target, _plat, synth)
-            if _uid is None or not _applies:
+            _uid, _kind = await asyncio.to_thread(_mkt_target_k, _plat, synth)
+            if _uid is None or _kind is None:
                 continue
             _row, _ok = await asyncio.to_thread(_napp_exness_row_sync, str(_uid))
             _base = float((_row or {}).get("lot_size") or 0.01)
             _mine = await asyncio.to_thread(_mktlot_sync, _uid)
-            for _k, _n, _s in _mkt_catalog(_plat):
+            for _k, _n, _s in _mkt_catalog(_plat, _kind):
                 out[f"mktlot_{_plat}_{_k}"] = _lot_txt(max(_mine.get(_k, _base), MKT_MIN_LOT.get(_k, 0.0)))
         except Exception:
             pass
@@ -15015,12 +15030,53 @@ async def _mkt_is_off(uid, key):
         return False
 
 
-def _mkt_catalog(platform):
-    return MKT_DERIV if platform == "deriv" else [m for m in MKT_FOREX if m[0] in SC_PAIRS_FINAL]
+# 31 Dec 2026 (Henry): Full Signal Coverage gets market switches + a lot per market; SpiritFX Signals Only gets a lot per market only.
+# These are the markets Full Signal Coverage trades (not silver; stocks and 24/7 Gold are not in the list: 24/7 Gold follows the Gold row).
+MKT_FSC = [("xauusd", "Gold", "XAUUSD"), ("btcusd", "Bitcoin", "BTCUSD"), ("usoil", "US Oil", "USOIL"), ("gbpjpy", "GBP/JPY", ""),
+           ("ethusd", "Ethereum", "ETHUSD"), ("us30", "US30", "Wall Street"), ("nas100", "US Tech", "USTEC"),
+           ("eurusd", "EUR/USD", ""), ("gbpusd", "GBP/USD", ""), ("usdjpy", "USD/JPY", ""), ("audusd", "AUD/USD", ""),
+           ("usdcad", "USD/CAD", ""), ("eurjpy", "EUR/JPY", ""), ("usdchf", "USD/CHF", ""), ("nzdusd", "NZD/USD", "")]
+MKT_FSC_KEYS = {m[0] for m in MKT_FSC}
+
+
+def _mkt_key_of_pair(pair_key):
+    return "xauusd" if pair_key == "xauusd247" else pair_key
+
+
+def _mkt_bot_kind(bot_choice):
+    """'scalper' (Aggressive Scalper / Account Flip), 'fsc' (Full Signal Coverage), 'sig' (SpiritFX Signals Only) or None."""
+    if bot_choice in ("aggressive_scalper", "flip_sr"):
+        return "scalper"
+    if bot_choice == "follow_channel":
+        return "fsc"
+    if bot_choice == "copy_channel":
+        return "sig"
+    return None
+
+
+def _mkt_catalog(platform, kind=None):
+    if platform == "deriv":
+        return MKT_DERIV
+    if kind in ("fsc", "sig"):
+        return MKT_FSC
+    return [m for m in MKT_FOREX if m[0] in SC_PAIRS_FINAL]
+
+
+def _mkt_save_off(uid, off, keys):
+    """Save the switched-off list; keeps switched-off markets that are not in this bot's list (another bot's) as they were."""
+    off = set(off)
+    ordered = [k for k in off if k not in keys] + [k for k in keys if k in off]
+    _napp_state_set(f"mkts_{uid}", ",".join(ordered))
 
 
 def _mkt_target(platform, synth):
     """(user id the settings are stored under, bot applies?) for the platform, or (None, False)."""
+    uid, kind = _mkt_target_k(platform, synth)
+    return uid, kind is not None
+
+
+def _mkt_target_k(platform, synth):
+    """(user id the settings are stored under, bot kind) for the platform. kind: see _mkt_bot_kind; None = nothing to set; uid None = could not load."""
     if platform == "exness":
         row, ok = _napp_exness_row_sync(str(synth))
         uid = str(synth)
@@ -15039,12 +15095,12 @@ def _mkt_target(platform, synth):
             ok = isinstance(r, list)
         except Exception:
             row, ok = None, False
-        return (uid if ok else None), bool(row and row.get("deriv_bot_choice") in ("aggressive", "flip_sr"))
+        return (uid if ok else None), ("scalper" if (row and row.get("deriv_bot_choice") in ("aggressive", "flip_sr")) else None)
     else:
-        return None, False
+        return None, None
     if not ok:
-        return None, False
-    return uid, bool(row and row.get("bot_choice") in ("aggressive_scalper", "flip_sr"))
+        return None, None
+    return uid, _mkt_bot_kind((row or {}).get("bot_choice"))
 
 
 async def nexora_app_markets_handler(request):
@@ -15059,23 +15115,26 @@ async def nexora_app_markets_handler(request):
     platform = str(body.get("platform") or request.query.get("platform") or "")
     if platform not in ("exness", "primexbt", "prop", "deriv"):
         return _napp_json({"error": "bad_request", "message": "Unknown platform."}, 400)
-    uid, applies = await asyncio.to_thread(_mkt_target, platform, synth)
+    uid, kind = await asyncio.to_thread(_mkt_target_k, platform, synth)
     if uid is None:
         return _napp_json({"error": "server", "message": "Could not load your markets. Try again."}, 503)
-    cat = _mkt_catalog(platform)
+    applies = kind is not None
+    switchable = kind in ("scalper", "fsc")  # SpiritFX Signals Only: lot size only, no switches
+    cat = _mkt_catalog(platform, kind)
     keys = [m[0] for m in cat]
     if request.method == "POST":
         if not applies:
-            return _napp_json({"error": "bad_request", "message": "Markets can be chosen for Aggressive Scalper and Account Flip only."}, 400)
-        off = body.get("off")
-        if not isinstance(off, list):
-            return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
-        off = [k for k in keys if k in {str(x) for x in off}]
-        if len(off) >= len(keys):
-            return _napp_json({"error": "bad_request", "message": "Keep at least one market on. To stop trading, switch Auto-Trade off."}, 400)
-        await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", ",".join(off))
-        _MKT_CACHE.pop(str(uid), None)
-    cur = await asyncio.to_thread(_mkt_off_sync, uid)
+            return _napp_json({"error": "bad_request", "message": "Pick a bot first, then you can choose its markets."}, 400)
+        if switchable:
+            off = body.get("off")
+            if not isinstance(off, list):
+                return _napp_json({"error": "bad_request", "message": "Could not read that."}, 400)
+            off = [k for k in keys if k in {str(x) for x in off}]
+            if len(off) >= len(keys):
+                return _napp_json({"error": "bad_request", "message": "Keep at least one market on. To stop trading, switch Auto-Trade off."}, 400)
+            await asyncio.to_thread(_mkt_save_off, uid, off, keys)
+            _MKT_CACHE.pop(str(uid), None)
+    cur = await asyncio.to_thread(_mkt_off_sync, uid) if switchable else set()
     # 31 Dec 2026: lot size per market (Forex, fixed-lot users) / stake per market (Deriv).
     unit, base, mine, stake_opts = "", 0.0, {}, []
     if applies and platform == "deriv":
@@ -15113,7 +15172,7 @@ async def nexora_app_markets_handler(request):
                 _MKTLOT_CACHE.pop(str(uid), None)
             mine = await asyncio.to_thread(_mktlot_sync, uid)
     rows = []
-    for k, n, sub in (cat if applies else []):
+    for k, n, sub in (cat if (applies and (switchable or unit)) else []):
         m = {"key": k, "name": n, "sub": sub, "on": k not in cur}
         if unit == "lot":
             m["min_lot"] = MKT_MIN_LOT.get(k, NAPP_EXNESS_LOT_MIN)
@@ -15121,7 +15180,7 @@ async def nexora_app_markets_handler(request):
         elif unit == "stake":
             m["stake"] = mine.get(k, base)
         rows.append(m)
-    return _napp_json({"applies": applies, "unit": unit, "stake_options": stake_opts, "markets": rows})
+    return _napp_json({"applies": applies, "kind": kind or "", "switchable": switchable, "unit": unit, "stake_options": stake_opts, "markets": rows})
 
 
 
@@ -39191,7 +39250,8 @@ async def build_exness_autotrade_dashboard(user_id, account, expiry, now):
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton("⚙️ Change lot size / risk %", callback_data="mt5settings_change")],
         [InlineKeyboardButton("🔄 Switch bot / signal mode", callback_data="mt5switch_menu")],
-        *([[InlineKeyboardButton("🧩 Choose markets", callback_data="mkt:fx")]] if account.get("bot_choice") in ("aggressive_scalper", "flip_sr") else []),
+        *([[InlineKeyboardButton("🧩 Choose markets", callback_data="mkt:fx")]] if account.get("bot_choice") in ("aggressive_scalper", "flip_sr", "follow_channel") else []),
+        *([[InlineKeyboardButton("🧩 Lot size per market", callback_data="mkt:fx")]] if account.get("bot_choice") == "copy_channel" else []),
         [toggle_button],
         [InlineKeyboardButton("🔌 Unlink my Exness account", callback_data="exunlink_ask")],
     ])
@@ -39613,26 +39673,29 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = data.split(":")
         kind = parts[1] if len(parts) > 1 else "fx"
         uid = str(query.from_user.id)
-        cat = _mkt_catalog("deriv" if kind == "dv" else "exness")
+        # 31 Dec 2026 (Henry): Aggressive Scalper / Account Flip and Full Signal Coverage get switches + a lot per market; SpiritFX Signals Only a lot per market only.
+        _acct = await asyncio.to_thread(get_deriv_account if kind == "dv" else get_mt5_autotrade_account, uid)
+        _bk = "scalper" if kind == "dv" else _mkt_bot_kind((_acct or {}).get("bot_choice"))
+        _switch = _bk != "sig"
+        cat = _mkt_catalog("deriv" if kind == "dv" else "exness", _bk)
         keys = [m[0] for m in cat]
         _MKT_CACHE.pop(uid, None)
         off = set(await asyncio.to_thread(_mkt_off_sync, uid))
         note = ""
-        if parts[0] == "mkt_t" and len(parts) > 2 and parts[2] in keys:
+        if parts[0] == "mkt_t" and len(parts) > 2 and parts[2] in keys and _switch:
             if parts[2] in off:
                 off.discard(parts[2])
-            elif len(keys) - len(off) > 1:
+            elif len(keys) - len([k for k in keys if k in off]) > 1:
                 off.add(parts[2])
             else:
                 note = "\n\n⚠️ Keep at least one market on. To stop trading, turn the bot off."
-            await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", ",".join(k for k in keys if k in off))
+            await asyncio.to_thread(_mkt_save_off, uid, off, keys)
             _MKT_CACHE.pop(uid, None)
-        elif parts[0] == "mkt_all":
+        elif parts[0] == "mkt_all" and _switch:
             off = set()
             await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", "")
             _MKT_CACHE.pop(uid, None)
         # 31 Dec 2026 (Henry): a lot size (Exness) or stake (Deriv) per market.
-        _acct = await asyncio.to_thread(get_deriv_account if kind == "dv" else get_mt5_autotrade_account, uid)
         if kind == "dv":
             _opts = [f"{t['stake']:g}" for t in STAKE_TIERS]
             _base = float((_acct or {}).get("deriv_bot_stake") or 5)
@@ -39679,18 +39742,27 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             _mine = _cur
         rows = []
         for k, n, _s in cat:
-            _row = [InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")]
-            if _lot_ok:
-                _row.append(InlineKeyboardButton(f"{_word.title()} {_fmt(_mine.get(k, _base) if kind == 'dv' else max(_mine.get(k, _base), MKT_MIN_LOT.get(k, 0.0)))}", callback_data=f"mkl:{kind}:{k}"))
-            rows.append(_row)
-        rows.insert(0, [InlineKeyboardButton("🌐 All markets", callback_data=f"mkt_all:{kind}")])
+            _lv_txt = f"{_word.title()} {_fmt(_mine.get(k, _base) if kind == 'dv' else max(_mine.get(k, _base), MKT_MIN_LOT.get(k, 0.0)))}"
+            if _switch:
+                _row = [InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")]
+                if _lot_ok:
+                    _row.append(InlineKeyboardButton(_lv_txt, callback_data=f"mkl:{kind}:{k}"))
+                rows.append(_row)
+            elif _lot_ok:
+                rows.append([InlineKeyboardButton(f"{n}: {_lv_txt}", callback_data=f"mkl:{kind}:{k}")])
+        if _switch:
+            rows.insert(0, [InlineKeyboardButton("🌐 All markets", callback_data=f"mkt_all:{kind}")])
         rows.append([InlineKeyboardButton("⬅️ Back", callback_data=("derivauto_menu" if kind == "dv" else "mt5auto_dashboard"))])
+        _n_on = len([k for k in keys if k not in off])
+        if _switch:
+            _txt = (f"🧩 <b>Choose your markets</b>\n\n{_n_on} of {len(keys)} markets on. Tap a market to switch it on or off.\n"
+                    "A market you switch off gets no new trades. Trades already open are still looked after until they close. Fewer markets means fewer trades."
+                    + ("\nTap the " + _word + " next to a market to choose how big its trades are." if _lot_ok else "\nYou trade on risk %, so your risk % is used on every market.") + note)
+        else:
+            _txt = ("🧩 <b>Lot size per market</b>\n\nSpiritFX Signals Only trades the signals as they are posted, on every market."
+                    + ("\nTap a market to choose how big its trades are." if _lot_ok else "\nYou trade on risk %, so your risk % is used on every market."))
         try:
-            await query.message.edit_text(
-                f"🧩 <b>Choose your markets</b>\n\n{len(keys) - len(off)} of {len(keys)} markets on. Tap a market to switch it on or off.\n"
-                "A market you switch off gets no new trades. Trades already open are still looked after until they close. Fewer markets means fewer trades."
-                + ("\nTap the " + _word + " next to a market to choose how big its trades are." if _lot_ok else "\nYou trade on risk %, so your risk % is used on every market.") + note,
-                parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+            await query.message.edit_text(_txt, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
         except Exception:
             pass
         return

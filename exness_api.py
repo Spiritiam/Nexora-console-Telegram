@@ -133,7 +133,16 @@ class ExnessClient:
             self._ap = discover_access_point(self.gateway_url, self.api_key, self.pk, self.account_id)
         return self._ap
 
+    # 31 Dec 2026: when Exness answers 429 ("too many requests") we wait as long as it asks before READING again. Only GET reads wait;
+    # opening, closing and changing trades are never held back. Before this, every 5-second tick retried every account straight away.
+    _cool_global_until = 0.0
+    _cool_acct_until = {}
+
     def _call(self, method, path, json_body=None, idem=""):
+        if method == "GET":
+            _now = time.time()
+            if _now < ExnessClient._cool_global_until or _now < ExnessClient._cool_acct_until.get(self.account_id, 0.0):
+                return 429, {"error_message": "REQUEST_RATE_LIMIT", "description": "waiting for Exness rate limit to clear (local pause)"}
         r = signed_request(self.access_point, self.api_key, self.pk, method, path,
                            json_body=json_body, idempotency_key=idem)
         try:
@@ -141,6 +150,15 @@ class ExnessClient:
         except ValueError:
             data = {"raw": r.text[:300]}
         if r.status_code == 429:
+            try:
+                _ra = r.headers.get("Retry-After")
+                _wait = min(max(float(_ra), 5.0), 600.0) if _ra and str(_ra).replace(".", "", 1).isdigit() else 30.0
+                if isinstance(data, dict) and "raw" in data:
+                    ExnessClient._cool_global_until = max(ExnessClient._cool_global_until, time.time() + _wait)   # network-level block: affects every account
+                else:
+                    ExnessClient._cool_acct_until[self.account_id] = time.time() + _wait
+            except Exception:
+                pass
             try:
                 hdr = {k: v for k, v in r.headers.items()
                        if k.lower() == "retry-after" or "rate" in k.lower() or "limit" in k.lower()}

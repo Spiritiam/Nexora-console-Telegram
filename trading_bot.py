@@ -3016,7 +3016,9 @@ async def _xc_get_positions(metaapi_account_id, mt5_symbol, shared_ttl=0):
             )
         ]
     except Exception as e:
-        print(f"[XC] position lookup failed for {metaapi_account_id}: {type(e).__name__} {e}")
+        if "429" not in str(e) or time.time() - _XC.get("last_429_log", 0) > 120:
+            _XC["last_429_log"] = time.time()
+            print(f"[XC] position lookup failed for {metaapi_account_id}: {type(e).__name__} {e}")
         _xc_flag_bad_key(metaapi_account_id, e)
         _reset_client_mt5_connection(metaapi_account_id)
         return None

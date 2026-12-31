@@ -38967,6 +38967,7 @@ async def build_exness_autotrade_dashboard(user_id, account, expiry, now):
     markup = InlineKeyboardMarkup([
         [InlineKeyboardButton("⚙️ Change lot size / risk %", callback_data="mt5settings_change")],
         [InlineKeyboardButton("🔄 Switch bot / signal mode", callback_data="mt5switch_menu")],
+        *([[InlineKeyboardButton("🧩 Choose markets", callback_data="mkt:fx")]] if account.get("bot_choice") in ("aggressive_scalper", "flip_sr") else []),
         [toggle_button],
         [InlineKeyboardButton("🔌 Unlink my Exness account", callback_data="exunlink_ask")],
     ])
@@ -39381,6 +39382,41 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode=ParseMode.HTML,
                 reply_markup=main_keyboard
             )
+        return
+
+    if data.startswith("mkt:") or data.startswith("mkt_t:") or data.startswith("mkt_all:"):
+        # 31 Dec 2026 (Henry): per-market switches for Aggressive Scalper / Account Flip (Forex "fx" and Deriv "dv").
+        parts = data.split(":")
+        kind = parts[1] if len(parts) > 1 else "fx"
+        uid = str(query.from_user.id)
+        cat = _mkt_catalog("deriv" if kind == "dv" else "exness")
+        keys = [m[0] for m in cat]
+        _MKT_CACHE.pop(uid, None)
+        off = set(await asyncio.to_thread(_mkt_off_sync, uid))
+        note = ""
+        if parts[0] == "mkt_t" and len(parts) > 2 and parts[2] in keys:
+            if parts[2] in off:
+                off.discard(parts[2])
+            elif len(keys) - len(off) > 1:
+                off.add(parts[2])
+            else:
+                note = "\n\n⚠️ Keep at least one market on. To stop trading, turn the bot off."
+            await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", ",".join(k for k in keys if k in off))
+            _MKT_CACHE.pop(uid, None)
+        elif parts[0] == "mkt_all":
+            off = set()
+            await asyncio.to_thread(_napp_state_set, f"mkts_{uid}", "")
+            _MKT_CACHE.pop(uid, None)
+        rows = [[InlineKeyboardButton(("✅ " if k not in off else "⬜ ") + n, callback_data=f"mkt_t:{kind}:{k}")] for k, n, _s in cat]
+        rows.insert(0, [InlineKeyboardButton("🌐 All markets", callback_data=f"mkt_all:{kind}")])
+        rows.append([InlineKeyboardButton("⬅️ Back", callback_data=("derivauto_menu" if kind == "dv" else "mt5auto_dashboard"))])
+        try:
+            await query.message.edit_text(
+                f"🧩 <b>Choose your markets</b>\n\n{len(keys) - len(off)} of {len(keys)} markets on. Tap a market to switch it on or off.\n"
+                "A market you switch off gets no new trades. Trades already open are still looked after until they close. Fewer markets means fewer trades." + note,
+                parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+        except Exception:
+            pass
         return
 
     if data == "mt5auto_start":
@@ -40189,6 +40225,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         # the earlier direct database fix) opened this menu to find
         # NEITHER button present - nothing there to tap at all.
         bot_choice = account.get("deriv_bot_choice") if account else None
+        if bot_choice in ("aggressive", "flip_sr"):
+            buttons.append([InlineKeyboardButton("🧩 Choose markets", callback_data="mkt:dv")])
         if autotrade_on:
             buttons.append([InlineKeyboardButton("🔴 Turn Bot OFF", callback_data="derivauto_turnoff")])
         elif bot_choice in DERIV_AUTOTRADE_BOTS or bot_choice == "account_flip":

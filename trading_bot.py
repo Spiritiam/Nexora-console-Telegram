@@ -16764,6 +16764,10 @@ SYNTHETIC_SCHEDULE = [
     ("13:00", "sunday_only", 1),
 ]
 
+# 1-3 Jan 2027 (Henry): dated changes for the New Year weekend only (one-off jobs are in main).
+HOLIDAY_EVENING_SKIP_DATES = {"2027-01-01"}   # Friday: Volatility takes the 6PM Lagos slot instead of Bitcoin
+HOLIDAY_SYNTH_SKIP_DATES = {"2027-01-03"}     # Sunday: the 2PM Volatility post moves to 12 noon Lagos
+
 # ============================================
 # AI CONFIG
 # UPDATED: gemini-2.0-flash was discontinued
@@ -43291,6 +43295,8 @@ async def post_evening_signal(context: ContextTypes.DEFAULT_TYPE):
     a forex/crypto signal.
     """
     weekday = datetime.utcnow().weekday()  # 0=Monday ... 6=Sunday
+    if datetime.utcnow().strftime("%Y-%m-%d") in HOLIDAY_EVENING_SKIP_DATES:
+        return   # 1 Jan 2027 (Henry): a Volatility signal takes this slot today (see the one-off list in main)
     pair_keyword = EVENING_PAIR_BY_WEEKDAY.get(weekday)
     if not pair_keyword:
         return
@@ -43313,7 +43319,7 @@ async def _post_synthetic_signal_for_index(bot, index_key):
     result = await build_synthetic_signal_response(index_key, min_agree=2)
     if not result:
         print(f"[AUTO SYNTH] ❌ No signal generated for {index_key}, skipping post")
-        return
+        return False
 
     signal_image_id, signal_message, trade_context = result
 
@@ -43403,9 +43409,12 @@ async def _post_synthetic_signal_for_index(bot, index_key):
         asyncio.create_task(run_auto_copy_for_signal(bot, trade_context))
     else:
         print(f"[AUTO-COPY] Skipping auto-copy for {index_key.upper()} - excluded (Deriv multiplier floor too tight for a survivable stop)")
+    return True
 
 async def post_auto_synthetic_signal(context: ContextTypes.DEFAULT_TYPE):
     slot_number = context.job.data
+    if datetime.utcnow().strftime("%Y-%m-%d") in HOLIDAY_SYNTH_SKIP_DATES:
+        return   # 3 Jan 2027 (Henry): Sunday's Volatility signal moves to 12 noon Lagos (one-off list in main)
     index_key = get_rotation_key(slot_number)
     await _post_synthetic_signal_for_index(context.bot, index_key)
 
@@ -48254,6 +48263,49 @@ def main():
             days=days,
             job_kwargs={"misfire_grace_time": 300}
         )
+
+    # 1-3 Jan 2027 (Henry, 1 Jan): forex is closed over the New Year weekend, so for these days only:
+    #   Fri 1 Jan: Bitcoin now, then a Volatility signal at 6PM Lagos (takes the evening slot)
+    #   Sat 2 Jan: unchanged (Volatility 8AM, Bitcoin 6PM Lagos)
+    #   Sun 3 Jan: one Volatility signal at 12 noon Lagos (instead of 2PM)
+    # Everything is dated, so Monday 4 Jan runs the normal schedule with nothing to switch back.
+    # Each one-off is marked done in app_push_state before it posts, so a restart can never post it twice.
+    async def _oneoff_signal(context):
+        d = context.job.data
+        _key = f"oneoff_signal_{d['id']}"
+        if await asyncio.to_thread(_napp_state_get, _key) == "done":
+            return
+        ok = False
+        try:
+            if d["kind"] == "pair":
+                r = await _post_signal_for_pair(context.bot, d["pair"])
+                ok = bool(r and r.get("posted"))
+            else:
+                ok = bool(await _post_synthetic_signal_for_index(context.bot, get_rotation_key(d["slot"])))
+        except Exception as _e:
+            print(f"[ONEOFF] {d['id']} error: {type(_e).__name__}: {str(_e)[:120]}", flush=True)
+        if ok:
+            await asyncio.to_thread(_napp_state_set, _key, "done")
+            print(f"[ONEOFF] {d['id']} posted", flush=True)
+        elif d.get("tries", 0) < 6:
+            d2 = dict(d); d2["tries"] = d.get("tries", 0) + 1
+            context.job_queue.run_once(_oneoff_signal, when=600, data=d2, name=f"oneoff_{d['id']}_{d2['tries']}")
+            print(f"[ONEOFF] {d['id']} nothing posted, trying again in 10 minutes ({d2['tries']}/6)", flush=True)
+        else:
+            print(f"[ONEOFF] {d['id']} gave up after 6 tries", flush=True)
+
+    _now_utc = datetime.utcnow()
+    for _id, _when, _kind, _what in (
+        ("2027-01-01_btc_now",   datetime(2027, 1, 1, 13, 0), "pair",  "btcusd"),
+        ("2027-01-01_vol_6pm",   datetime(2027, 1, 1, 17, 0), "synth", 2),
+        ("2027-01-03_vol_noon",  datetime(2027, 1, 3, 11, 0), "synth", 1),
+    ):
+        _delay = (_when - _now_utc).total_seconds()
+        if _delay < -1800:
+            continue   # more than 30 minutes late: leave it out
+        _dd = {"id": _id, "kind": _kind, "tries": 0}
+        _dd["pair" if _kind == "pair" else "slot"] = _what
+        job_queue.run_once(_oneoff_signal, when=max(_delay, 45), data=_dd, name=f"oneoff_{_id}")
 
     # XAUUSD x USDCHF divergence scalper (Aggressive Scalper / XAUUSD only):
     # 5s sampler + entry, 3s trailing-stop manager.
